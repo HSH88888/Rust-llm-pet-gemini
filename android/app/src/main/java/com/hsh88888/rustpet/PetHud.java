@@ -154,12 +154,21 @@ public class PetHud {
         chipText.setMaxWidth(chipMax - dp(24));
         chipText.setText("러스트 펫 · 마을");
         chip.addView(chipText);
+        // 요약 줄은 칩 안이 아니라 칩 **아래**에 따로 띄운다 — 칩은 언제나 한 줄.
         chromeText = new TextView(ctx);
-        chromeText.setTextColor(0xFF6C6577);
-        chromeText.setTextSize(9.5f);
+        chromeText.setTextColor(0xFF5F5869);
+        chromeText.setTextSize(10f);
         chromeText.setSingleLine(true);
+        chromeText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        chromeText.setMaxWidth(Math.round(screenW * 0.72f));
+        chromeText.setPadding(dp(10), dp(3), dp(10), dp(3));
+        chromeText.setBackground(pill(0xD9FFFFFF, dp(10)));
         chromeText.setVisibility(View.GONE);
-        chip.addView(chromeText);
+        FrameLayout.LayoutParams chlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        chlp.topMargin = iconSize + dp(20);
+        chlp.leftMargin = dp(10);
+        root.addView(chromeText, chlp);
         chip.setOnClickListener(v -> host.onToggleService());
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -193,7 +202,7 @@ public class PetHud {
         bottom.setBackground(pill(0xE6FFFFFF, dp(20)));
 
         // 왼쪽 상태 라벨은 **폭을 고정**하고 한 줄로 줄인다 — 입력창이 찌그러지지 않게.
-        int whoW = Math.min(dp(96), Math.round(screenW * 0.235f));
+        int whoW = Math.min(dp(88), Math.round(screenW * 0.195f));
         LinearLayout who = new LinearLayout(ctx);
         who.setOrientation(LinearLayout.VERTICAL);
         who.setPadding(dp(6), dp(2), dp(6), dp(2));
@@ -281,11 +290,11 @@ public class PetHud {
     private TextView barButton(String text, int bg, int fg) {
         TextView b = new TextView(ctx);
         b.setText(text);
-        b.setTextSize(12f);
+        b.setTextSize(11.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(fg);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(11), dp(8), dp(11), dp(8));
+        b.setPadding(dp(9), dp(8), dp(9), dp(8));
         b.setSingleLine(true);
         b.setBackground(pill(bg, dp(14)));
         return b;
@@ -657,6 +666,7 @@ public class PetHud {
         topBar.setVisibility(vis);
         bottomBar.setVisibility(vis);
         labelsLayer.setVisibility(vis);
+        if (on) chromeText.setVisibility(View.GONE);
         if (on) hidePanels();
         host.onObserver(on);
     }
