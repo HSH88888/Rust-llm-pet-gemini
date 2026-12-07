@@ -7,6 +7,7 @@ use crate::net::{top_emotions, PARAM_COUNT};
 use crate::signals::{Signal, Tone};
 use crate::states::{state, states, State, EMOTIONS, STATE_COUNT};
 use crate::world::{World, PET_COUNT};
+use crate::voice;
 
 pub fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -272,7 +273,7 @@ pub fn world_json(w: &World) -> String {
             ));
         }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"tendency\":\"{}\",\"tendencyTag\":\"{}\",\"say\":\"{}\",\"ride\":\"{}\",\"rideLabel\":\"{}\",\"comfort\":{},\"voiceLines\":{}\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             p.role,
@@ -323,6 +324,13 @@ pub fn world_json(w: &World) -> String {
             esc(p.wallet.part_name()),
             num(p.skill),
             (p.skill * 5.0).floor() as i64 + 1,
+            esc(voice::profile(i).name),
+            esc(voice::profile(i).tagline),
+            esc(&p.say),
+            p.ride.map(|r| r.key()).unwrap_or(""),
+            p.ride.map(|r| r.label()).unwrap_or(""),
+            num(voice::home_comfort(p.wallet.house, p.wallet.furniture_count())),
+            voice::expression_count(),
             gifts,
             ledger,
             income,

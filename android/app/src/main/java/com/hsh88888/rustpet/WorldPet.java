@@ -61,6 +61,18 @@ public final class WorldPet {
     /** LLM 학습 숙련도 0..1 과 표시용 등급(1..6) */
     public float skill;
     public int skillLevel = 1;
+    /** 성향 이름(예: "호기심 탐험가")과 한 줄 소개 — 1,000가지 표현의 말투를 정한다 */
+    public String tendency = "";
+    public String tendencyTag = "";
+    /** 지금 하고 있는 한마디(1,000가지 표현 중 고른 문장) */
+    public String say = "";
+    /** 타고 있는 놀이기구 키(coaster/ferris/carousel)와 이름 — 안 타고 있으면 빈 문자열 */
+    public String ride = "";
+    public String rideLabel = "";
+    /** 집에서 느끼는 만족감 0..1 — 집 등급·가구가 좋을수록 크다 */
+    public float comfort;
+    /** 이 엔진이 만들 수 있는 표현 수(1,000 이상) */
+    public int voiceLines;
     /** 놀이공원에서 받은 기념품 */
     public final List<String> souvenirs = new ArrayList<>();
     /** 최근 거래 장부 */
@@ -133,6 +145,13 @@ public final class WorldPet {
         p.friend = MiniJson.str(m.get("friend"), "");
         p.friendAffinity = MiniJson.f(m.get("friendAffinity"), 0f);
         p.hint = MiniJson.str(m.get("hint"), "");
+        p.tendency = MiniJson.str(m.get("tendency"), "");
+        p.tendencyTag = MiniJson.str(m.get("tendencyTag"), "");
+        p.say = MiniJson.str(m.get("say"), "");
+        p.ride = MiniJson.str(m.get("ride"), "");
+        p.rideLabel = MiniJson.str(m.get("rideLabel"), "");
+        p.comfort = MiniJson.f(m.get("comfort"), 0f);
+        p.voiceLines = MiniJson.i(m.get("voiceLines"), 0);
         p.state = PetState.parse(m.get("state"));
         p.money = MiniJson.l(m.get("money"), 0L);
         p.worth = MiniJson.l(m.get("worth"), p.money);
@@ -244,7 +263,19 @@ public final class WorldPet {
         b.append("🚗 자동차  ").append(car == 0 ? "없음(걸어 다님)" : car + "등급 · " + carName).append('\n');
         b.append("⚙ 모터  ").append(motor).append("등급 · ").append(motorName)
                 .append("   🛞 타이어 ").append(tires).append("등급 · ").append(tireName).append('\n');
-        b.append("🧠 LLM 숙련도  Lv.").append(skillLevel).append(" (").append(Math.round(skill * 100)).append("%)\n");
+        b.append("🧠 LLM 숙련도  Lv.").append(skillLevel).append(" (").append(Math.round(skill * 100)).append("%)")
+                .append(voiceLines > 0 ? "  ·  표현 " + String.format(java.util.Locale.KOREA, "%,d", voiceLines) + "가지" : "").append('\n');
+        b.append("🎭 성향  ").append(tendency.isEmpty() ? personality : tendency);
+        if (!tendencyTag.isEmpty()) b.append(" — ").append(tendencyTag);
+        b.append('\n');
+        b.append("🏠 집 만족감  ").append(Math.round(comfort * 100)).append("% · ")
+                .append(houseName).append(" · 가구 ").append(furniture.size()).append('\n');
+        if (rideLabel != null && !rideLabel.isEmpty()) {
+            b.append("🎢 지금  ").append(rideLabel).append(" 타는 중").append('\n');
+        } else if (atHome) {
+            b.append("🛋 지금  집에서 쉬는 중").append('\n');
+        }
+        if (say != null && !say.isEmpty()) b.append("💬 \"").append(say).append("\"\n");
         b.append("🏁 달리기 ").append(record()).append("   자동차 ").append(carRecord()).append('\n');
         b.append("🎁 기념품  ");
         if (souvenirs.isEmpty()) b.append("아직 없음");

@@ -1,4 +1,4 @@
-//! 안드로이드 OpenGL ES 3.0 렌더러 `v2.2.0` — **외부 크레이트 0개**로 `libGLESv2.so` 의 C 함수를
+//! 안드로이드 OpenGL ES 3.0 렌더러 `v2.3.0` — **외부 크레이트 0개**로 `libGLESv2.so` 의 C 함수를
 //! 직접 선언해 쓴다. 화면(`GLSurfaceView`)의 GL 스레드에서 매 프레임 [`frame`] 이 불린다.
 //!
 //! * 정적 매시(마을·트랙·놀이공원)는 처음 한 번 GPU 에 올리고,
@@ -71,9 +71,12 @@ pub const AMBIENT: f32 = 0.50;
 pub const SPECULAR: f32 = 0.16;
 /// 밝기 보정 — 0.5 면 제곱근(파스텔), 1.0 이면 보정 없음.
 pub const GAMMA_POW: f32 = 0.5;
-/// 거리 안개 시작(월드 단위)과 계수
-pub const FOG_START: f32 = 240.0;
-pub const FOG_K: f32 = 0.0022;
+/// 거리 안개 시작(월드 단위)과 계수.
+///
+/// v2.3.0 부터 마을 밖으로 **외곽 평원·강·먼 산**이 이어지므로, 안개를 조금 일찍
+/// 시작해 먼 풍경이 지평선 색으로 은은하게 섞이도록 맞췄다(마을은 150 아래라 영향 없음).
+pub const FOG_START: f32 = 160.0;
+pub const FOG_K: f32 = 0.0032;
 
 /// 그림자 맵 한 변(픽셀) — 2048 이면 마을이 가까울 때 텍셀 3cm 대로 또렷하다.
 pub const SHADOW_SIZE: i32 = 2048;
@@ -1153,14 +1156,15 @@ mod tests {
         let src = fragment_source();
         // 셰이더가 쓰는 값은 이 상수들뿐 — 전부 `x.xxxxxx` 로 찍혀야 한다.
         for v in [AMBIENT, SUN_STRENGTH, SPECULAR, GAMMA_POW, FOG_START, FOG_K] {
+            let _ = v;
             let want = format!("{v:.6}");
             assert!(want.contains('.'), "{want} 에 소수점이 없다");
             assert!(src.contains(&want), "{want} 가 셰이더에 그대로 없다:\n{src}");
         }
-        // 안개 시작은 월드 단위 240 — 정수로 찍히면 Adreno 에서 컴파일이 깨진다.
-        assert_eq!(format!("{FOG_START:.6}"), "240.000000");
-        assert!(src.contains("(d - 240.000000) * 0.002200"));
-        assert!(!src.contains("(d - 240)"), "정수 리터럴이 남았다:\n{src}");
+        // 안개 시작·계수도 소수로 찍혀야 한다 — 정수로 찍히면 Adreno 에서 컴파일이 깨진다.
+        assert_eq!(format!("{FOG_START:.6}"), "160.000000");
+        assert!(src.contains(&format!("(d - {FOG_START:.6}) * {FOG_K:.6}")));
+        assert!(!src.contains("(d - 160)"), "정수 리터럴이 남았다:\n{src}");
     }
 
     /// 셰이더 본문의 소수점 없는 숫자 리터럴(주석·`#version` 은 뺀다).

@@ -28,6 +28,7 @@ use crate::signals::{self, Signal};
 use crate::states::{state, EMOTION_COUNT, STATE_COUNT, VARIANT_COUNT};
 use crate::store;
 use crate::teacher;
+use crate::voice::{self, Voice};
 
 pub use crate::layout::{
     home_angle, on_ground, playground_center, playground_world, GROUND_RADIUS as WORLD_RADIUS,
@@ -268,6 +269,114 @@ impl Mode {
     }
 }
 
+/// 놀이공원 기구 — 로봇이 **실제로 타는** 세 가지.
+///
+/// 자리는 [`crate::layout`] 이 정하고(화면이 그리는 기구와 같은 식), 성향이 어느 것을
+/// 고를지 정한다(`voice::ride_pref`). 탑승 중에는 로봇 좌표가 기구를 따라 움직인다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ride {
+    Coaster,
+    Ferris,
+    Carousel,
+}
+
+impl Ride {
+    pub fn from_index(i: usize) -> Ride {
+        match i % 3 {
+            0 => Ride::Coaster,
+            1 => Ride::Ferris,
+            _ => Ride::Carousel,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Ride::Coaster => 0,
+            Ride::Ferris => 1,
+            Ride::Carousel => 2,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Ride::Coaster => "coaster",
+            Ride::Ferris => "ferris",
+            Ride::Carousel => "carousel",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Ride::Coaster => "롤러코스터",
+            Ride::Ferris => "관람차",
+            Ride::Carousel => "회전목마",
+        }
+    }
+
+    /// 줄 서는 자리.
+    pub fn stand(self) -> (f32, f32) {
+        match self {
+            Ride::Coaster => layout::coaster_stand(),
+            Ride::Ferris => layout::ferris_stand(),
+            Ride::Carousel => layout::carousel_stand(),
+        }
+    }
+
+    /// 한 번 타는 시간(초) — 기구마다 다르다.
+    pub fn seconds(self) -> f32 {
+        match self {
+            Ride::Coaster => 21.0,
+            Ride::Ferris => 26.0,
+            Ride::Carousel => 15.0,
+        }
+    }
+
+    /// 좌석 수.
+    pub fn seats(self) -> usize {
+        match self {
+            Ride::Coaster => 3,
+            Ride::Ferris => layout::FERRIS_CABINS,
+            Ride::Carousel => 6,
+        }
+    }
+
+    /// 타기 시작할 때의 대사.
+    pub fn sit(self) -> u8 {
+        match self {
+            Ride::Coaster => voice::SIT_COASTER,
+            Ride::Ferris => voice::SIT_FERRIS,
+            Ride::Carousel => voice::SIT_CAROUSEL,
+        }
+    }
+
+    /// 내릴 때의 대사.
+    pub fn done(self) -> u8 {
+        match self {
+            Ride::Coaster => voice::SIT_COASTER_DONE,
+            Ride::Ferris => voice::SIT_FERRIS_DONE,
+            Ride::Carousel => voice::SIT_CAROUSEL_DONE,
+        }
+    }
+
+    /// 좌석에 앉은 로봇의 월드 좌표와 yaw — 화면이 그리는 기구와 정확히 같은 자리.
+    pub fn seat_pose(self, clock: f32, seat: usize) -> ([f32; 3], f32) {
+        match self {
+            Ride::Coaster => {
+                let (x, y, z) = layout::coaster_train_pos(clock, seat % 3);
+                ([x, y + 0.30, z], layout::coaster_train_yaw(clock, seat % 3))
+            }
+            Ride::Ferris => {
+                let (c, yaw) = layout::ferris_cabin(clock, seat % layout::FERRIS_CABINS);
+                ([c[0], c[1] - 0.93, c[2]], yaw)
+            }
+            Ride::Carousel => {
+                let (c, yaw) = layout::carousel_horse(clock, seat % 6);
+                ([c[0], c[1] + 0.22, c[2]], yaw)
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Pet {
     pub id: usize,
@@ -320,6 +429,18 @@ pub struct Pet {
     pub skill: f32,
     /// 지금 차를 몰고 이동하는가 — 화면이 차체를 그린다(저장하지 않음)
     pub driving: bool,
+    /// 지금 타고 있는 놀이기구와 좌석 — 저장하지 않는다(앱을 다시 켜면 내린 것으로 본다)
+    pub ride: Option<Ride>,
+    pub seat: u8,
+    /// 마지막으로 탄 기구와 그 시각 — 로봇끼리 만나면 이 이야기가 화제가 된다
+    pub last_ride: Option<Ride>,
+    pub last_ride_at: f32,
+    /// 지금 하고 있는 말 — 1,000가지 표현 엔진이 고른 한 문장(말풍선에 그대로 나간다)
+    pub say: String,
+    /// 다음에 새 문장을 고를 시각(초, 저장하지 않음)
+    pub say_until: f32,
+    /// 이 로봇의 목소리 — 감정별 취향과 최근에 쓴 문장
+    pub voice: Voice,
     pub mood: [f32; OUT],
     pub state_id: u16,
     pub confidence: f32,
@@ -792,6 +913,13 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         // 로봇마다 타고난 재능이 조금씩 다르다 — 말을 걸고 가르칠수록 자란다.
         skill: 0.05 + rng.f32() * 0.10,
         driving: false,
+        ride: None,
+        seat: 0,
+        last_ride: None,
+        last_ride_at: -999.0,
+        say: String::new(),
+        say_until: 0.0,
+        voice: Voice::new(),
         mood: seed_mood(favorite),
         state_id: (favorite * VARIANT_COUNT + 1) as u16,
         confidence: 0.5,
@@ -1207,6 +1335,14 @@ impl World {
         for p in self.pets.iter_mut() {
             p.skill = (p.skill + LEARN_GAIN * (1.0 - p.skill)).min(1.0);
         }
+        // 말을 걸어 준 로봇들은 지금 기분의 표현에 취향이 붙고, 한마디씩 답한다.
+        for i in 0..self.pets.len() {
+            if self.pets[i].role != "villager" {
+                continue;
+            }
+            self.reward_voice(i, 0.02);
+            self.speak(i, voice::SIT_REPLY);
+        }
         self.heard = Some(heard);
         self.save().ok();
         self.pets.len()
@@ -1234,6 +1370,9 @@ impl World {
                 blend(&mut p.mood, &one, 0.5);
                 p.skill = (p.skill + 0.030).min(1.0);
                 p.hint = format!("{}에게 직접 가르쳤어요", p.name);
+                // 가르치면 그 로봇의 말투에도 취향이 붙는다.
+                self.reward_voice(i, 0.05);
+                self.speak(i, voice::SIT_REPLY);
                 id as usize
             }
             _ => {
@@ -1287,6 +1426,12 @@ impl World {
         self.economy(dt);
         self.face_partners();
         self.drift(dt);
+        // 말풍선 한마디는 조금 지나면 지운다 — 지난 대사가 계속 떠 있지 않게.
+        for p in self.pets.iter_mut() {
+            if !p.say.is_empty() && self.clock > p.say_until + 6.0 {
+                p.say.clear();
+            }
+        }
     }
 
     /// 지금 트랙 내기에 끼어 있는가(제안을 받아들인 뒤부터 결과가 끝날 때까지).
@@ -1526,31 +1671,69 @@ impl World {
                 p.pos[1] = ((clock * 2.0 + i as f32).sin().abs()) * 0.02;
                 return;
             }
-            // ---- 놀이공원 — 롤러코스터·관람차·회전목마를 타러 간다.
+            // ---- 놀이공원 — 성향이 고른 기구 앞으로 걸어가서 **실제로 탄다**.
             Mode::ToPark => {
-                let (tx, tz) = layout::amuse_stand();
+                let ride = self.pets[i].ride.unwrap_or(Ride::Ferris);
+                let (tx, tz) = ride.stand();
                 let name = self.pets[i].name;
                 let (sp, drive) = self.travel_speed(i, tx, tz);
                 let arrive = step_toward(&mut self.pets[i], tx, tz, sp, dt);
                 self.pets[i].driving = drive && !arrive;
                 if arrive {
-                    let p = &mut self.pets[i];
-                    p.mode = Mode::Park;
-                    p.mode_until = clock + 7.0;
-                    p.hint = format!("{}는 놀이공원에 들어왔어요", name);
+                    let seat = self.free_seat(i, ride) as u8;
+                    let (pos, yaw) = ride.seat_pose(clock, seat as usize);
+                    let fit = self.ride_fit(i, ride);
+                    {
+                        let p = &mut self.pets[i];
+                        p.mode = Mode::Park;
+                        p.seat = seat;
+                        p.pos = pos;
+                        p.target = pos;
+                        p.yaw = yaw;
+                        p.mode_until = clock + ride.seconds();
+                        p.energy = (p.energy + 0.03).min(1.0);
+                        p.hint = format!("{}는 {}에 올랐어요", name, ride.label());
+                        // 성향에 맞는 기구면 기분이 확 좋아진다.
+                        let mut joy = [0.0f32; OUT];
+                        joy[7 * VARIANT_COUNT + 2] = 1.0;
+                        blend(&mut p.mood, &joy, 0.28 + 0.22 * fit);
+                    }
+                    // 올라타자마자 한마디 — 기구·성향별 대사.
+                    self.speak(i, ride.sit());
+                    self.pets[i].say_until = clock + 7.0;
+                    self.push_log(
+                        i,
+                        i,
+                        format!("{}가 {}를 타러 올랐어요", name, ride.label()),
+                    );
                 } else {
-                    self.pets[i].hint = format!("{}는 놀이공원으로 가는 중이에요", name);
+                    self.pets[i].hint = format!("{}는 {} 타러 가는 중이에요", name, ride.label());
                 }
                 return;
             }
             Mode::Park => {
-                let p = &mut self.pets[i];
-                p.vel = [0.0; 3];
-                p.driving = false;
-                p.pos[1] = ((clock * 3.0 + i as f32).sin().abs()) * 0.05;
-                p.energy = (p.energy + dt * 0.045).min(1.0);
-                let names = ["롤러코스터", "관람차", "회전목마"];
-                p.hint = format!("{}는 {}를 타고 신나 있어요", p.name, names[i % 3]);
+                let ride = self.pets[i].ride.unwrap_or(Ride::Ferris);
+                let (pos, yaw) = ride.seat_pose(clock, self.pets[i].seat as usize);
+                let fit = self.ride_fit(i, ride);
+                {
+                    let p = &mut self.pets[i];
+                    p.pos = pos;
+                    p.target = pos;
+                    p.vel = [0.0; 3];
+                    p.driving = false;
+                    p.yaw = yaw;
+                    p.energy = (p.energy + dt * 0.02).min(1.0);
+                    // 타는 동안에도 기분이 조금씩 들뜨다 — 성향에 맞는 기구면 더.
+                    let mut joy = [0.0f32; OUT];
+                    joy[7 * VARIANT_COUNT + 2] = 1.0;
+                    blend(&mut p.mood, &joy, (dt * (0.006 + 0.010 * fit)).min(0.2));
+                    p.hint = format!("{}는 {}를 타고 신나 있어요", p.name, ride.label());
+                }
+                // 탑승 중 대사 — 몇 초마다 새 문장(1,000가지 표현 중 이 기구·이 성향 것).
+                if clock >= self.pets[i].say_until {
+                    self.speak(i, ride.sit());
+                    self.pets[i].say_until = clock + 7.0;
+                }
                 return;
             }
             Mode::Idle => {}
@@ -1604,9 +1787,14 @@ impl World {
             return;
         }
 
-        // ---- 자기 보금자리에서 쉬는 중: 그 자리에 머물며 에너지를 채운다.
+        // ---- 자기 보금자리에서 쉬는 중: 그 자리에 머물며 기운과 **기분**을 채운다.
         if self.pets[i].at_home {
             let (since, energy) = {
+                // 집 등급과 가구 수가 만족감을 만든다 — 좋은 집일수록 더 빨리, 더 포근하게.
+                let comfort = voice::home_comfort(
+                    self.pets[i].wallet.house,
+                    self.pets[i].wallet.furniture_count(),
+                );
                 let p = &mut self.pets[i];
                 p.pos[0] = p.home_x;
                 p.pos[2] = p.home_z;
@@ -1614,11 +1802,28 @@ impl World {
                 p.target = [p.home_x, 0.0, p.home_z];
                 p.vel = [0.0; 3];
                 p.yaw = p.home_yaw;
-                // 침대가 있으면 더 빨리 쉰다.
-                let rate = if p.wallet.has(0) { 0.028 } else { 0.018 };
+                // 침대가 있으면 기운이 더 빨리 차고, 집·가구가 좋으면 그만큼 더.
+                let bed = if p.wallet.has(0) { 0.010 } else { 0.0 };
+                let rate = 0.016 + 0.030 * comfort + bed;
                 p.energy = (p.energy + dt * rate).min(1.0);
+                // 기분 회복 — 평온·기쁨 쪽으로 확실히 기운다(집에서 쉬면 기분이 좋아진다).
+                let mut cozy = [0.0f32; OUT];
+                cozy[11 * VARIANT_COUNT + 2] = 0.60;
+                cozy[0 * VARIANT_COUNT + 1] = 0.40;
+                let k = (dt * (0.010 + 0.060 * comfort)).min(0.30);
+                blend(&mut p.mood, &cozy, k);
                 (self.clock - p.home_since, p.energy)
             };
+            // 집에서 쉬는 동안에도 가끔 한마디 — 포근한 휴식·집 자랑.
+            if self.clock >= self.pets[i].say_until {
+                let sit = if self.rng.f32() < 0.40 {
+                    voice::SIT_HOME_COZY
+                } else {
+                    voice::SIT_HOME
+                };
+                self.speak(i, sit);
+                self.pets[i].say_until = self.clock + 15.0 + self.rng.f32() * 10.0;
+            }
             // 기운이 차거나(놀러 온 거면 머물 시간이 지나면) 다시 마을로 나온다.
             let stay = self.pets[i].stay_until;
             if since > 10.0 && self.clock >= stay && (energy >= 0.9 || since > 75.0) {
@@ -1631,7 +1836,15 @@ impl World {
                 // 쉬고 났으니 평온한 기분으로 — 다시 곧바로 집으로 돌아가지 않게.
                 set_state(p, 11 * VARIANT_COUNT + 1, 0.6);
                 p.hint = format!("{}는 기운을 차려 마을로 나왔어요", name);
-                self.push_log(i, i, format!("{}가 보금자리에서 나와 놀러 나왔어요", name));
+                // 포근히 쉬고 났으니 그 기분의 표현에 취향이 붙고, 한마디 하고 나간다.
+                self.reward_voice(i, 0.10);
+                let line = self.speak(i, voice::SIT_HOME_COZY);
+                self.pets[i].say_until = self.clock + 8.0;
+                self.push_log(
+                    i,
+                    i,
+                    format!("{}: {} · 보금자리에서 기운 차리고 놀러 나왔어요", name, line),
+                );
             } else {
                 let (_, label) = home_activity(&self.pets[i], false, self.clock);
                 let name = self.pets[i].name;
@@ -1678,6 +1891,9 @@ impl World {
                         format!("{}가 집에 들러 시간을 보내요", name)
                     },
                 );
+                // 들어가자마자 한마디 — 포근한 휴식 대사.
+                self.speak(i, voice::SIT_HOME);
+                self.pets[i].say_until = self.clock + 12.0;
                 return;
             }
             self.pets[i].target = [hx, 0.0, hz];
@@ -1789,6 +2005,55 @@ impl World {
         let a = self.rng.range(0.0, std::f32::consts::TAU);
         let r = self.rng.range(3.4, PARK_RADIUS + 0.6);
         [a.sin() * r, 0.0, a.cos() * r]
+    }
+
+    /// 성향에 이 기구가 얼마나 맞는가 0..1 — 탑승 기분·대사 고르기에 쓴다.
+    pub fn ride_fit(&self, i: usize, ride: Ride) -> f32 {
+        let w = voice::ride_pref(i);
+        let sum = w[0] + w[1] + w[2];
+        if sum <= 0.0 {
+            return 0.0;
+        }
+        ((w[ride.index()] / sum) - 0.33).max(0.0) / 0.45
+    }
+
+    /// 기구의 빈 좌석 — 이미 탄 로봇과 겹치지 않게 고른다.
+    pub fn free_seat(&self, i: usize, ride: Ride) -> usize {
+        for s in 0..ride.seats() {
+            let used = self.pets.iter().any(|p| {
+                p.id != i && p.ride == Some(ride) && p.mode == Mode::Park && p.seat as usize == s
+            });
+            if !used {
+                return s;
+            }
+        }
+        i % ride.seats()
+    }
+
+    /// 1,000가지 표현 중 이 상황·이 성향의 한 문장을 골라 말하게 한다.
+    ///
+    /// 기분(신경망이 낸 120상태 분포)·성향 축·최근에 쓴 문장이 함께 점수를 만든다.
+    pub fn speak(&mut self, i: usize, sit: u8) -> String {
+        let roll = self.rng.f32();
+        let mood = self.pets[i].mood;
+        let mut v = self.pets[i].voice.clone();
+        let line = v.speak(i, sit, &mood, roll);
+        self.pets[i].voice = v;
+        self.pets[i].say = line.clone();
+        line
+    }
+
+    /// 지금 기분의 표현에 취향을 더한다 — 말을 걸고 가르친 만큼 그 로봇의 말투가 굳는다.
+    pub fn reward_voice(&mut self, i: usize, amount: f32) {
+        let e = dominant(&self.pets[i].mood) as u8;
+        let p = voice::Phrase {
+            sit: voice::SIT_REPLY,
+            arch: voice::profile(i).arch as u8,
+            body: 0,
+            emo: e,
+            tail: 0,
+        };
+        self.pets[i].voice.reward(&p, amount);
     }
 
     /// 이 로봇이 지금 경기에 응원 투자를 걸었다면 관중석 자리 번호.
@@ -1997,7 +2262,38 @@ impl World {
                 )
             }
         };
-        let text = format!("{text} · 신호 '{}'", sig.code);
+        // ---- 최근에 놀이기구를 탔거나 서킷을 달린 로봇이 있으면 그 이야기가 화제가 된다.
+        let fresh_ride = |who: usize, w: &World| -> Option<Ride> {
+            let p = &w.pets[who];
+            if p.last_ride.is_some() && w.clock - p.last_ride_at < 180.0 {
+                p.last_ride
+            } else {
+                None
+            }
+        };
+        let topic = if fresh_ride(from, self).is_some() {
+            Some((from, to))
+        } else if fresh_ride(to, self).is_some() {
+            Some((to, from))
+        } else {
+            None
+        };
+        let mut talked = String::new();
+        if let Some((who, other)) = topic {
+            let mine = self.speak(who, voice::SIT_TALK_RIDE);
+            let theirs = self.speak(other, voice::SIT_CHAT);
+            self.pets[who].say_until = self.clock + 6.0;
+            self.pets[other].say_until = self.clock + 6.0;
+            // 기구 이야기를 나누면 사이가 조금 더 가까워진다.
+            self.pets[who].affinity[other] = (self.pets[who].affinity[other] + 0.03).min(1.0);
+            self.pets[other].affinity[who] = (self.pets[other].affinity[who] + 0.03).min(1.0);
+            talked = format!("{}: {} — {}: {}", self.pets[who].name, mine, self.pets[other].name, theirs);
+        }
+        let text = if talked.is_empty() {
+            format!("{text} · 신호 '{}'", sig.code)
+        } else {
+            format!("{text} · {talked} · 신호 '{}'", sig.code)
+        };
 
         self.log.push(LogEntry {
             tick: self.tick,
@@ -2329,16 +2625,24 @@ impl World {
                 self.start_plan(i, plan);
                 continue;
             }
-            // ---- 놀이공원에 놀러 간다 — 여유와 기분이 있을 때.
+            // ---- 놀이공원에 놀러 간다 — 여유와 기분이 있을 때. 탈 기구는 성향이 고른다.
             if econ::plan_park(&wallet, energy, key, skill, self.rng.f32()) {
                 let name = self.pets[i].name;
+                let ride = Ride::from_index(voice::pick_ride(i, self.rng.f32()));
                 let p = &mut self.pets[i];
                 p.mode = Mode::ToPark;
+                p.ride = Some(ride);
                 p.plan = None;
                 p.errand = None;
                 p.at_home = false;
-                p.hint = format!("{}는 놀이공원에 놀러 가요", name);
-                self.push_log(i, i, format!("{}: 오늘은 좀 놀자 — 놀이공원에 갔어요", name));
+                p.hint = format!("{}는 {} 타러 놀이공원에 가요", name, ride.label());
+                let line = self.speak(i, voice::SIT_PARK);
+                self.pets[i].say_until = self.clock + 9.0;
+                self.push_log(
+                    i,
+                    i,
+                    format!("{}: {} · {}", name, line, format!("{} 타러 놀이공원에 갔어요", ride.label())),
+                );
                 continue;
             }
             // ---- 더 벌고 싶은 로봇은 스스로 공장·상점 알바에 나선다.
@@ -2769,6 +3073,11 @@ impl World {
             p.hint = format!("{}는 차고에서 '{}'을 샀어요", name, plan.name());
             set_state(p, 4 * VARIANT_COUNT + 2, 0.72);
         }
+        // 새 차를 샀으니 한마디 — 차·속도에 맞는 성향별 표현.
+        let line = self.speak(i, voice::SIT_GARAGE);
+        self.pets[i].say_until = self.clock + 10.0;
+        self.reward_voice(i, 0.08);
+        self.push_log(i, i, format!("{}: {}", name, line));
         // 자동차 값은 협동조합 금고로 — 배당으로 마을에 돌아간다.
         self.factory_vault += price;
         self.factory_in += price;
@@ -2837,21 +3146,30 @@ impl World {
         self.factory_in += price;
         self.tunes_done += 1;
         self.record(DealKind::Tune, i, MERCHANT, None, plan.name().to_string(), -price);
+        // 정비를 마친 소감 — 수리소·부품 상황의 한 문장.
+        let line = self.speak(i, voice::SIT_TUNE);
+        self.pets[i].say_until = self.clock + 10.0;
+        self.reward_voice(i, 0.08);
         self.push_log(
             i,
             MERCHANT,
             format!(
-                "{}가 수리소에서 '{}'을 맡겼어요 · {}",
+                "{}: {} · 수리소에서 '{}' 완료 · {}",
                 name,
+                line,
                 plan.name(),
                 econ::short_money(price)
             ),
         );
     }
 
-    /// 놀이공원 입장 — 값을 내고 기념품을 받으며 기운과 기분을 회복한다.
+    /// 놀이공원에서 기구를 다 탔다 — 값을 내고 기념품을 받으며 기운과 기분을 회복한다.
     fn finish_park(&mut self, i: usize) {
+        let ride = self.pets[i].ride.take().unwrap_or(Ride::Ferris);
         self.pets[i].mode = Mode::Idle;
+        self.pets[i].seat = 0;
+        self.pets[i].last_ride = Some(ride);
+        self.pets[i].last_ride_at = self.clock;
         let price = econ::PARK_TICKET;
         if self.pets[i].wallet.money < price {
             self.pets[i].shop_ready = self.clock + 20.0;
@@ -2866,6 +3184,7 @@ impl World {
         self.park_revenue += price;
         let bit = (self.park_visits as usize + i) % econ::SOUVENIRS.len();
         let gift = econ::SOUVENIRS[bit];
+        let fit = self.ride_fit(i, ride);
         {
             let p = &mut self.pets[i];
             p.souvenirs |= 1 << bit;
@@ -2873,16 +3192,26 @@ impl World {
             p.shop_ready = self.clock + 70.0;
             let mut one = [0.0f32; OUT];
             one[7 * VARIANT_COUNT + 3] = 1.0; // 신남
-            blend(&mut p.mood, &one, 0.45);
-            p.hint = format!("{}는 놀이공원에서 '{}'을 받고 신나 있어요", name, gift);
+            blend(&mut p.mood, &one, 0.45 + 0.20 * fit);
+            p.hint = format!("{}는 {}에서 내려 '{}'을 받았어요", name, ride.label(), gift);
         }
-        self.record(DealKind::Park, i, MERCHANT, None, format!("놀이공원 · {gift}"), -price);
+        // 하차 대사 — 기구·성향·지금 기분에 맞는 한 문장.
+        let line = self.speak(i, ride.done());
+        self.pets[i].say_until = self.clock + 10.0;
+        if fit > 0.5 {
+            self.reward_voice(i, 0.12);
+        }
+        self.record(DealKind::Park, i, MERCHANT, None, format!("놀이공원 · {}", ride.label()), -price);
         self.push_log(
             i,
             i,
             format!(
-                "{}가 놀이공원에 가서 {} · {}",
-                name, gift, econ::short_money(price)
+                "{}: {} · {} 타고 '{}' 받음 · {}",
+                name,
+                line,
+                ride.label(),
+                gift,
+                econ::short_money(price)
             ),
         );
     }
@@ -3048,6 +3377,12 @@ impl World {
         set_state(&mut self.pets[lose_id], 24 * VARIANT_COUNT + 1, 0.5);
         self.pets[win_id].hint = format!("{}는 트랙에서 이겼어요!", win_name);
         self.pets[lose_id].hint = format!("{}는 아쉽게 졌어요", lose_name);
+        // 경기 직후 소감 — 성향·기분에 맞는 한 문장(승리/패배 상황).
+        let win_line = self.speak(win_id, voice::SIT_RACE_WIN);
+        self.pets[win_id].say_until = self.clock + 12.0;
+        self.reward_voice(win_id, 0.12);
+        let lose_line = self.speak(lose_id, voice::SIT_RACE_LOSE);
+        self.pets[lose_id].say_until = self.clock + 12.0;
 
         let cheer_line = if race.bets.is_empty() {
             "관전 응원 없음".to_string()
@@ -3071,13 +3406,17 @@ impl World {
             REFEREE,
             win_id,
             format!(
-                "심판 {} 판정: {} 승! 상금 {} · 심판 수수료 {} · {}{}",
+                "심판 {} 판정: {} 승! 상금 {} · 심판 수수료 {} · {}{} — {}: {} / {}: {}",
                 self.pets[REFEREE].name,
                 win_name,
                 econ::short_money(s.prize),
                 econ::short_money(s.fee + s.cheer_fee),
                 cheer_line,
-                comeback
+                comeback,
+                win_name,
+                win_line,
+                lose_name,
+                lose_line
             ),
         );
     }
@@ -3466,6 +3805,10 @@ mod tests {
                 rested += 1;
             }
             for (i, p) in w.pets.iter().enumerate() {
+                // 놀이기구를 타는 동안은 기구 위(공중)에 있다 — 땅 검사에서 뺀다.
+                if p.mode == Mode::Park {
+                    continue;
+                }
                 assert!(on_ground(p.pos), "{i}번이 마을 밖으로: {:?}", p.pos);
                 // 어떤 집·상점의 몸통 안에도 들어가 있지 않다.
                 for (h, r) in layout::scenery().rects.iter().enumerate() {
@@ -3490,6 +3833,177 @@ mod tests {
             "로봇들이 거의 움직이지 않았다: {moved:?}"
         );
         assert!(!w.log.is_empty(), "교류 로그가 없다");
+    }
+
+    // ---------------------------------------------------------------- v2.3.0 기구·성향·표현
+
+    /// 세 기구에 한 마리씩 태운 뒤 — 좌석 위치가 기구와 함께 움직이고, 대사·기분이 붙는다.
+    #[test]
+    fn riders_sit_on_the_ride_and_move_with_it() {
+        let mut w = World::new();
+        let rides = [Ride::Coaster, Ride::Ferris, Ride::Carousel];
+        for (k, ride) in rides.iter().enumerate() {
+            let i = 1 + k;
+            w.pets[i].mode = Mode::Park;
+            w.pets[i].ride = Some(*ride);
+            w.pets[i].seat = 0;
+            w.pets[i].say_until = 0.0;
+            w.pets[i].mode_until = w.clock + 60.0;
+            w.pets[i].energy = 0.6;
+        }
+        w.tick(1.0);
+        for (k, ride) in rides.iter().enumerate() {
+            let p = &w.pets[1 + k];
+            assert_eq!(p.mode, Mode::Park, "{}를 타고 있어야 한다", ride.label());
+            let (want, yaw) = ride.seat_pose(w.clock, p.seat as usize);
+            assert!((p.pos[0] - want[0]).abs() < 1e-3, "{} x", ride.label());
+            assert!((p.pos[1] - want[1]).abs() < 1e-3, "{} y", ride.label());
+            assert!((p.pos[2] - want[2]).abs() < 1e-3, "{} z", ride.label());
+            assert!((p.yaw - yaw).abs() < 1e-3, "{} yaw", ride.label());
+            // 땅에 서 있지 않고 기구 높이에 앉아 있다.
+            assert!(p.pos[1] > 0.1, "{} 높이가 땅이다: {}", ride.label(), p.pos[1]);
+            // 탑승 중 대사가 1,000가지 표현에서 나왔다.
+            assert!(!p.say.is_empty(), "{} 탑승 대사가 없다", ride.label());
+        }
+        // 시계가 흐르면 기구를 따라 자리도 바뀐다.
+        let before: Vec<[f32; 3]> = (1..4).map(|i| w.pets[i].pos).collect();
+        for _ in 0..20 {
+            w.tick(1.0);
+        }
+        let mut moved = 0;
+        for k in 0..3 {
+            let p = &w.pets[1 + k];
+            let d = ((p.pos[0] - before[k][0]).powi(2) + (p.pos[2] - before[k][2]).powi(2)).sqrt();
+            if d > 0.2 {
+                moved += 1;
+            }
+        }
+        assert!(moved >= 2, "기구를 따라 움직인 로봇이 {moved}마리뿐");
+    }
+
+    /// 성향이 기구 선택을 가른다 — 모험가·승부사는 코스터, 감성·느긋은 관람차·회전목마.
+    #[test]
+    fn tendency_decides_which_ride_a_robot_picks() {
+        let thrill = voice::pick_ride(1, 0.01); // 루루 · 겁 없는 모험가
+        assert_eq!(thrill, 0, "모험가가 코스터를 안 고른다");
+        let calm = voice::pick_ride(4, 0.99); // 나나 · 느긋한 몽상가
+        assert_ne!(calm, 0, "느긋한 로봇이 코스터만 고른다");
+        // 15마리 모두 빈 좌석이 겹치지 않게 앉는다.
+        let mut w = World::new();
+        for i in 0..5 {
+            w.pets[i].mode = Mode::Park;
+            w.pets[i].ride = Some(Ride::Ferris);
+            w.pets[i].seat = w.free_seat(i, Ride::Ferris) as u8;
+        }
+        let seats: HashSet<u8> = (0..5).map(|i| w.pets[i].seat).collect();
+        assert_eq!(seats.len(), 5, "관람차 좌석이 겹친다: {seats:?}");
+    }
+
+    /// 기구를 다 타고 내리면 값을 내고 기념품을 받으며 하차 대사가 남는다.
+    #[test]
+    fn finishing_a_ride_settles_the_ticket_and_says_a_line() {
+        let mut w = World::new();
+        let i = 3;
+        w.pets[i].mode = Mode::Park;
+        w.pets[i].ride = Some(Ride::Coaster);
+        w.pets[i].seat = 0;
+        w.pets[i].mode_until = w.clock - 1.0;
+        let visits = w.park_visits;
+        w.tick(0.2);
+        assert_eq!(w.pets[i].mode, Mode::Idle);
+        assert!(w.pets[i].ride.is_none());
+        assert_eq!(w.pets[i].last_ride, Some(Ride::Coaster));
+        assert_eq!(w.park_visits, visits + 1);
+        assert!(!w.pets[i].say.is_empty(), "하차 대사가 없다");
+        assert!(
+            w.log.iter().any(|l| l.text.contains("롤러코스터")),
+            "하차 기록이 없다"
+        );
+    }
+
+    /// 집에서 쉬면 기분이 확실히 좋아지고, 집·가구가 좋을수록 더 빨리 좋아진다.
+    #[test]
+    fn resting_at_home_lifts_the_mood_and_nice_homes_lift_it_more() {
+        let mut poor = World::new();
+        let mut rich = World::new();
+        for w in [&mut poor, &mut rich] {
+            for i in 0..PET_COUNT {
+                let (hx, hz) = (w.pets[i].home_x, w.pets[i].home_z);
+                w.pets[i].pos = [hx, 0.0, hz];
+                w.pets[i].energy = 0.3;
+                w.pets[i].mode = Mode::Idle;
+                w.pets[i].at_home = true;
+                w.pets[i].home_since = w.clock;
+                w.pets[i].stay_until = w.clock + 1e9;
+            }
+        }
+        // rich 쪽은 집을 10단계로 올리고 가구를 다 채운다.
+        for i in 0..PET_COUNT {
+            rich.pets[i].wallet.house = 10;
+            rich.pets[i].wallet.furniture = 0x0fff;
+        }
+        let before_poor: Vec<f32> = poor.pets.iter().map(|p| positive_mass(&p.mood)).collect();
+        let before_rich: Vec<f32> = rich.pets.iter().map(|p| positive_mass(&p.mood)).collect();
+        for _ in 0..30 {
+            poor.tick(1.0);
+            rich.tick(1.0);
+        }
+        let gain_poor: f32 = poor
+            .pets
+            .iter()
+            .enumerate()
+            .map(|(i, p)| positive_mass(&p.mood) - before_poor[i])
+            .sum();
+        let gain_rich: f32 = rich
+            .pets
+            .iter()
+            .enumerate()
+            .map(|(i, p)| positive_mass(&p.mood) - before_rich[i])
+            .sum();
+        assert!(gain_poor > 0.0, "집에서 쉬어도 기분이 안 좋아진다: {gain_poor}");
+        assert!(
+            gain_rich > gain_poor,
+            "좋은 집이 더 좋아져야 한다: {gain_rich} vs {gain_poor}"
+        );
+        // 집에서 쉬는 동안에도 표현 엔진의 한마디가 붙는다.
+        assert!(rich.pets.iter().take(PET_COUNT).any(|p| !p.say.is_empty()));
+    }
+
+    fn positive_mass(mood: &[f32; OUT]) -> f32 {
+        let mut s = 0.0;
+        for &e in POSITIVE_EMOTIONS.iter() {
+            for v in 0..VARIANT_COUNT {
+                s += mood[e * VARIANT_COUNT + v];
+            }
+        }
+        s
+    }
+
+    /// 최근에 기구를 탄 로봇이 만나면 기구 이야기가 대화 화제로 오간다.
+    #[test]
+    fn ride_experience_becomes_a_topic_between_robots() {
+        let mut w = World::new();
+        w.pets[0].last_ride = Some(Ride::Ferris);
+        w.pets[0].last_ride_at = w.clock;
+        for i in 0..2 {
+            w.pets[i].pos = [0.0, 0.0, 0.0];
+            w.pets[i].mode = Mode::Idle;
+            w.pets[i].energy = 0.9;
+            w.pets[i].job_ready = 1e9;
+            w.pets[i].shop_ready = 1e9;
+        }
+        w.race_cool = 1e9;
+        let mut found = false;
+        for _ in 0..80 {
+            w.pets[1].pos = [0.3, 0.0, 0.0];
+            w.pets[1].mode = Mode::Idle;
+            w.tick(0.5);
+            if w.log.iter().any(|l| l.text.contains("관람차")) {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "기구 이야기가 대화 화제로 오가지 않는다");
     }
 
     #[test]

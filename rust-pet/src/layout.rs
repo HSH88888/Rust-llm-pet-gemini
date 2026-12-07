@@ -593,6 +593,72 @@ pub fn amuse_inside(x: f32, z: f32) -> bool {
     (x - AMUSE_CX).powi(2) + (z - AMUSE_CZ).powi(2) < AMUSE_R * AMUSE_R
 }
 
+// ---------------------------------------------------------------- 놀이기구 좌표
+//
+// 기구의 움직임은 **여기 한 곳**에만 둔다 — 화면(`scene`)이 기구를 그리고, 생활 틱
+// (`world`)이 로봇을 같은 자리에 태운다. 두 곳이 같은 식을 쓰므로 로봇이 칸 밖으로
+// 떨어지지 않는다.
+
+/// 롤러코스터 레일 위 좌표(진행도 0..1) — 닫힌 Catmull-Rom.
+pub fn coaster_point(p: f32) -> [f32; 3] {
+    let n = COASTER_CTRL.len();
+    let p = p.rem_euclid(1.0);
+    let f = p * n as f32;
+    let i = f.floor() as usize % n;
+    let t = f - f.floor();
+    let g = |k: usize| {
+        let (x, z, h) = COASTER_CTRL[k % n];
+        [x, h, z]
+    };
+    let (p0, p1, p2, p3) = (g(i + n - 1), g(i), g(i + 1), g(i + 2));
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let at = |a: f32, b: f32, c: f32, d: f32| {
+        0.5 * ((2.0 * b) + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (-a + 3.0 * b - 3.0 * c + d) * t3)
+    };
+    [
+        at(p0[0], p1[0], p2[0], p3[0]),
+        at(p0[1], p1[1], p2[1], p3[1]),
+        at(p0[2], p1[2], p2[2], p3[2]),
+    ]
+}
+
+/// 롤러코스터 열차 칸 위치(초당 0.055바퀴 — 천천히 한 바퀴).
+pub fn coaster_train_pos(clock: f32, car: usize) -> (f32, f32, f32) {
+    let p = (clock * 0.055 - car as f32 * 0.012).rem_euclid(1.0);
+    let a = coaster_point(p);
+    (a[0], a[1], a[2])
+}
+
+/// 열차 칸이 향하는 yaw — 레일이 흐르는 쪽.
+pub fn coaster_train_yaw(clock: f32, car: usize) -> f32 {
+    let (x, _y, z) = coaster_train_pos(clock, car);
+    let (nx, _ny, nz) = coaster_train_pos(clock - 0.01, car);
+    (nz - z).atan2(nx - x) + PI / 2.0
+}
+
+/// 관람차 캐빈 위치와 바깥을 보는 yaw.
+pub fn ferris_cabin(clock: f32, k: usize) -> ([f32; 3], f32) {
+    let a = clock * 0.16 + k as f32 / FERRIS_CABINS as f32 * TAU;
+    let x = FERRIS_CX;
+    let y = FERRIS_HUB + a.sin() * FERRIS_R;
+    let z = FERRIS_CZ + a.cos() * FERRIS_R;
+    // 캐빈에서 바깥(바퀴 중심 반대쪽)을 본다.
+    let yaw = (x - FERRIS_CX).atan2(-(z - FERRIS_CZ));
+    ([x, y, z], yaw)
+}
+
+/// 회전목마 목마 위치와 도는 방향 yaw.
+pub fn carousel_horse(clock: f32, k: usize) -> ([f32; 3], f32) {
+    let a = clock * 0.5 + k as f32 / 6.0 * TAU;
+    let x = CAROUSEL_CX + a.cos() * 3.1;
+    let z = CAROUSEL_CZ + a.sin() * 3.1;
+    let y = 0.9 + (clock * 2.4 + k as f32).sin().abs() * 0.35;
+    // 원을 따라 도는 방향(−sin a, cos a).
+    let yaw = (-a.sin()).atan2(-a.cos());
+    ([x, y, z], yaw)
+}
+
 // ---------------------------------------------------------------- 좌표 도우미
 
 /// 방위각·반지름 → 좌표(마을 가운데 기준).

@@ -104,7 +104,7 @@ fn no_network_or_platform_hacks_in_source() {
 
 #[test]
 fn version_and_shape_are_reported() {
-    assert_eq!(rust_pet::VERSION, "2.2.0");
+    assert_eq!(rust_pet::VERSION, "2.3.0");
     assert_eq!(rust_pet::world::ACTOR_COUNT, 15);
     assert_eq!(rust_pet::econ::HOUSE_NAMES.len(), 10);
     assert_eq!(rust_pet::states::states().len(), 120);
@@ -113,4 +113,7 @@ fn version_and_shape_are_reported() {
     assert_eq!(rust_pet::net::HIDDEN, 64);
     assert_eq!(rust_pet::net::OUT, 120);
     assert_eq!(rust_pet::net::PARAM_COUNT, 64_248);
+    // v2.3.0 — 성향 15개와 1,000가지가 넘는 표현.
+    assert_eq!(rust_pet::voice::PROFILES.len(), rust_pet::world::ACTOR_COUNT);
+    assert!(rust_pet::voice::expression_count() >= 1_000);
 }

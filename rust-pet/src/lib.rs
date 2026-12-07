@@ -6,6 +6,7 @@
 //! * [`brain`] — 즉각 반응, 기분 관성, Cross-Entropy 즉석 학습, 저장/복원
 //! * [`world`] — 3D 공간의 로봇 마을: 성향·이동·친밀도·감정 전염·생활 틱
 //! * [`econ`] — 마을 경제: 지갑·두 종류 경주·상가·차고·수리소·놀이공원·공장 생산 배당
+//! * [`voice`] — 로봇 성향(8축 벡터)과 1,000가지가 넘는 한국어 표현 엔진
 //! * [`scene`] — 순수 러스트 3D 장면: 정적·동적 정점 매시, 카메라, 레이캐스트
 //! * [`gles`] — OpenGL ES 3.0 C FFI 렌더러(외부 크레이트 0개)
 //!
@@ -27,6 +28,7 @@ pub mod signals;
 pub mod states;
 pub mod store;
 pub mod teacher;
+pub mod voice;
 pub mod world;
 
 #[cfg(any(target_os = "android", feature = "jni-host"))]

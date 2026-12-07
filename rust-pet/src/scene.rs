@@ -1,4 +1,4 @@
-//! 순수 러스트 3D 장면 `v2.2.0` — 마을·두 트랙·차고·수리소·놀이공원·로봇·자동차의
+//! 순수 러스트 3D 장면 `v2.3.0` — 마을·두 트랙·차고·수리소·놀이공원·로봇·자동차의
 //! **정점 매시를 직접 만든다**(외부 라이브러리 0개). GL 호출은 [`crate::gles`] 가 한다.
 //!
 //! * 정적 매시: 땅·도로·타원 트랙·S자 서킷·상가·공장·은행·단지·차고·수리소·놀이공원
@@ -12,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 
 use crate::econ;
 use crate::layout;
-use crate::world::{Pet, World, ACTOR_COUNT};
+use crate::world::{Mode, Pet, World, ACTOR_COUNT};
 
 /// 정점 하나 = 위치(3) + 법선(3) + 색(3) + 발광(1) = 10 float.
 ///
@@ -431,31 +431,23 @@ impl Mesh {
 
 // ---------------------------------------------------------------- 롤러코스터 곡선
 
-/// 롤러코스터 레일 위 좌표(진행도 0..1) — 닫힌 Catmull-Rom.
-pub fn coaster_point(p: f32) -> [f32; 3] {
-    let n = layout::COASTER_CTRL.len();
-    let p = p.rem_euclid(1.0);
-    let f = p * n as f32;
-    let i = f.floor() as usize % n;
-    let t = f - f.floor();
-    let g = |k: usize| {
-        let (x, z, h) = layout::COASTER_CTRL[k % n];
-        [x, h, z]
-    };
-    let (p0, p1, p2, p3) = (g(i + n - 1), g(i), g(i + 1), g(i + 2));
-    let t2 = t * t;
-    let t3 = t2 * t;
-    let at = |a: f32, b: f32, c: f32, d: f32| {
-        0.5 * ((2.0 * b) + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (-a + 3.0 * b - 3.0 * c + d) * t3)
-    };
-    [at(p0[0], p1[0], p2[0], p3[0]), at(p0[1], p1[1], p2[1], p3[1]), at(p0[2], p1[2], p2[2], p3[2])]
-}
+/// 롤러코스터 레일 위 좌표·열차 위치는 [`crate::layout`] 에 있다 — 생활 틱이 로봇을
+/// 같은 자리에 태우려면 한 곳에만 있어야 한다. 여기서는 이름만 그대로 이어 준다.
+pub use crate::layout::{coaster_point, coaster_train_pos};
 
-/// 롤러코스터 열차 위치(초당 0.055바퀴 — 천천히 한 바퀴).
-pub fn coaster_train_pos(clock: f32, car: usize) -> (f32, f32, f32) {
-    let p = (clock * 0.055 - car as f32 * 0.012).rem_euclid(1.0);
-    let a = coaster_point(p);
-    (a[0], a[1], a[2])
+/// 물길 — 시작·끝 사이를 짧은 토막(약 24)으로 나눠 깐다. 평원과 같은 이유(그림자).
+fn river_into(m: &mut Mesh, a: [f32; 2], b: [f32; 2], width: f32, col: Col) {
+    let dx = b[0] - a[0];
+    let dz = b[1] - a[1];
+    let len = (dx * dx + dz * dz).sqrt().max(1.0);
+    let steps = ((len / 24.0).ceil() as usize).max(2);
+    for k in 0..steps {
+        let t0 = k as f32 / steps as f32;
+        let t1 = (k + 1) as f32 / steps as f32;
+        let p0 = [a[0] + dx * t0, a[1] + dz * t0];
+        let p1 = [a[0] + dx * t1, a[1] + dz * t1];
+        m.beam([p0[0], 0.06, p0[1]], [p1[0], 0.06, p1[1]], width, 0.06, col);
+    }
 }
 
 // ---------------------------------------------------------------- 정적 매시(마을)
@@ -516,10 +508,41 @@ pub fn static_mesh() -> Mesh {
             m.quad([x0, 0.0, z0], [x0, 0.0, z1], [x1, 0.0, z1], [x1, 0.0, z0], tone);
         }
     }
-    // 땅 둘레 — 아래로 떨어지는 흙 단면
+    // 땅 둘레 — 예전에는 흙 단면이 그대로 보여 마을 판이 섬처럼 허공에 떠 있었다.
+    // 이제는 바로 아래를 **외곽 평원**이 받치므로, 얇은 잔디 띠만 남겨 판 끝을 부드럽게.
     let half_x = (gx1 - gx0) * 0.5;
     let cx = (gx0 + gx1) * 0.5;
-    m.block(cx, 0.0, -1.2, -0.06, half_x, gz, [0.42, 0.34, 0.26]);
+    m.block(cx, 0.0, -0.10, -0.02, half_x, gz, [0.56, 0.74, 0.46]);
+
+    // ---- 외곽 평원 — 마을 판 바깥으로 끝없이 이어지는 연두빛 대지.
+    m.disc(0.0, 0.0, -0.06, 470.0, 96, [0.68, 0.87, 0.56]);
+
+    // ---- 강 — 대지 서쪽과 동쪽으로 길게 흐르는 물길. (먼 안개에 옅게 섞인다)
+    let water: Col = [0.55, 0.79, 0.94];
+    let water_far: Col = [0.66, 0.85, 0.96];
+    river_into(&mut m, [-250.0, 150.0], [-72.0, -190.0], 22.0, water);
+    river_into(&mut m, [96.0, -215.0], [268.0, 120.0], 17.0, water);
+    river_into(&mut m, [-330.0, -215.0], [330.0, -262.0], 26.0, water_far);
+
+    // ---- 지평선의 먼 산 — 두 줄로 겹쳐 놓은 낮은 푸른 봉우리(앞줄은 조금 진하게).
+    for (row, count, base_r, h0, h_step, rad0) in [
+        (0usize, 30usize, 250.0f32, 11.0f32, 3.2f32, 30.0f32),
+        (1, 34, 320.0, 22.0, 5.5, 40.0),
+    ] {
+        for k in 0..count {
+            let a = k as f32 / count as f32 * TAU + 0.11 + row as f32 * 0.05;
+            let r = base_r + (k % 3) as f32 * 30.0;
+            let h = h0 + ((k * 7) % 5) as f32 * h_step;
+            let rad = rad0 + ((k * 5) % 4) as f32 * 10.0;
+            let t = ((k % 4) as f32) / 3.0 - row as f32 * 0.25;
+            let col = [
+                (0.56 + 0.24 * t).clamp(0.0, 1.0),
+                (0.70 + 0.19 * t).clamp(0.0, 1.0),
+                (0.86 + 0.10 * t).clamp(0.0, 1.0),
+            ];
+            m.cone(a.sin() * r, a.cos() * r, -3.0, h, rad, 7, col);
+        }
+    }
     // 마을 판·공원·산책로·놀이터 — 따뜻한 모래빛 광장과 밝은 잔디
     m.disc(0.0, 0.0, 0.02, layout::VILLAGE_RADIUS, 48, GRASS_DARK);
     m.disc(0.0, 0.0, 0.03, layout::PARK_RADIUS + 0.6, 40, [0.55, 0.78, 0.47]);
@@ -1546,44 +1569,75 @@ pub fn dynamic_mesh_into(w: &World, m: &mut Mesh) {
             .unwrap_or(false);
         let in_car = p.driving || racing_car;
         let talking = w.talking(p.id);
+        // 놀이기구에 타고 있으면 기구 좌석 자리에 앉힌다 — 생활 틱과 같은 식이라
+        // 차칸·캐빈·말 위에서 정확히 함께 움직인다.
+        let riding = if p.mode == Mode::Park { p.ride } else { None };
         if in_car && p.wallet.car > 0 {
             car(&mut *m, [p.pos[0], 0.0, p.pos[2]], p.yaw, p.wallet.car, p.id % 2 == 0);
             robot(&mut *m, [p.pos[0], 0.52, p.pos[2]], p.yaw, p, true, clock, talking);
+        } else if let Some(ride) = riding {
+            let (pos, yaw) = ride.seat_pose(clock, p.seat as usize);
+            robot(&mut *m, pos, yaw, p, true, clock, talking);
         } else {
             robot(&mut *m, [p.pos[0], p.pos[1], p.pos[2]], p.yaw, p, false, clock, talking);
         }
     }
 
-    // ---- 놀이기구 움직임
-    // 관람차 캐빈
-    let (fx, fz) = (layout::FERRIS_CX, layout::FERRIS_CZ);
+    // ---- 놀이기구 움직임 — 좌표는 전부 layout 이 정한다(생활 틱과 같은 식).
+    // 관람차 — 안이 보이는 곤돌라(바닥·지붕·네 기둥). 타고 있으면 로봇이 그 안에 보인다.
     for k in 0..layout::FERRIS_CABINS {
-        let a = clock * 0.16 + k as f32 / layout::FERRIS_CABINS as f32 * TAU;
-        let x = fx;
-        let y = layout::FERRIS_HUB + a.sin() * layout::FERRIS_R;
-        let z = fz + a.cos() * layout::FERRIS_R;
+        let (c, yaw) = layout::ferris_cabin(clock, k);
+        let (x, y, z) = (c[0], c[1], c[2]);
         let col = if k % 2 == 0 { [0.94, 0.44, 0.42] } else { [0.36, 0.62, 0.90] };
-        m.boxat([x, y - 0.45, z], 0.0, 0.55, 0.45, 0.7, col);
-        m.beam([x, y, z], [x, y - 0.05, z], 0.06, 0.06, STEEL);
+        let f = [yaw.sin(), 0.0, -yaw.cos()];
+        let r = [yaw.cos(), 0.0, yaw.sin()];
+        m.boxat([x, y - 0.86, z], yaw, 0.62, 0.05, 0.76, col);            // 바닥
+        m.boxat([x, y - 0.08, z], yaw, 0.68, 0.05, 0.80, [0.96, 0.96, 0.99]); // 지붕
+        for (a, b) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let px = x + r[0] * a * 0.60 + f[0] * b * 0.72;
+            let pz = z + r[2] * a * 0.60 + f[2] * b * 0.72;
+            m.boxat([px, y - 0.47, pz], yaw, 0.045, 0.36, 0.045, shade(col, 0.78));
+        }
+        // 바퀴 테에 매단 팔
+        m.beam([x, y + 0.16, z], [x, y - 0.04, z], 0.07, 0.07, STEEL);
     }
     // 회전목마 목마
-    let (cx, cz) = (layout::CAROUSEL_CX, layout::CAROUSEL_CZ);
     for k in 0..6 {
-        let a = clock * 0.5 + k as f32 / 6.0 * TAU;
-        let x = cx + a.cos() * 3.1;
-        let z = cz + a.sin() * 3.1;
-        let y = 0.9 + (clock * 2.4 + k as f32).sin().abs() * 0.35;
-        m.boxat([x, y, z], a, 0.28, 0.30, 0.62, if k % 2 == 0 { [0.96, 0.94, 0.90] } else { [0.86, 0.66, 0.44] });
+        let (c, yaw) = layout::carousel_horse(clock, k);
+        let (x, y, z) = (c[0], c[1], c[2]);
+        m.boxat([x, y, z], yaw, 0.28, 0.30, 0.62, if k % 2 == 0 { [0.96, 0.94, 0.90] } else { [0.86, 0.66, 0.44] });
         m.cylinder(x, z, 0.35, y + 0.45, 0.04, 5, [1.0, 0.88, 0.40]);
+        // 목마 머리
+        m.boxat([x + yaw.sin() * 0.55, y + 0.28, z - yaw.cos() * 0.55], yaw, 0.16, 0.20, 0.20, [0.92, 0.90, 0.86]);
+        // 등받침 안장
+        m.boxat([x, y + 0.26, z], yaw, 0.22, 0.04, 0.30, [0.86, 0.42, 0.40]);
     }
-    // 롤러코스터 열차 3량
+    // 롤러코스터 열차 3량 — 로봇이 타고 있으면 지붕을 걷어 내고 등받이만 남긴다.
     for k in 0..3 {
         let (x, y, z) = coaster_train_pos(clock, k);
-        let next = coaster_train_pos(clock - 0.01, k);
-        let yaw = (next.2 - z).atan2(next.0 - x);
-        m.boxat([x, y + 0.25, z], yaw, 0.5, 0.32, 0.8, if k == 0 { [0.92, 0.30, 0.32] } else { [0.96, 0.72, 0.28] });
-        m.boxat([x, y + 0.62, z], yaw, 0.42, 0.22, 0.55, [0.30, 0.34, 0.40]);
+        let yaw = layout::coaster_train_yaw(clock, k);
+        let f = [yaw.sin(), 0.0, -yaw.cos()];
+        let rider = w
+            .pets
+            .iter()
+            .any(|p| p.ride == Some(crate::world::Ride::Coaster) && p.seat as usize == k);
+        // 차체는 낮게 — 로봇이 타면 상체가 다 보이도록(열린 칸).
+        m.boxat([x, y + 0.12, z], yaw, 0.5, 0.20, 0.8, if k == 0 { [0.92, 0.30, 0.32] } else { [0.96, 0.72, 0.28] });
+        if rider {
+            // 뒤에 등받이, 옆에 손잡이
+            m.boxat([x - f[0] * 0.70, y + 0.55, z - f[2] * 0.70], yaw, 0.46, 0.40, 0.05, [0.30, 0.34, 0.40]);
+            for s in [-1.0f32, 1.0] {
+                let rx = yaw.cos() * s * 0.46;
+                let rz = yaw.sin() * s * 0.46;
+                m.boxat([x + rx, y + 0.38, z + rz], yaw, 0.05, 0.16, 0.52, [0.40, 0.44, 0.50]);
+            }
+        } else {
+            m.boxat([x, y + 0.62, z], yaw, 0.42, 0.22, 0.55, [0.30, 0.34, 0.40]);
+        }
     }
+
+    // ---- 하늘의 뭉게구름 — 아주 천천히 마을 둘레를 돈다.
+    clouds_into(m, clock);
 
     // ---- 경기 중 마커(결승기둥)
     if let Some(r) = &w.race {
@@ -1596,6 +1650,43 @@ pub fn dynamic_mesh_into(w: &World, m: &mut Mesh) {
         m.cylinder(x + 2.6, z, 0.0, 3.4, 0.07, 5, WHITE);
         m.boxat([x + 2.85, 3.1, z], 0.0, 0.3, 0.22, 0.02, flag);
     }
+}
+
+/// 하늘에 떠서 천천히 흐르는 하얀 뭉게구름 — 작은 구 5개를 겹쳐 한 덩이로 만든다.
+///
+/// 로봇·열차와 같이 매 프레임 만드는 매시에 넣는다(움직이기 때문). 구름은 스스로
+/// 빛나는 색으로 그려 해가 진 뒤에도 하얗게 남는다.
+fn clouds_into(m: &mut Mesh, clock: f32) {
+    const WHITE: Col = [0.99, 0.99, 1.0];
+    // (좌우, 위아래, 반지름) — 겹치면 뭉게뭉게한 한 덩이가 된다.
+    const PUFFS: [(f32, f32, f32); 5] = [
+        (0.0, 0.0, 8.4),
+        (-10.0, -1.4, 6.2),
+        (9.6, -1.8, 6.6),
+        (-3.6, 3.2, 5.4),
+        (4.4, 2.6, 5.0),
+    ];
+    for k in 0..10 {
+        let a = k as f32 / 10.0 * TAU + k as f32 * 0.37 + clock * 0.0045;
+        let dist = 132.0 + (k % 5) as f32 * 23.0;
+        let x = a.sin() * dist;
+        let z = a.cos() * dist;
+        let y = 46.0 + (k % 4) as f32 * 9.5;
+        let (ss, cc) = (k as f32 * 0.7).sin_cos();
+        for (dx, dy, r) in PUFFS {
+            // 덩이를 구름마다 조금씩 돌려 두어 다 같은 모양이 되지 않게.
+            let ox = dx * cc - (drift(k) * 4.0) * ss;
+            let oz = dx * ss + (drift(k) * 4.0) * cc;
+            m.with_glow(1.0, |m| {
+                m.sphere([x + ox, y + dy * 1.6, z + oz * 0.6], r * 1.15, r * 0.60, r * 0.92, 6, 3, WHITE)
+            });
+        }
+    }
+}
+
+/// 구름마다 고정된 작은 오프셋 0..1 — 같은 고리를 돌아도 모양이 겹치지 않게.
+fn drift(k: usize) -> f32 {
+    ((k as f32 * 0.618).fract() - 0.5) * 0.8
 }
 
 /// 건물 한 채 — 단계가 높을수록 층이 늘고 지붕·기둥이 생긴다.
@@ -2429,9 +2520,75 @@ mod tests {
     fn the_static_world_is_big_and_on_the_ground() {
         let m = static_mesh();
         assert!(m.len() > 8000, "마을 정적 매시가 너무 작다: {}", m.len());
-        // 좌표가 모두 대지 근처에 있다(터무니없는 값이 없다).
+        // 좌표가 모두 대지·먼 산 근처에 있다(터무니없는 값이 없다).
+        let mut far = 0usize;
         for v in m.v.chunks(FLOATS_PER_VERTEX) {
-            assert!(v[0].abs() < 200.0 && v[1].abs() < 60.0 && v[2].abs() < 200.0, "{:?}", &v[..3]);
+            assert!(v[0].abs() < 500.0 && v[1].abs() < 120.0 && v[2].abs() < 500.0, "{:?}", &v[..3]);
+            if v[0].abs() > 200.0 || v[2].abs() > 200.0 {
+                far += 1;
+            }
+        }
+        // 마을 판이 허공에 뜨지 않도록 외곽 평원·강·먼 산이 실제로 들어 있어야 한다.
+        assert!(far > 500, "외곽 풍경(평원·강·먼 산)이 없다: {far}");
+    }
+
+    #[test]
+    fn the_outskirts_ground_the_village_and_clouds_float_above() {
+        // 외곽 평원은 마을 판보다 아주 조금 아래 — 판 끝이 떠 보이지 않게 받친다.
+        let m = static_mesh();
+        let mut plain = 0usize;
+        let mut mountain = 0usize;
+        for v in m.v.chunks(FLOATS_PER_VERTEX) {
+            let (x, y, z) = (v[0], v[1], v[2]);
+            let r = (x * x + z * z).sqrt();
+            // 외곽 평원은 y = -0.06 에 깔린 큰 원판 — 마을 판(반지름 100 남짓)보다 훨씬 멀리까지.
+            if (y + 0.06).abs() < 0.005 && r > 380.0 {
+                plain += 1;
+            }
+            if r > 200.0 && y > 8.0 {
+                mountain += 1;
+            }
+        }
+        assert!(plain > 100, "외곽 평원이 없다: {plain}");
+        assert!(mountain > 50, "지평선의 먼 산이 없다: {mountain}");
+
+        // 구름은 하늘(40m 위)에 떠 있어야 한다.
+        let w = World::new();
+        let d = dynamic_mesh(&w);
+        let high = d
+            .v
+            .chunks(FLOATS_PER_VERTEX)
+            .filter(|v| v[1] > 35.0)
+            .count();
+        assert!(high > 200, "하늘의 구름이 없다: {high}");
+    }
+
+    #[test]
+    fn a_rider_is_drawn_where_the_ride_sits() {
+        use crate::world::{Mode, Ride};
+        let mut w = World::new();
+        let rides = [Ride::Coaster, Ride::Ferris, Ride::Carousel];
+        for (k, ride) in rides.iter().enumerate() {
+            w.pets[k + 1].mode = Mode::Park;
+            w.pets[k + 1].ride = Some(*ride);
+            w.pets[k + 1].seat = 0;
+        }
+        let m = dynamic_mesh(&w);
+        for ride in rides.iter() {
+            let (pos, _) = ride.seat_pose(w.clock, 0);
+            // 로봇의 눈·안테나는 스스로 빛난다(glow=1) — 기구에는 그런 정점이 없다.
+            // 그래서 좌석 자리에 빛나는 정점이 있으면 로봇이 거기 앉은 것이다.
+            let glow = m
+                .v
+                .chunks(FLOATS_PER_VERTEX)
+                .filter(|v| {
+                    v[9] > 0.5
+                        && (v[0] - pos[0]).abs() < 0.6
+                        && (v[1] - pos[1] - 0.7).abs() < 0.5
+                        && (v[2] - pos[2]).abs() < 0.6
+                })
+                .count();
+            assert!(glow > 20, "{} 좌석에 로봇이 앉아 있지 않다: {glow}개", ride.label());
         }
     }
 

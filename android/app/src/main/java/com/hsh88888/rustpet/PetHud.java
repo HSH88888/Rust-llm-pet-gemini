@@ -438,7 +438,11 @@ public class PetHud {
             TextView name = (TextView) ((LinearLayout) bottomBar.getChildAt(0)).getChildAt(0);
             TextView sub = (TextView) ((LinearLayout) bottomBar.getChildAt(0)).getChildAt(1);
             name.setText(sel.chipLine());
-            sub.setText(sel.state.name + (sel.atHome ? " · 집에서 쉬는 중" : ""));
+            String subLine = sel.state.name;
+            if (sel.rideLabel != null && !sel.rideLabel.isEmpty()) subLine += " · " + sel.rideLabel + " 타는 중";
+            else if (sel.atHome) subLine += " · 집에서 쉬는 중";
+            if (sel.tendency != null && !sel.tendency.isEmpty()) subLine += " · " + sel.tendency;
+            sub.setText(subLine);
             input.setHint(sel.name + "에게 말해 보세요...");
         }
         ensureLabels(snapshot.pets.size());
@@ -499,7 +503,10 @@ public class PetHud {
         for (int i = 0; i < world.pets.size(); i++) {
             WorldPet p = world.pets.get(i);
             String text = "";
-            if (i == selected && p.hint != null && !p.hint.isEmpty()) {
+            // 고른 로봇은 1,000가지 표현 엔진이 고른 **한마디**를 말풍선에 그대로 띄운다.
+            if (i == selected && p.say != null && !p.say.isEmpty()) {
+                text = p.say;
+            } else if (i == selected && p.hint != null && !p.hint.isEmpty()) {
                 text = p.hint;
             } else {
                 Talk t = world.talkOf(p.id);
@@ -809,7 +816,14 @@ public class PetHud {
         StringBuilder b = new StringBuilder();
         b.append(p.name).append(" · ").append(p.personality)
                 .append(p.roleLabel().isEmpty() ? "" : " · " + p.roleLabel()).append('\n');
-        b.append(p.hint).append("\n\n");
+        if (p.tendency != null && !p.tendency.isEmpty()) {
+            b.append("🎭 ").append(p.tendency);
+            if (p.tendencyTag != null && !p.tendencyTag.isEmpty()) b.append(" — ").append(p.tendencyTag);
+            b.append('\n');
+        }
+        b.append(p.hint).append("\n");
+        if (p.say != null && !p.say.isEmpty()) b.append("💬 \"").append(p.say).append("\"\n");
+        b.append('\n');
         b.append(p.inventoryText()).append("\n\n");
         b.append("—— 최근 장부 ——\n");
         if (p.ledger.isEmpty()) b.append("아직 거래가 없어요\n");

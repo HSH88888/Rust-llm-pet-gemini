@@ -18,7 +18,7 @@ import javax.microedition.khronos.opengles.GL10;
  *   <li><b>한 손가락 끌기</b> = 마을 돌리기(회전·기울기) — {@code nativeGlesOrbit(dx, dy)}</li>
  *   <li><b>두 손가락 끌기</b> = 지도 위를 1:1 로 평행 이동 — 중점 이동 {@code nativeGlesPan(dx, dy)}</li>
  *   <li><b>두 손가락 벌리기/오므리기</b> = 확대·축소(6~260) — 거리 비율 {@code nativeGlesZoom(scale)}</li>
- *   <li><b>두 손가락 비틀기</b> = 지도 회전 — 각도 변화 {@code nativeGlesOrbit(twist, 0)}</li>
+ *   <li><b>두 손가락 비틀기</b> = 지도 회전 — 손가락이 도는 방향 그대로 {@code nativeGlesOrbit(-twist, 0)}</li>
  *   <li>한 번 탭 = 로봇 고르기(레이캐스트)</li>
  * </ul>
  *
@@ -176,11 +176,15 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
             if (Math.abs(scale - 1f) > 0.0015f) NativePet.nativeGlesZoom(scale);
         }
         // 3) 각도 변화 → 지도 회전(비틀기). 라디안을 화면 px 로 환산해 넘긴다.
+        //
+        // 화면 좌표는 y 가 아래로 커지므로 atan2 는 **시계 방향**이 +다. 카메라 yaw 는
+        // 늘리면 지도가 시계 반대 방향으로 도는 값이라, 손가락을 돌린 방향 그대로 지도가
+        // 돌도록 **부호를 뒤집어** 넘긴다(지도 앱과 같은 감각).
         float da = angle - lastAngle;
         while (da > HALF_PI * 2) da -= (float) (Math.PI * 2);
         while (da < -HALF_PI * 2) da += (float) (Math.PI * 2);
         if (Math.abs(da) > 0.0015f && Math.abs(da) < 0.7f) {
-            NativePet.nativeGlesOrbit(da * TWIST_PX_PER_RAD, 0);
+            NativePet.nativeGlesOrbit(-da * TWIST_PX_PER_RAD, 0);
         }
         lastMx = mx;
         lastMy = my;

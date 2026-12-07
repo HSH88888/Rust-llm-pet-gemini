@@ -37,6 +37,20 @@ fn main() {
         w.tick(5.0);
     }
 
+    // PARK_SHOT=1 — 시험용으로 세 기구에 로봇을 태워 놓고 한 장(탑승 자세 확인).
+    if std::env::var("PARK_SHOT").is_ok() {
+        use rust_pet::world::{Mode, Ride};
+        for (k, ride) in [Ride::Coaster, Ride::Ferris, Ride::Carousel].iter().enumerate() {
+            let i = 1 + k;
+            w.pets[i].mode = Mode::Park;
+            w.pets[i].ride = Some(*ride);
+            w.pets[i].seat = if *ride == Ride::Ferris { 5 } else { 0 };
+            w.pets[i].mode_until = w.clock + 60.0;
+            let (pos, yaw) = ride.seat_pose(w.clock, 0);
+            eprintln!("{:?} 좌석 {:?} yaw {yaw:.2}", ride, pos);
+        }
+    }
+
     let mut mesh = scene::static_mesh();
     let house_shot = std::env::var("HOUSE_SHOT").is_ok();
     let robot_shot = std::env::var("ROBOT_SHOT").is_ok();
@@ -87,21 +101,17 @@ fn main() {
     let mut smap = vec![f32::INFINITY; SHADOW * SHADOW];
     let mut shadow_tris = 0usize;
     for t in 0..tris {
-        let mut sp = [(0.0f32, 0.0f32, 0.0f32); 3];
-        if !project3(&light_vp, &mesh.v, t, SHADOW as f32, SHADOW as f32, &mut sp, false) {
-            continue;
+        let wp = tri_world(&mesh.v, t);
+        for (sp, _wp, _iw) in near_clipped(&light_vp, &wp, SHADOW as f32, SHADOW as f32) {
+            let sp = [(sp[0].0, sp[0].1, sp[0].2 * 0.5 + 0.5), (sp[1].0, sp[1].1, sp[1].2 * 0.5 + 0.5), (sp[2].0, sp[2].1, sp[2].2 * 0.5 + 0.5)];
+            shadow_tris += 1;
+            raster(&sp, SHADOW, SHADOW, |i, _w0, _w1, _w2, _z, _wp| {
+                // 가장 가까운(작은) 깊이만 남긴다.
+                if _z < smap[i] {
+                    smap[i] = _z;
+                }
+            });
         }
-        // 광원 시점 깊이를 창 깊이(0..1)로 — 셰이더가 비교하는 값과 같게.
-        for p in sp.iter_mut() {
-            p.2 = p.2 * 0.5 + 0.5;
-        }
-        shadow_tris += 1;
-        raster(&sp, SHADOW, SHADOW, |i, _w0, _w1, _w2, _z, _wp| {
-            // 가장 가까운(작은) 깊이만 남긴다.
-            if _z < smap[i] {
-                smap[i] = _z;
-            }
-        });
     }
 
     // ---- 2) 하늘 그라데이션(셰이더와 같은 식)
@@ -132,29 +142,19 @@ fn main() {
     let debug_shadow = std::env::var("SNAPSHOT_SHADOW").is_ok();
     let mut shimg = vec![0u8; width * height * 3];
     for t in 0..tris {
-        let mut sp = [(0.0f32, 0.0f32, 0.0f32); 3];
-        if !project3(&vp, &mesh.v, t, width as f32, height as f32, &mut sp, true) {
-            continue;
-        }
-        if sp.iter().any(|p| p.2 <= 0.05) {
-            continue;
-        }
-        drawn += 1;
         let o0 = t * 3 * FLOATS_PER_VERTEX;
         let n = [mesh.v[o0 + 3], mesh.v[o0 + 4], mesh.v[o0 + 5]];
         let col = [mesh.v[o0 + 6], mesh.v[o0 + 7], mesh.v[o0 + 8]];
         let glow = mesh.v[o0 + 9];
-        raster(&sp, width, height, |i, w0, w1, w2, z, _| {
+        let world = tri_world(&mesh.v, t);
+        // 카메라 뒤로 넘어가는 삼각형도 앞부분만 잘라 그린다(평원·산처럼 큰 면).
+        for (sp, wp, iw) in near_clipped(&vp, &world, width as f32, height as f32) {
+            drawn += 1;
+            raster3(&sp, &wp, &iw, width, height, |i, _w0, _w1, _w2, z, pos| {
             if z >= depth[i] {
                 return;
             }
             let k = i * 3;
-            // 보간된 월드 좌표 — 이 픽셀이 그림자 속인지 본다.
-            let pos = [
-                w0 * mesh.v[o0] + w1 * mesh.v[o0 + FLOATS_PER_VERTEX] + w2 * mesh.v[o0 + 2 * FLOATS_PER_VERTEX],
-                w0 * mesh.v[o0 + 1] + w1 * mesh.v[o0 + FLOATS_PER_VERTEX + 1] + w2 * mesh.v[o0 + 2 * FLOATS_PER_VERTEX + 1],
-                w0 * mesh.v[o0 + 2] + w1 * mesh.v[o0 + FLOATS_PER_VERTEX + 2] + w2 * mesh.v[o0 + 2 * FLOATS_PER_VERTEX + 2],
-            ];
             let sh = shadow_at(&smap, &light_vp, pos, n, &sun, texel, world_texel);
             if sh < 0.99 {
                 shadowed_px += 1;
@@ -181,6 +181,7 @@ fn main() {
             color[k + 1] = (c[1].clamp(0.0, 1.0) * 255.0) as u8;
             color[k + 2] = (c[2].clamp(0.0, 1.0) * 255.0) as u8;
         });
+        }
     }
 
     if debug_shadow {
@@ -269,30 +270,80 @@ fn shadow_at(buf: &[f32], light_vp: &[f32; 16], p: [f32; 3], n: [f32; 3], sun: &
     sum / 9.0
 }
 
-/// 삼각형 하나를 화면 좌표로 — 실패하면 false.
-fn project3(
-    vp: &[f32; 16],
-    v: &[f32],
-    t: usize,
-    w: f32,
-    h: f32,
-    out: &mut [(f32, f32, f32); 3],
-    clip: bool,
-) -> bool {
+/// 삼각형 하나의 월드 좌표 세 개.
+fn tri_world(v: &[f32], t: usize) -> [[f32; 3]; 3] {
+    let mut out = [[0.0f32; 3]; 3];
     for k in 0..3 {
         let o = (t * 3 + k) * FLOATS_PER_VERTEX;
-        let p = [v[o], v[o + 1], v[o + 2]];
-        let x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
-        let y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
-        let z = vp[2] * p[0] + vp[6] * p[1] + vp[10] * p[2] + vp[14];
-        let ww = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
-        if clip && ww <= 0.05 {
-            return false;
-        }
-        let ww = if ww.abs() < 1e-6 { 1e-6 } else { ww };
-        out[k] = (((x / ww) * 0.5 + 0.5) * w, (0.5 - (y / ww) * 0.5) * h, z / ww);
+        out[k] = [v[o], v[o + 1], v[o + 2]];
     }
-    true
+    out
+}
+
+/// 카메라 앞(near)에서 잘린 삼각형들 — 화면 좌표·깊이·월드 좌표·1/w 를 함께 돌려준다.
+///
+/// 평원·먼 산처럼 아주 큰 삼각형은 카메라 뒤로 넘어가기 쉽다. 예전에는 그 삼각형을
+/// 통째로 버려서 화면 아래가 뻥 뚫렸다(하늘색). 실제 GPU 처럼 교점을 구해 잘라 낸다.
+type ScreenTri = ([(f32, f32, f32); 3], [[f32; 3]; 3], [f32; 3]);
+
+fn near_clipped(vp: &[f32; 16], wp: &[[f32; 3]; 3], w: f32, h: f32) -> Vec<ScreenTri> {
+    const NEAR: f32 = 0.05;
+    let mut poly: Vec<([f32; 4], [f32; 3])> = Vec::with_capacity(4);
+    for k in 0..3 {
+        let p = wp[k];
+        poly.push((
+            [
+                vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12],
+                vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13],
+                vp[2] * p[0] + vp[6] * p[1] + vp[10] * p[2] + vp[14],
+                vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15],
+            ],
+            p,
+        ));
+    }
+    // Sutherland–Hodgman — w = NEAR 평면
+    let mut cut: Vec<([f32; 4], [f32; 3])> = Vec::with_capacity(4);
+    for i in 0..poly.len() {
+        let (ca, wa) = poly[i];
+        let (cb, wb) = poly[(i + 1) % poly.len()];
+        let da = ca[3] - NEAR;
+        let db = cb[3] - NEAR;
+        if da >= 0.0 {
+            cut.push((ca, wa));
+        }
+        if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+            let t = da / (da - db);
+            let c = [
+                ca[0] + (cb[0] - ca[0]) * t,
+                ca[1] + (cb[1] - ca[1]) * t,
+                ca[2] + (cb[2] - ca[2]) * t,
+                ca[3] + (cb[3] - ca[3]) * t,
+            ];
+            let p = [
+                wa[0] + (wb[0] - wa[0]) * t,
+                wa[1] + (wb[1] - wa[1]) * t,
+                wa[2] + (wb[2] - wa[2]) * t,
+            ];
+            cut.push((c, p));
+        }
+    }
+    let proj = |c: [f32; 4]| -> (f32, f32, f32, f32) {
+        let ww = if c[3].abs() < 1e-6 { 1e-6 } else { c[3] };
+        (((c[0] / ww) * 0.5 + 0.5) * w, (0.5 - (c[1] / ww) * 0.5) * h, c[2] / ww, 1.0 / ww)
+    };
+    let mut out: Vec<ScreenTri> = Vec::with_capacity(2);
+    for k in 1..cut.len().saturating_sub(1) {
+        let (a, wa) = cut[0];
+        let (b, wb) = cut[k];
+        let (c, wc) = cut[k + 1];
+        let (pa, pb, pc) = (proj(a), proj(b), proj(c));
+        out.push((
+            [(pa.0, pa.1, pa.2), (pb.0, pb.1, pb.2), (pc.0, pc.1, pc.2)],
+            [wa, wb, wc],
+            [pa.3, pb.3, pc.3],
+        ));
+    }
+    out
 }
 
 /// 행렬 곱 — 창 좌표(0..1) + 창 깊이.
@@ -303,6 +354,56 @@ fn mul_pt(vp: &[f32; 16], p: [f32; 3]) -> (f32, f32, f32) {
     let ww = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
     let ww = if ww.abs() < 1e-6 { 1e-6 } else { ww };
     (x / ww * 0.5 + 0.5, y / ww * 0.5 + 0.5, z / ww * 0.5 + 0.5)
+}
+
+/// 삼각형 래스터 — 픽셀마다 (버퍼 번호, 무게 3개, 깊이, 월드 좌표)를 넘긴다.
+///
+/// 월드 좌표는 **원근 보정**으로 보간한다(큰 평원·산에서 안개와 그림자가 어긋나지 않게).
+fn raster3<F>(
+    sp: &[(f32, f32, f32); 3],
+    wp: &[[f32; 3]; 3],
+    iw: &[f32; 3],
+    w: usize,
+    h: usize,
+    mut f: F,
+) where
+    F: FnMut(usize, f32, f32, f32, f32, [f32; 3]),
+{
+    let minx = sp.iter().map(|p| p.0).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+    let maxx = (sp.iter().map(|p| p.0).fold(f32::MIN, f32::max).ceil() as i64).clamp(0, w as i64) as usize;
+    let miny = sp.iter().map(|p| p.1).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+    let maxy = (sp.iter().map(|p| p.1).fold(f32::MIN, f32::max).ceil() as i64).clamp(0, h as i64) as usize;
+    if minx >= maxx || miny >= maxy {
+        return;
+    }
+    let (x0, y0) = (sp[0].0, sp[0].1);
+    let (x1, y1) = (sp[1].0, sp[1].1);
+    let (x2, y2) = (sp[2].0, sp[2].1);
+    let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+    if area.abs() < 1e-6 {
+        return;
+    }
+    for y in miny..maxy {
+        for x in minx..maxx {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let b0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) / area;
+            let b1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) / area;
+            let b2 = 1.0 - b0 - b1;
+            // 이웃 삼각형과 변을 공유할 때 반올림으로 1px 틈이 생기지 않게 아주 작게 봐준다.
+            if b0 < -1e-4 || b1 < -1e-4 || b2 < -1e-4 {
+                continue;
+            }
+            let z = b0 * sp[0].2 + b1 * sp[1].2 + b2 * sp[2].2;
+            let q = b0 * iw[0] + b1 * iw[1] + b2 * iw[2];
+            let q = if q.abs() < 1e-9 { 1e-9 } else { q };
+            let pos = [
+                (b0 * iw[0] * wp[0][0] + b1 * iw[1] * wp[1][0] + b2 * iw[2] * wp[2][0]) / q,
+                (b0 * iw[0] * wp[0][1] + b1 * iw[1] * wp[1][1] + b2 * iw[2] * wp[2][1]) / q,
+                (b0 * iw[0] * wp[0][2] + b1 * iw[1] * wp[1][2] + b2 * iw[2] * wp[2][2]) / q,
+            ];
+            f(y * w + x, b0, b1, b2, z, pos);
+        }
+    }
 }
 
 /// 삼각형 래스터 — 픽셀마다 (버퍼 번호, 무게 3개, 깊이)를 넘긴다.
