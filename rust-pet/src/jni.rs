@@ -463,7 +463,21 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSave(
 
 // ---------------------------------------------------------------- 3D 렌더러(OpenGL ES 3.0)
 
-/// GL 스레드에서 매 프레임 — 세계를 러스트 GLES 렌더러로 직접 그린다.
+/// 프레임 사이 실제 경과 시간 — GL 스레드가 매 프레임 부른다. 폰이 느려도 세계는 제 속도로 흐른다.
+fn frame_dt() -> f32 {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let now = std::time::Instant::now();
+    let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let dt = match *g {
+        Some(t) => now.duration_since(t).as_secs_f32(),
+        None => 1.0 / 60.0,
+    };
+    *g = Some(now);
+    // 0.001 초 ~ 0.05 초 — 한 프레임에 세계가 튀지 않게.
+    dt.clamp(0.001, 0.05)
+}
+
+/// GL 스레드에서 매 프레임 — 세계를 제 속도로 굴린 뒤 러스트 GLES 렌더러로 직접 그린다.
 #[no_mangle]
 pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesFrame(
     _env: JniEnv,
@@ -472,10 +486,15 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesFrame(
     width: i32,
     height: i32,
 ) {
+    let dt = frame_dt();
     if let Some(h) = handle_ref(handle) {
-        // 월드 틱이 같은 순간에 돌고 있으면 이 프레임은 건너뛴다(화면 멈춤 없음).
-        if let Ok(s) = h.session.try_lock() {
+        if let Ok(mut s) = h.session.lock() {
+            s.world.tick(dt);
             crate::gles::frame(&s.world, width, height);
+            // 30초에 한 번만 디스크에 남긴다(사고로 꺼져도 생활이 남게).
+            if s.world.tick % 1800 == 0 {
+                let _ = s.world.save();
+            }
         }
     }
 }
@@ -504,6 +523,17 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesOrbit(
     dy: f32,
 ) {
     crate::gles::orbit(dx, dy);
+}
+
+/// 두 손가락으로 지도 밀기 — 중점이 움직인 픽셀만큼 카메라 target 이 따라간다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesPan(
+    _env: JniEnv,
+    _class: JObject,
+    dx: f32,
+    dy: f32,
+) {
+    crate::gles::pan(dx, dy);
 }
 
 #[no_mangle]
@@ -551,19 +581,33 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesPick(
 }
 
 /// 월드 좌표 → 화면 px — 말풍선·이름표를 띄울 자리. "x,y" 또는 빈 문자열.
+/// 마지막으로 그린 프레임의 행렬을 쓰므로 월드 락을 잡지 않는다.
 #[no_mangle]
 pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesProject(
     env: JniEnv,
     _class: JObject,
-    handle: i64,
+    _handle: i64,
     x: f32,
     y: f32,
     z: f32,
 ) -> JString {
-    let out = match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| crate::gles::project(&s.world, x, y, z))) {
-        Some(Some((px, py))) => format!("{px:.1},{py:.1}"),
-        _ => String::new(),
+    let out = match crate::gles::project(x, y, z) {
+        Some((px, py)) => format!("{px:.1},{py:.1}"),
+        None => String::new(),
     };
+    unsafe { new_string(env, &out) }
+}
+
+/// 로봇 15마리 머리 위 좌표를 한 번에 — "x,y x,y - …"(화면 밖은 `-`).
+/// HUD 가 매 프레임 이름표·말풍선을 부드럽게 따라가게 한다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesOverlay(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+) -> JString {
+    let _ = handle;
+    let out = crate::gles::overlay();
     unsafe { new_string(env, &out) }
 }
 

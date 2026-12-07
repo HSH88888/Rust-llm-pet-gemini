@@ -14,8 +14,10 @@ use crate::econ;
 use crate::layout;
 use crate::world::{Pet, World, ACTOR_COUNT};
 
-/// 정점 하나 = 위치(3) + 법선(3) + 색(3) = 9 float.
-pub const FLOATS_PER_VERTEX: usize = 9;
+/// 정점 하나 = 위치(3) + 법선(3) + 색(3) + 발광(1) = 10 float.
+///
+/// 마지막 `발광` 은 0..1 — 1 이면 빛을 받지 않고 스스로 빛난다(로봇 눈·가슴 LED·안테나·가로등).
+pub const FLOATS_PER_VERTEX: usize = 10;
 /// 정점 하나의 바이트 크기.
 pub const STRIDE: i32 = (FLOATS_PER_VERTEX * 4) as i32;
 
@@ -61,6 +63,8 @@ fn unit(a: [f32; 3]) -> [f32; 3] {
 /// 매시 — 정점 배열. 삼각형마다 법선을 계산해 넣는다.
 pub struct Mesh {
     pub v: Vec<f32>,
+    /// 지금부터 넣는 삼각형의 발광값(0..1) — 펜 굵기처럼 쓰는 값.
+    pub glow: f32,
 }
 
 impl Default for Mesh {
@@ -71,7 +75,7 @@ impl Default for Mesh {
 
 impl Mesh {
     pub fn new() -> Self {
-        Mesh { v: Vec::with_capacity(4096 * FLOATS_PER_VERTEX) }
+        Mesh { v: Vec::with_capacity(4096 * FLOATS_PER_VERTEX), glow: 0.0 }
     }
 
     pub fn len(&self) -> usize {
@@ -85,9 +89,18 @@ impl Mesh {
     /// 평평한 음영 — 삼각형의 법선을 그대로 쓴다.
     pub fn tri(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], col: Col) {
         let n = unit(cross(sub(b, a), sub(c, a)));
+        let g = self.glow;
         for p in [a, b, c] {
-            self.v.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2]]);
+            self.v.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], g]);
         }
+    }
+
+    /// 발광값을 바꿔 가며 그린다 — 끝나면 원래 값으로 돌려놓는다.
+    pub fn with_glow<F: FnOnce(&mut Mesh)>(&mut self, glow: f32, f: F) {
+        let was = self.glow;
+        self.glow = glow.clamp(0.0, 1.0);
+        f(self);
+        self.glow = was;
     }
 
     pub fn quad(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], col: Col) {
@@ -100,7 +113,7 @@ impl Mesh {
         self.box_colored(c, yaw, hx, hy, hz, col, shade(col, 0.82));
     }
 
-    /// 위쪽 색을 따로 주는 상자(지붕·모자).
+    /// 위쪽 색을 따로 주는 상자(지붕·모자). — 발광 상자(눈·LED)는 `with_glow` 로 감싼다.
     pub fn box_colored(&mut self, c: [f32; 3], yaw: f32, hx: f32, hy: f32, hz: f32, side: Col, top: Col) {
         let f = [yaw.sin(), 0.0, -yaw.cos()];
         let r = [yaw.cos(), 0.0, yaw.sin()];
@@ -193,7 +206,7 @@ impl Mesh {
         for k in 0..n {
             let a0 = k as f32 / n as f32 * TAU;
             let a1 = (k + 1) as f32 / n as f32 * TAU;
-            self.tri(c, [cx + a0.cos() * r, y, cz + a0.sin() * r], [cx + a1.cos() * r, y, cz + a1.sin() * r], col);
+            self.tri(c, [cx + a1.cos() * r, y, cz + a1.sin() * r], [cx + a0.cos() * r, y, cz + a0.sin() * r], col);
         }
     }
 
@@ -271,16 +284,19 @@ pub fn coaster_train_pos(clock: f32, car: usize) -> (f32, f32, f32) {
 
 // ---------------------------------------------------------------- 정적 매시(마을)
 
-const GRASS: Col = [0.56, 0.78, 0.44];
-const GRASS_DARK: Col = [0.47, 0.70, 0.38];
-const SAND: Col = [0.86, 0.78, 0.60];
-const ASPHALT: Col = [0.32, 0.33, 0.36];
-const BRICK: Col = [0.76, 0.36, 0.28];
-const WHITE: Col = [0.96, 0.96, 0.94];
-const STEEL: Col = [0.62, 0.68, 0.78];
-const WOOD: Col = [0.55, 0.40, 0.28];
-const LEAF: Col = [0.30, 0.56, 0.32];
-const LEAF2: Col = [0.38, 0.64, 0.36];
+const GRASS: Col = [0.62, 0.83, 0.55];
+const GRASS_DARK: Col = [0.55, 0.77, 0.48];
+const SAND: Col = [0.91, 0.86, 0.70];
+const ASPHALT: Col = [0.47, 0.49, 0.54];
+const BRICK: Col = [0.85, 0.50, 0.42];
+const WHITE: Col = [0.97, 0.97, 0.95];
+const STEEL: Col = [0.70, 0.75, 0.84];
+const WOOD: Col = [0.63, 0.47, 0.33];
+const LEAF: Col = [0.37, 0.64, 0.39];
+const LEAF2: Col = [0.45, 0.72, 0.44];
+
+/// 시험이 쓰는 잔디색 — 햇빛 아래 화면에 나갈 색과 거의 같다.
+pub const GRASS_PASTEL: Col = GRASS;
 
 /// 집 단계별 벽 색 — 텐트에서 스마트 타워까지.
 const HOUSE_COLORS: [Col; 10] = [
@@ -323,8 +339,8 @@ pub fn static_mesh() -> Mesh {
         for j in 0..rows {
             let z0 = -gz + 2.0 * gz * j as f32 / rows as f32;
             let z1 = -gz + 2.0 * gz * (j + 1) as f32 / rows as f32;
-            let tone = if (i + j) % 2 == 0 { GRASS } else { shade(GRASS, 0.97) };
-            m.quad([x0, 0.0, z0], [x1, 0.0, z0], [x1, 0.0, z1], [x0, 0.0, z1], tone);
+            let tone = if (i + j) % 2 == 0 { GRASS } else { shade(GRASS, 0.985) };
+            m.quad([x0, 0.0, z0], [x0, 0.0, z1], [x1, 0.0, z1], [x1, 0.0, z0], tone);
         }
     }
     // 땅 둘레 — 아래로 떨어지는 흙 단면
@@ -699,11 +715,12 @@ pub fn dynamic_mesh(w: &World) -> Mesh {
             .map(|r| r.kind == econ::TrackKind::Car && r.slot_of(p.id).is_some())
             .unwrap_or(false);
         let in_car = p.driving || racing_car;
+        let talking = w.talking(p.id);
         if in_car && p.wallet.car > 0 {
             car(&mut m, [p.pos[0], 0.0, p.pos[2]], p.yaw, p.wallet.car, p.id % 2 == 0);
-            robot(&mut m, [p.pos[0], 0.52, p.pos[2]], p.yaw, p, true);
+            robot(&mut m, [p.pos[0], 0.52, p.pos[2]], p.yaw, p, true, clock, talking);
         } else {
-            robot(&mut m, [p.pos[0], p.pos[1], p.pos[2]], p.yaw, p, false);
+            robot(&mut m, [p.pos[0], p.pos[1], p.pos[2]], p.yaw, p, false, clock, talking);
         }
     }
 
@@ -836,20 +853,44 @@ pub fn car(m: &mut Mesh, pos: [f32; 3], yaw: f32, grade: u8, alt: bool) {
             m.boxat([wx, y + 0.16, wz], yaw, 0.10, 0.16, 0.20, [0.16, 0.16, 0.18]);
         }
     }
-    // 헤드라이트
-    m.boxat([pos[0] + f[0] * len * 0.98, y + 0.28, pos[2] + f[2] * len * 0.98], yaw, wide * 0.7, 0.05, 0.03, [1.0, 0.96, 0.72]);
+    // 헤드라이트 — 스스로 빛난다.
+    m.with_glow(1.0, |m| {
+        m.boxat(
+            [pos[0] + f[0] * len * 0.98, y + 0.28, pos[2] + f[2] * len * 0.98],
+            yaw,
+            wide * 0.7,
+            0.05,
+            0.03,
+            [1.0, 0.96, 0.72],
+        )
+    });
 }
 
-/// 로봇 — 몸·머리·귀·눈·팔·발. 차에 타면 다리를 접는다.
-pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool) {
+/// 로봇 — 몸·머리·귀·눈·입·가슴 LED·안테나. 차에 타면 다리를 접는다.
+///
+/// 표정과 LED 색은 지금 감정 상태(`p.state_id`)에서, 안테나 광신호는 대화 여부에서 온다.
+pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock: f32, talking: bool) {
     let body = rgb(p.color[0], p.color[1], p.color[2]);
     let accent = rgb(p.accent[0], p.accent[1], p.accent[2]);
+    let st = crate::states::state(p.state_id as usize);
+    let face = st.face;
+    // 감정 색 — 가슴 LED·안테나·눈동자에 함께 쓴다.
+    let emo = rgb(st.color[0], st.color[1], st.color[2]);
+    let emo_soft = [
+        (emo[0] * 0.35 + 0.65).min(1.0),
+        (emo[1] * 0.35 + 0.65).min(1.0),
+        (emo[2] * 0.35 + 0.65).min(1.0),
+    ];
+    // 몸 전체에 아주 약한 발광을 준다 — 그늘에서도 로봇 색이 살아 있게.
+    let pen = m.glow;
+    m.glow = 0.14;
     let f = [yaw.sin(), 0.0, -yaw.cos()];
-    let mut r = [yaw.cos(), 0.0, yaw.sin()];
-    r = unit(r);
-    let bob = if seated { 0.0 } else { pos[1] };
+    let r = unit([yaw.cos(), 0.0, yaw.sin()]);
     let base_y = pos[1];
-    let _ = bob;
+    let pulse = (clock * (2.2 + st.motion.bounce * 4.0)).sin() * 0.5 + 0.5;
+    let head_y = base_y + 0.62;
+    let face_z = 0.215;
+
     // 다리
     if !seated {
         for s in [-1.0f32, 1.0] {
@@ -860,42 +901,175 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool) {
     }
     // 몸통
     m.boxat([pos[0], base_y + 0.34, pos[2]], yaw, 0.20, 0.20, 0.16, body);
-    // 가슴 LED
-    m.boxat([pos[0] + f[0] * 0.17, base_y + 0.38, pos[2] + f[2] * 0.17], yaw, 0.09, 0.07, 0.015, accent);
     // 팔
     for s in [-1.0f32, 1.0] {
         m.boxat([pos[0] + r[0] * s * 0.24, base_y + 0.36, pos[2] + r[2] * s * 0.24], yaw, 0.055, 0.13, 0.06, shade(body, 0.9));
     }
-    // 머리
-    m.boxat([pos[0], base_y + 0.62, pos[2]], yaw, 0.24, 0.19, 0.21, accent);
-    // 눈
-    for s in [-1.0f32, 1.0] {
-        m.boxat(
-            [pos[0] + f[0] * 0.20 + r[0] * s * 0.09, base_y + 0.65, pos[2] + f[2] * 0.20 + r[2] * s * 0.09],
-            yaw,
-            0.045,
-            0.05,
-            0.015,
-            [0.12, 0.12, 0.16],
-        );
+    // 가슴 LED 디스플레이 — 어두운 판 위에 감정 빛 점 3×2.
+    let led_y = base_y + 0.375;
+    m.boxat([pos[0] + f[0] * 0.165, led_y, pos[2] + f[2] * 0.165], yaw, 0.105, 0.082, 0.012, [0.10, 0.11, 0.16]);
+    // 강도(살짝·조금·많이·아주)에 따라 켜지는 점이 2 → 6 개로 늘어난다.
+    let lit = (2 + st.variant as usize).min(6);
+    for row in 0..2 {
+        for col in 0..3 {
+            let k = row * 3 + col;
+            let on = k < lit;
+            let c = if on {
+                if k + 1 == lit {
+                    // 마지막 점은 숨쉬듯 깜빡인다.
+                    [emo[0] * (0.6 + 0.4 * pulse), emo[1] * (0.6 + 0.4 * pulse), emo[2] * (0.6 + 0.4 * pulse)]
+                } else {
+                    emo
+                }
+            } else {
+                [0.22, 0.24, 0.30]
+            };
+            let ox = (col as f32 - 1.0) * 0.030;
+            let oy = (row as f32 - 0.5) * 0.030;
+            m.with_glow(if on { 1.0 } else { 0.0 }, |m| {
+                m.boxat(
+                    [
+                        pos[0] + f[0] * 0.178 + r[0] * ox,
+                        led_y - oy,
+                        pos[2] + f[2] * 0.178 + r[2] * ox,
+                    ],
+                    yaw,
+                    0.011,
+                    0.011,
+                    0.006,
+                    c,
+                )
+            });
+        }
     }
-    // 귀 — 로봇마다 모양이 다르다
+    // 머리
+    m.boxat([pos[0], head_y, pos[2]], yaw, 0.24, 0.19, 0.21, accent);
+    // ---- 눈 — 모양·크기가 감정을 따른다.
+    let mut ew = 0.048 * (0.9 + 0.25 * face.eye_size);
+    let mut eh = 0.052 * face.eye_size;
+    match face.eye {
+        "closed" | "crescent" | "happy_arc" | "wink" => eh = 0.013,
+        "half" | "squint" | "dot" | "cross" | "spiral" => eh *= 0.55,
+        "wide" | "sparkle" | "star" | "heart" | "tear" => {
+            ew *= 1.12;
+            eh *= 1.15;
+        }
+        _ => {}
+    }
+    let eye_col = if face.eye == "closed" || face.eye == "crescent" || face.eye == "happy_arc" {
+        shade(emo_soft, 0.9)
+    } else {
+        [0.96, 0.99, 1.0]
+    };
+    for s in [-1.0f32, 1.0] {
+        let ox = r[0] * s * 0.098;
+        let oz = r[2] * s * 0.098;
+        m.with_glow(1.0, |m| {
+            m.boxat(
+                [pos[0] + f[0] * face_z + ox, head_y + 0.035, pos[2] + f[2] * face_z + oz],
+                yaw,
+                ew * 0.5,
+                eh * 0.5,
+                0.008,
+                eye_col,
+            )
+        });
+        // 눈동자 — 감정 색으로 작게 빛난다.
+        if eh > 0.02 {
+            m.with_glow(1.0, |m| {
+                m.boxat(
+                    [pos[0] + f[0] * (face_z + 0.004) + ox, head_y + 0.035, pos[2] + f[2] * (face_z + 0.004) + oz],
+                    yaw,
+                    ew * 0.22,
+                    eh * 0.26,
+                    0.005,
+                    emo,
+                )
+            });
+        }
+    }
+    // ---- 입 — 벌어짐·폭이 감정을 따른다.
+    let mw = (0.085 * face.mouth_width).clamp(0.03, 0.13);
+    let mh = (0.010 + 0.040 * face.mouth_open).clamp(0.008, 0.05);
+    let mouth_col = match face.mouth {
+        "smile" | "open_smile" | "grin" | "cat" => [0.28, 0.12, 0.16],
+        "frown" | "pout" | "wavy" => [0.22, 0.10, 0.14],
+        "tongue" | "munch" => [0.55, 0.20, 0.24],
+        _ => [0.20, 0.12, 0.18],
+    };
+    m.boxat(
+        [pos[0] + f[0] * face_z, head_y - 0.075, pos[2] + f[2] * face_z],
+        yaw,
+        mw * 0.5,
+        mh * 0.5,
+        0.006,
+        mouth_col,
+    );
+    // 볼 — 부끄러움·사랑은 발그레하게 빛난다.
+    if matches!(face.cheek, "blush" | "tear") {
+        for s in [-1.0f32, 1.0] {
+            m.with_glow(0.85, |m| {
+                m.boxat(
+                    [
+                        pos[0] + f[0] * (face_z - 0.006) + r[0] * s * 0.165,
+                        head_y - 0.045,
+                        pos[2] + f[2] * (face_z - 0.006) + r[2] * s * 0.165,
+                    ],
+                    yaw,
+                    0.030,
+                    0.017,
+                    0.005,
+                    [1.0, 0.60, 0.70],
+                )
+            });
+        }
+    }
+    // 귀 — 로봇마다 모양이 다르다(감정이 강하면 더 쫑긋).
     let ear_h = match p.base_ear {
         "perk" => 0.24,
         "droop" => 0.10,
         "flat" => 0.12,
         _ => 0.18,
-    };
+    } * (0.85 + 0.25 * (face.ear_angle / 60.0));
     for s in [-1.0f32, 1.0] {
-        m.boxat(
-            [pos[0] + r[0] * s * 0.14, base_y + 0.80 + ear_h * 0.2, pos[2] + r[2] * s * 0.14],
-            yaw,
-            0.055,
-            ear_h * 0.5,
-            0.05,
-            shade(accent, 1.05),
-        );
+        let ox = r[0] * s * 0.14;
+        let oz = r[2] * s * 0.14;
+        let ey = base_y + 0.80 + ear_h * 0.2;
+        m.boxat([pos[0] + ox, ey, pos[2] + oz], yaw, 0.055, ear_h * 0.5, 0.05, shade(accent, 1.05));
+        // 귀 끝 광 — 감정 색.
+        m.with_glow(0.75, |m| {
+            m.boxat(
+                [pos[0] + ox, ey + ear_h * 0.45, pos[2] + oz],
+                yaw,
+                0.034,
+                0.022,
+                0.030,
+                emo_soft,
+            )
+        });
     }
+    // 안테나 — 얇은 기둥과 발광 머리. 대화 중이면 빠르게 깜빡인다.
+    let antenna_y = head_y + 0.19;
+    m.boxat([pos[0], antenna_y + 0.055, pos[2]], yaw, 0.014, 0.055, 0.014, shade(accent, 0.7));
+    let blink = if talking {
+        if pulse > 0.45 {
+            1.0
+        } else {
+            0.25
+        }
+    } else {
+        0.55 + 0.4 * pulse
+    };
+    m.with_glow(blink, |m| {
+        m.boxat(
+            [pos[0], antenna_y + 0.125, pos[2]],
+            yaw,
+            0.030,
+            0.030,
+            0.030,
+            if talking { [0.55, 1.0, 0.85] } else { emo },
+        )
+    });
     // 꼬리
     let tail = match p.base_tail {
         "wag" => 0.28,
@@ -904,6 +1078,7 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool) {
         _ => 0.14,
     };
     m.boxat([pos[0] - f[0] * 0.2, base_y + 0.34, pos[2] - f[2] * 0.2], yaw, 0.05, 0.05, tail, shade(body, 0.85));
+    m.glow = pen;
 }
 
 // ---------------------------------------------------------------- 카메라 · 투영 · 레이캐스트
@@ -969,6 +1144,9 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// 세로 화면 — 시야각(도). 카메라·광선·지도 이동 계산이 모두 이 값을 쓴다.
+pub const FOV_Y: f32 = 56.0;
+
 /// 카메라 — 마을을 도는 관찰자 시점 또는 로봇 눈높이.
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
@@ -983,23 +1161,48 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera {
-            yaw: 0.0,
-            pitch: 0.72,
-            dist: 118.0,
-            target: [-24.0, 0.0, 0.0],
-            eye_pet: None,
-            eye_pitch: -0.05,
-        }
+        home_camera()
     }
 }
 
-/// 기본 마을 전체 시점.
+/// 기본 마을 전체 시점 — 세로 화면에서도 마을·놀이공원·서킷이 한눈에 들어오게 비스듬히 높이.
 pub fn home_camera() -> Camera {
-    Camera::default()
+    Camera {
+        yaw: 1.40,
+        pitch: 0.90,
+        dist: 132.0,
+        target: [8.0, 0.0, -4.0],
+        eye_pet: None,
+        eye_pitch: -0.05,
+    }
 }
 
+/// 지도 이동(두 손가락) 범위 — 대지 위를 벗어나지 않는다.
+pub const PAN_X: (f32, f32) = (layout::GROUND_X0 + 6.0, layout::GROUND_X1 - 6.0);
+pub const PAN_Z: (f32, f32) = (-layout::GROUND_Z + 4.0, layout::GROUND_Z - 4.0);
+
 impl Camera {
+    /// 두 손가락으로 지도 밀기 — 화면에서 끈 만큼 지도가 따라온다.
+    pub fn pan(&mut self, dx: f32, dy: f32, height: f32) {
+        if self.eye_pet.is_some() || height <= 1.0 {
+            return;
+        }
+        // 화면 1px 이 마을 몇 단위인지 — 확대할수록 조금씩 움직인다.
+        let units_per_px = 2.0 * (FOV_Y.to_radians() * 0.5).tan() * self.dist / height;
+        // 화면 오른쪽 / 앞쪽(카메라가 보는 수평 방향)
+        let right = [self.yaw.cos(), 0.0, -self.yaw.sin()];
+        let fwd = [-self.yaw.sin(), 0.0, -self.yaw.cos()];
+        let k = units_per_px.max(0.0005);
+        self.target[0] = (self.target[0] - right[0] * dx * k + fwd[0] * dy * k)
+            .clamp(PAN_X.0, PAN_X.1);
+        self.target[2] = (self.target[2] - right[2] * dx * k + fwd[2] * dy * k)
+            .clamp(PAN_Z.0, PAN_Z.1);
+    }
+
+    /// 줌 한계 — 로봇/자동차 바로 앞(6)에서 마을 전체(260)까지.
+    pub const ZOOM_MIN: f32 = 6.0;
+    pub const ZOOM_MAX: f32 = 260.0;
+
     pub fn eye(&self, w: &World) -> [f32; 3] {
         if let Some(i) = self.eye_pet {
             let p = &w.pets[i.min(ACTOR_COUNT - 1)];
@@ -1032,7 +1235,7 @@ impl Camera {
         let eye = self.eye(w);
         let view = look_at(eye, self.center(w), [0.0, 1.0, 0.0]);
         let aspect = (width / height.max(1.0)).max(1e-3);
-        let proj = perspective(52f32.to_radians(), aspect, 0.35, 600.0);
+        let proj = perspective(FOV_Y.to_radians(), aspect, 0.35, 600.0);
         mul4(proj, view)
     }
 
@@ -1045,7 +1248,7 @@ impl Camera {
         let s = unit(cross(f, up0));
         let u = cross(s, f);
         let aspect = (width / height.max(1.0)).max(1e-3);
-        let ty = (52f32.to_radians() * 0.5).tan();
+        let ty = (FOV_Y.to_radians() * 0.5).tan();
         let tx = ty * aspect;
         let nx = (sx / width.max(1.0)) * 2.0 - 1.0;
         let ny = 1.0 - (sy / height.max(1.0)) * 2.0;

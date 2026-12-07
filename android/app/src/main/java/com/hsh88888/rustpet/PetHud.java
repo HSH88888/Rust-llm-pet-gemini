@@ -6,6 +6,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Choreographer;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -63,7 +64,12 @@ public class PetHud {
 
     private FrameLayout labelsLayer;
     private final List<TextView> labels = new ArrayList<>();
-    private TextView bubble;
+    private final List<TextView> bubbles = new ArrayList<>();
+    /** 로봇마다 지금 띄울 말풍선 글 — 비어 있으면 감춘다. */
+    private final List<String> bubbleText = new ArrayList<>();
+    /** 글자가 바뀔 때만 재는 이름표·말풍선 크기 — 매 프레임 measure 하지 않는다. */
+    private final List<int[]> labelSize = new ArrayList<>();
+    private final List<int[]> bubbleSize = new ArrayList<>();
 
     private View panelAsset;
     private View panelLedger;
@@ -84,20 +90,21 @@ public class PetHud {
     private boolean serviceOn;
     private boolean listening;
 
-    private final Runnable labelTick = new Runnable() {
+    /** 매 프레임(GL 과 같은 화면 주기) 이름표·말풍선을 옮긴다 — 카메라를 돌려도 붙어 따라온다. */
+    private final Choreographer.FrameCallback frameSync = new Choreographer.FrameCallback() {
         @Override
-        public void run() {
+        public void doFrame(long frameTimeNanos) {
             positionLabels();
-            ui.postDelayed(this, 120);
+            Choreographer.getInstance().postFrameCallback(this);
         }
     };
+    private boolean frameSyncOn;
 
     public PetHud(Activity activity, FrameLayout root, Host host) {
         this.ctx = activity;
         this.root = root;
         this.host = host;
         build();
-        ui.postDelayed(labelTick, 200);
     }
 
     private int dp(float v) {
@@ -405,8 +412,20 @@ public class PetHud {
         ensureLabels(snapshot.pets.size());
         for (int i = 0; i < labels.size() && i < snapshot.pets.size(); i++) {
             WorldPet p = snapshot.pets.get(i);
-            labels.get(i).setText(p.name);
+            TextView t = labels.get(i);
+            t.setText(p.name);
+            boolean on = i == selected;
+            t.setTextSize(on ? 11f : 9.5f);
+            t.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            t.setTextColor(on ? 0xFF1B1720 : 0xFF3A3444);
+            t.setBackground(pill(on ? 0xFFFFF3C8 : 0xD9FFFFFF, dp(9)));
+            t.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            int[] size = labelSize.get(i);
+            size[0] = t.getMeasuredWidth();
+            size[1] = t.getMeasuredHeight();
         }
+        refreshBubbleText();
+        startFrameSync();
         chipText.setText("러스트 펫 Gemini · " + snapshot.pets.size() + "마리 · 24h " + (serviceOn ? "ON" : "OFF"));
         if (panelAsset.getVisibility() == View.VISIBLE) refreshAsset();
         if (panelLedger.getVisibility() == View.VISIBLE) refreshLedger();
@@ -417,84 +436,142 @@ public class PetHud {
     private void ensureLabels(int count) {
         while (labels.size() < count) {
             TextView t = new TextView(ctx);
-            t.setTextSize(9.5f);
+            t.setTextSize(10f);
             t.setTextColor(0xFF2C2733);
-            t.setBackground(pill(0xD9FFFFFF, dp(9)));
-            t.setPadding(dp(5), dp(1), dp(5), dp(1));
+            t.setBackground(pill(0xE6FFFFFF, dp(9)));
+            t.setPadding(dp(6), dp(1), dp(6), dp(1));
             labelsLayer.addView(t, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             labels.add(t);
-        }
-        while (bubble == null) {
-            bubble = new TextView(ctx);
-            bubble.setTextSize(11f);
-            bubble.setTextColor(0xFF2C2733);
-            bubble.setBackground(pill(0xF2FFFFFF, dp(12)));
-            bubble.setPadding(dp(10), dp(6), dp(10), dp(6));
-            bubble.setMaxWidth(dp(230));
-            labelsLayer.addView(bubble, new FrameLayout.LayoutParams(
+            labelSize.add(new int[]{0, 0});
+
+            TextView b = new TextView(ctx);
+            b.setTextSize(11f);
+            b.setTextColor(0xFF2C2733);
+            b.setBackground(pill(0xF2FFFFFF, dp(12)));
+            b.setPadding(dp(10), dp(6), dp(10), dp(6));
+            b.setMaxWidth(dp(210));
+            b.setVisibility(View.GONE);
+            labelsLayer.addView(b, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            bubbles.add(b);
+            bubbleText.add("");
+            bubbleSize.add(new int[]{0, 0});
         }
     }
 
-    /** 이름표·말풍선을 러스트 투영으로 옮긴다. */
+    /** 화면에 보일 이름표·말풍선을 정한다 — 고른 로봇은 최근 한 줄, 대화 중인 로봇은 신호 기호. */
+    private void refreshBubbleText() {
+        if (world == null) return;
+        ensureLabels(world.pets.size());
+        for (int i = 0; i < world.pets.size(); i++) {
+            WorldPet p = world.pets.get(i);
+            String text = "";
+            if (i == selected && p.hint != null && !p.hint.isEmpty()) {
+                text = p.hint;
+            } else {
+                Talk t = world.talkOf(p.id);
+                if (t != null) {
+                    boolean sends = t.fromId == p.id;
+                    String glyph = sends ? t.signalGlyph : t.replyGlyph;
+                    String code = sends ? t.signalCode : t.replyCode;
+                    if (glyph == null || glyph.isEmpty()) glyph = sends ? "♪" : "·";
+                    text = code == null || code.isEmpty() ? glyph : glyph + " " + code;
+                }
+            }
+            if (i < bubbleText.size() && !text.equals(bubbleText.get(i))) {
+                bubbleText.set(i, text);
+                TextView b = bubbles.get(i);
+                b.setText(text);
+                b.setVisibility(View.GONE);
+                if (!text.isEmpty()) {
+                    b.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+                    int[] size = bubbleSize.get(i);
+                    size[0] = b.getMeasuredWidth();
+                    size[1] = b.getMeasuredHeight();
+                }
+            }
+        }
+    }
+
+    private void place(TextView v, float x, float y) {
+        v.setX(x);
+        v.setY(y);
+    }
+
+    /** 이름표·말풍선을 러스트가 준 이번 프레임 좌표로 옮긴다(월드 락 없이 한 번의 JNI). */
     private void positionLabels() {
         if (world == null || observer || labelsLayer.getVisibility() != View.VISIBLE) return;
         int w = root.getWidth();
         int h = root.getHeight();
         if (w <= 0 || h <= 0) return;
+        long handle = handleSafe();
+        if (handle == 0 || !NativePet.isLoaded()) return;
+        String line = NativePet.nativeGlesOverlay(handle);
+        if (line == null || line.isEmpty()) return;
+        String[] parts = line.split(" ");
         for (int i = 0; i < labels.size(); i++) {
             TextView t = labels.get(i);
-            if (i >= world.pets.size()) {
+            TextView b = i < bubbles.size() ? bubbles.get(i) : null;
+            if (i >= parts.length || i >= world.pets.size() || "x".equals(parts[i])) {
                 t.setVisibility(View.GONE);
+                if (b != null) b.setVisibility(View.GONE);
                 continue;
             }
-            WorldPet p = world.pets.get(i);
-            String xy = NativePet.nativeGlesProject(handleSafe(), p.x, p.y + 1.0f, p.z);
-            if (xy.isEmpty()) {
+            int comma = parts[i].indexOf(',');
+            if (comma <= 0) {
                 t.setVisibility(View.GONE);
+                if (b != null) b.setVisibility(View.GONE);
                 continue;
             }
-            String[] parts = xy.split(",");
-            if (parts.length != 2) {
+            float px;
+            float py;
+            try {
+                px = Float.parseFloat(parts[i].substring(0, comma));
+                py = Float.parseFloat(parts[i].substring(comma + 1));
+            } catch (NumberFormatException e) {
                 t.setVisibility(View.GONE);
+                if (b != null) b.setVisibility(View.GONE);
                 continue;
             }
-            float px = Float.parseFloat(parts[0]);
-            float py = Float.parseFloat(parts[1]);
-            if (px < -40 || py < -40 || px > w + 40 || py > h + 40) {
+            if (px < -60 || py < -60 || px > w + 60 || py > h + 60) {
                 t.setVisibility(View.GONE);
+                if (b != null) b.setVisibility(View.GONE);
                 continue;
             }
+            // 이름표 — 머리 바로 위
+            int[] ls = i < labelSize.size() ? labelSize.get(i) : null;
+            int lw = ls == null || ls[0] == 0 ? t.getMeasuredWidth() : ls[0];
+            int lh = ls == null || ls[1] == 0 ? t.getMeasuredHeight() : ls[1];
             t.setVisibility(View.VISIBLE);
-            t.setX(px - t.getWidth() * 0.5f);
-            t.setY(py - dp(18));
+            place(t, px - lw * 0.5f, py - dp(18) - lh);
+            // 말풍선 — 이름표 위
+            if (b != null) {
+                String text = i < bubbleText.size() ? bubbleText.get(i) : "";
+                if (text.isEmpty()) {
+                    b.setVisibility(View.GONE);
+                } else {
+                    int[] bs = i < bubbleSize.size() ? bubbleSize.get(i) : null;
+                    int bw = bs == null || bs[0] == 0 ? b.getMeasuredWidth() : bs[0];
+                    int bh = bs == null || bs[1] == 0 ? b.getMeasuredHeight() : bs[1];
+                    b.setVisibility(View.VISIBLE);
+                    float bx = Math.max(dp(6), Math.min(w - bw - dp(6), px - bw * 0.5f));
+                    float by = Math.max(dp(46), py - dp(18) - lh - bh - dp(4));
+                    place(b, bx, by);
+                }
+            }
         }
-        WorldPet sel = world.pet(selected);
-        if (sel == null) {
-            if (bubble != null) bubble.setVisibility(View.GONE);
-            return;
-        }
-        String xy = NativePet.nativeGlesProject(handleSafe(), sel.x, sel.y + 1.5f, sel.z);
-        if (xy.isEmpty()) {
-            bubble.setVisibility(View.GONE);
-            return;
-        }
-        String[] parts = xy.split(",");
-        if (parts.length != 2) {
-            bubble.setVisibility(View.GONE);
-            return;
-        }
-        float px = Float.parseFloat(parts[0]);
-        float py = Float.parseFloat(parts[1]);
-        bubble.setText(sel.hint);
-        bubble.setVisibility(View.VISIBLE);
-        bubble.setX(Math.max(dp(6), Math.min(w - dp(200), px - bubble.getWidth() * 0.5f)));
-        bubble.setY(Math.max(dp(50), py - bubble.getHeight() - dp(8)));
     }
 
     private long handleSafe() {
         return ctx instanceof MainActivity ? ((MainActivity) ctx).handleValue() : 0L;
+    }
+
+    /** 이름표·말풍선을 매 프레임 따라가게 한다. */
+    private void startFrameSync() {
+        if (frameSyncOn) return;
+        frameSyncOn = true;
+        Choreographer.getInstance().postFrameCallback(frameSync);
     }
 
     public void setChrome(String line) {
@@ -571,6 +648,7 @@ public class PetHud {
 
     public void select(int index) {
         selected = Math.max(0, Math.min(index, world == null ? 0 : world.pets.size() - 1));
+        refreshBubbleText();
     }
 
     public void onPick(int petId) {
@@ -581,6 +659,7 @@ public class PetHud {
         }
         if (petId < 0) return;
         selected = petId;
+        refreshBubbleText();
         host.onSelect(petId);
     }
 
@@ -731,6 +810,10 @@ public class PetHud {
     }
 
     public void destroy() {
+        if (frameSyncOn) {
+            Choreographer.getInstance().removeFrameCallback(frameSync);
+            frameSyncOn = false;
+        }
         ui.removeCallbacksAndMessages(null);
     }
 }

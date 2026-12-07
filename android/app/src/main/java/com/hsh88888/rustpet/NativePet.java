@@ -91,7 +91,11 @@ public final class NativePet {
 
     public static native void nativeGlesSize(int width, int height);
 
+    /** 한 손가락 끌기 — 마을 돌리기(회전). */
     public static native void nativeGlesOrbit(float dx, float dy);
+
+    /** 두 손가락 끌기 — 지도 위를 평행 이동(팬). */
+    public static native void nativeGlesPan(float dx, float dy);
 
     public static native void nativeGlesZoom(float scale);
 
@@ -107,4 +111,7 @@ public final class NativePet {
 
     /** 월드 좌표 → 화면 px — "x,y" 또는 "". */
     public static native String nativeGlesProject(long handle, float x, float y, float z);
+
+    /** 로봇 15마리 머리 위 좌표를 한 번에 — "x,y x,y - …"(화면 밖은 "-"). */
+    public static native String nativeGlesOverlay(long handle);
 }

@@ -56,11 +56,15 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private static final String KEY_LAST_TICK = "last_tick_wall";
 
     private final Handler ticker = new Handler(Looper.getMainLooper());
-    private long lastTickAt = 0L;
+    private int tickCount = 0;
+    /**
+     * 화면 글자용 타이머 — 세계는 GL 스레드가 매 프레임 제 속도로 굴리므로, 이 타이머는
+     * 읽기만 한다(상단 칩·패널·이름표·말풍선 글 갱신). 3D 는 60fps 로 흐른다.
+     */
     private final Runnable tickTask = new Runnable() {
         @Override
         public void run() {
-            tickWorld();
+            refreshWorld();
             ticker.postDelayed(this, TICK_MS);
         }
     };
@@ -193,19 +197,18 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
 
     // ------------------------------------------------------------ 월드
 
-    private void tickWorld() {
+    /** 세계를 굴리지 않고 읽기만 한다 — 틱은 `nativeGlesFrame` 안에서 프레임마다 돈다. */
+    private void refreshWorld() {
         if (handle == 0) return;
-        long now = System.currentTimeMillis();
-        float dt = lastTickAt == 0 ? TICK_MS / 1000f : Math.min(30f, (now - lastTickAt) / 1000f);
-        lastTickAt = now;
         try {
-            String json = NativePet.nativeWorldTick(handle, dt);
+            String json = NativePet.nativeWorld(handle);
             world = WorldSnapshot.parse(json);
-            rememberTick(now);
             hud.update(world);
             if (world != null) hud.setChrome(world.summary);
+            // 사고로 꺼져도 생활이 남게 — 10초에 한 번 마지막 틱 시각을 적어 둔다.
+            if (++tickCount % 20 == 0) rememberTick(System.currentTimeMillis());
         } catch (RuntimeException e) {
-            hud.toast("생활 틱 오류: " + e.getMessage());
+            hud.toast("생활 갱신 오류: " + e.getMessage());
         }
     }
 
@@ -660,7 +663,6 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             hud.update(world);
             hud.setChrome(world == null ? "" : world.summary);
         }
-        lastTickAt = 0L;
         ticker.removeCallbacks(tickTask);
         ticker.postDelayed(tickTask, TICK_MS);
     }

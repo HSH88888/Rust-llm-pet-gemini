@@ -1,11 +1,13 @@
-//! 안드로이드 OpenGL ES 3.0 렌더러 `v2.0.0` — **외부 크레이트 0개**로 `libGLESv2.so` 의 C 함수를
+//! 안드로이드 OpenGL ES 3.0 렌더러 `v2.1.0` — **외부 크레이트 0개**로 `libGLESv2.so` 의 C 함수를
 //! 직접 선언해 쓴다. 화면(`GLSurfaceView`)의 GL 스레드에서 매 프레임 [`frame`] 이 불린다.
 //!
 //! * 정적 매시(마을·트랙·놀이공원)는 처음 한 번 GPU 에 올리고,
-//! * 동적 매시(로봇·자동차·집·놀이기구)는 매 프레임 새로 만들어 한 번에 그린다.
-//! * 셰이더는 GLSL ES 3.00 — 태양광 + 하늘 반사광 + 거리 안개.
+//! * 동적 매시(로봇·자동차·집·놀이기구)는 매 프레임 새로 만들어 `glBufferSubData` 로 갈아 끼운다.
+//! * **두 패스**: 태양 시점의 깊이 텍스처(그림자 맵 1536²)를 먼저 채운 뒤, 메인 패스에서
+//!   태양광 + 하늘/땅 반구광 + 반사광 하이라이트 + 그림자(PCF 2×2)로 그린다.
+//! * 색은 저자 색(sRGB) → 제곱(선형화) → 조명 → 제곱근(파스텔 톤) — 화사하고 부드럽다.
 //!
-//! PC 에서는 GL 호출이 빈 함수로 바뀌어 카메라·레이캐스트 수학만 시험할 수 있다.
+//! PC 에서는 GL 호출이 빈 함수로 바뀌어 카메라·투영·조명 수학만 시험할 수 있다.
 
 use std::ffi::c_char;
 use std::sync::Mutex;
@@ -31,6 +33,108 @@ const GL_FRAGMENT_SHADER: u32 = 0x8B30;
 const GL_COMPILE_STATUS: u32 = 0x8B81;
 const GL_LINK_STATUS: u32 = 0x8B82;
 
+// 그림자 맵 · 텍스처
+const GL_FRAMEBUFFER: u32 = 0x8D40;
+const GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+const GL_DEPTH_ATTACHMENT: u32 = 0x8D00;
+const GL_TEXTURE_2D: u32 = 0x0DE1;
+const GL_TEXTURE0: u32 = 0x84C0;
+const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
+const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
+const GL_TEXTURE_WRAP_S: u32 = 0x2802;
+const GL_TEXTURE_WRAP_T: u32 = 0x2803;
+const GL_NEAREST: u32 = 0x2600;
+const GL_CLAMP_TO_EDGE: u32 = 0x812F;
+const GL_DEPTH_COMPONENT24: i32 = 0x81A6;
+const GL_DEPTH_COMPONENT: u32 = 0x1902;
+const GL_UNSIGNED_INT: u32 = 0x1405;
+const GL_NONE: u32 = 0;
+
+// ---------------------------------------------------------------- 조명 상수
+//
+// 렌더러(GLSL)와 소프트웨어 미리보기(`snapshot3d`)·시험이 **같은 값**을 쓴다.
+// 색은 저자 색(0..1 sRGB)이고, 셰이더가 제곱해 선형으로 만든 뒤 더하고 마지막에 제곱근으로 되돌린다.
+
+/// 태양이 있는 쪽(정규화 전) — 남서쪽 하늘에서 마을을 비춘다.
+pub const SUN_DIR: [f32; 3] = [0.44, 0.60, 0.68];
+/// 태양빛 색(따뜻한 흰색)
+pub const SUN_COLOR: [f32; 3] = [1.00, 0.96, 0.88];
+/// 태양빛 세기
+pub const SUN_STRENGTH: f32 = 0.92;
+/// 하늘 반사광(위에서 내려오는 빛) — 살짝 푸르다
+pub const SKY_AMBIENT: [f32; 3] = [0.42, 0.50, 0.62];
+/// 땅 반사광(아래에서 올라오는 빛) — 따뜻하다
+pub const GROUND_AMBIENT: [f32; 3] = [0.38, 0.34, 0.28];
+/// 반구광의 전체 세기
+pub const AMBIENT: f32 = 0.55;
+/// 반사광 하이라이트 세기
+pub const SPECULAR: f32 = 0.16;
+/// 밝기 보정 — 0.5 면 제곱근(파스텔), 1.0 이면 보정 없음.
+pub const GAMMA_POW: f32 = 0.5;
+/// 거리 안개 시작(월드 단위)과 계수
+pub const FOG_START: f32 = 240.0;
+pub const FOG_K: f32 = 0.0022;
+
+/// 그림자 맵 한 변(픽셀).
+pub const SHADOW_SIZE: i32 = 1536;
+/// 태양 시점으로 장면을 담는 거리 — 그림자 맵의 절반 폭(월드 단위)을 카메라 거리에 맞춘다.
+pub fn shadow_half_extent(dist: f32) -> f32 {
+    (34.0 + dist * 0.55).clamp(40.0, 170.0)
+}
+
+fn v3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn v3m(a: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+fn v3mul(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] * b[0], a[1] * b[1], a[2] * b[2]]
+}
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// 태양 방향(단위 벡터).
+pub fn sun_dir() -> [f32; 3] {
+    let n = dot3(SUN_DIR, SUN_DIR).sqrt().max(1e-6);
+    v3m(SUN_DIR, 1.0 / n)
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+/// 한 조각의 색 — 셰이더의 메인 패스와 **같은 계산**을 러스트로 한 것.
+/// `shadow` 는 0(완전 그늘)..1(햇빛). 결과는 화면에 나갈 값(0..1).
+pub fn shade_color(albedo: [f32; 3], normal: [f32; 3], shadow: f32) -> [f32; 3] {
+    let n_len = dot3(normal, normal).sqrt().max(1e-6);
+    let n = v3m(normal, 1.0 / n_len);
+    let sun = sun_dir();
+    let ndl = dot3(n, sun).max(0.0) * shadow.clamp(0.0, 1.0);
+    // 반구광 — 위를 보면 하늘색, 아래를 보면 땅색
+    let hemi = mix3(GROUND_AMBIENT, SKY_AMBIENT, 0.5 + 0.5 * n[1]);
+    let ambient = v3m(hemi, AMBIENT);
+    let sun_light = v3m(SUN_COLOR, SUN_STRENGTH * (0.30 + 0.70 * ndl));
+    let light = v3(ambient, sun_light);
+    let lin = v3mul(v3mul(albedo, albedo), light);
+    [
+        lin[0].max(0.0).powf(GAMMA_POW),
+        lin[1].max(0.0).powf(GAMMA_POW),
+        lin[2].max(0.0).powf(GAMMA_POW),
+    ]
+}
+
+/// 안개 — 화면에 나갈 색에 거리만큼 하늘색을 섞는다.
+pub fn fog_mix(c: [f32; 3], dist: f32, fog: [f32; 3]) -> [f32; 3] {
+    let f = ((dist - FOG_START) * FOG_K).clamp(0.0, 1.0);
+    mix3(c, fog, f)
+}
+
 // ---------------------------------------------------------------- C FFI
 
 #[cfg(target_os = "android")]
@@ -46,6 +150,7 @@ mod sys {
         pub fn glEnable(cap: u32);
         pub fn glDisable(cap: u32);
         pub fn glDepthFunc(f: u32);
+        pub fn glDepthMask(flag: u8);
         pub fn glCullFace(m: u32);
         pub fn glCreateShader(t: u32) -> u32;
         pub fn glShaderSource(s: u32, count: i32, src: *const *const c_char, len: *const i32);
@@ -61,17 +166,41 @@ mod sys {
         pub fn glUniformMatrix4fv(loc: i32, count: i32, transpose: u8, v: *const f32);
         pub fn glUniform3f(loc: i32, x: f32, y: f32, z: f32);
         pub fn glUniform1f(loc: i32, v: f32);
+        pub fn glUniform1i(loc: i32, v: i32);
         pub fn glGenBuffers(n: i32, out: *mut u32);
         pub fn glBindBuffer(target: u32, buf: u32);
         pub fn glBufferData(target: u32, size: isize, data: *const c_void, usage: u32);
+        pub fn glBufferSubData(target: u32, offset: isize, size: isize, data: *const c_void);
         pub fn glEnableVertexAttribArray(i: u32);
+        pub fn glDisableVertexAttribArray(i: u32);
         pub fn glVertexAttribPointer(i: u32, size: i32, ty: u32, normalized: u8, stride: i32, ptr: *const c_void);
         pub fn glDrawArrays(mode: u32, first: i32, count: i32);
+        // 텍스처 · 프레임버퍼(그림자 맵)
+        pub fn glGenTextures(n: i32, out: *mut u32);
+        pub fn glBindTexture(target: u32, tex: u32);
+        pub fn glActiveTexture(unit: u32);
+        pub fn glTexImage2D(
+            target: u32,
+            level: i32,
+            internal: i32,
+            width: i32,
+            height: i32,
+            border: i32,
+            format: u32,
+            ty: u32,
+            pixels: *const c_void,
+        );
+        pub fn glTexParameteri(target: u32, name: u32, value: i32);
+        pub fn glGenFramebuffers(n: i32, out: *mut u32);
+        pub fn glBindFramebuffer(target: u32, fbo: u32);
+        pub fn glFramebufferTexture2D(target: u32, attachment: u32, textarget: u32, tex: u32, level: i32);
+        pub fn glCheckFramebufferStatus(target: u32) -> u32;
+        pub fn glDrawBuffers(n: i32, bufs: *const u32);
     }
 }
 
 #[cfg(not(target_os = "android"))]
-#[allow(dead_code, non_snake_case, clippy::missing_safety_doc)]
+#[allow(dead_code, non_snake_case, clippy::missing_safety_doc, unused_variables)]
 mod sys {
     // PC 시험용 빈 구현 — 수학·매시는 그대로 검사할 수 있다.
     use std::ffi::{c_char, c_void};
@@ -81,26 +210,27 @@ mod sys {
     pub unsafe fn glEnable(_c: u32) {}
     pub unsafe fn glDisable(_c: u32) {}
     pub unsafe fn glDepthFunc(_f: u32) {}
+    pub unsafe fn glDepthMask(_f: u8) {}
     pub unsafe fn glCullFace(_m: u32) {}
     pub unsafe fn glCreateShader(_t: u32) -> u32 {
-        0
+        1
     }
     pub unsafe fn glShaderSource(_s: u32, _c: i32, _src: *const *const c_char, _l: *const i32) {}
     pub unsafe fn glCompileShader(_s: u32) {}
     pub unsafe fn glGetShaderiv(_s: u32, _n: u32, out: *mut i32) {
         if !out.is_null() {
-            unsafe { *out = 1 }
+            *out = 1
         }
     }
     pub unsafe fn glGetShaderInfoLog(_s: u32, _m: i32, _l: *mut i32, _log: *mut c_char) {}
     pub unsafe fn glCreateProgram() -> u32 {
-        0
+        1
     }
     pub unsafe fn glAttachShader(_p: u32, _s: u32) {}
     pub unsafe fn glLinkProgram(_p: u32) {}
     pub unsafe fn glGetProgramiv(_p: u32, _n: u32, out: *mut i32) {
         if !out.is_null() {
-            unsafe { *out = 1 }
+            *out = 1
         }
     }
     pub unsafe fn glUseProgram(_p: u32) {}
@@ -110,78 +240,253 @@ mod sys {
     pub unsafe fn glUniformMatrix4fv(_l: i32, _c: i32, _t: u8, _v: *const f32) {}
     pub unsafe fn glUniform3f(_l: i32, _x: f32, _y: f32, _z: f32) {}
     pub unsafe fn glUniform1f(_l: i32, _v: f32) {}
+    pub unsafe fn glUniform1i(_l: i32, _v: i32) {}
     pub unsafe fn glGenBuffers(_n: i32, out: *mut u32) {
         if !out.is_null() {
-            unsafe { *out = 0 }
+            *out = 0
         }
     }
     pub unsafe fn glBindBuffer(_t: u32, _b: u32) {}
     pub unsafe fn glBufferData(_t: u32, _s: isize, _d: *const c_void, _u: u32) {}
+    pub unsafe fn glBufferSubData(_t: u32, _o: isize, _s: isize, _d: *const c_void) {}
     pub unsafe fn glEnableVertexAttribArray(_i: u32) {}
+    pub unsafe fn glDisableVertexAttribArray(_i: u32) {}
     pub unsafe fn glVertexAttribPointer(_i: u32, _s: i32, _t: u32, _n: u8, _st: i32, _p: *const c_void) {}
     pub unsafe fn glDrawArrays(_m: u32, _f: i32, _c: i32) {}
+    pub unsafe fn glGenTextures(_n: i32, out: *mut u32) {
+        if !out.is_null() {
+            *out = 0
+        }
+    }
+    pub unsafe fn glBindTexture(_t: u32, _tex: u32) {}
+    pub unsafe fn glActiveTexture(_u: u32) {}
+    pub unsafe fn glTexImage2D(
+        _t: u32,
+        _l: i32,
+        _i: i32,
+        _w: i32,
+        _h: i32,
+        _b: i32,
+        _f: u32,
+        _ty: u32,
+        _p: *const c_void,
+    ) {
+    }
+    pub unsafe fn glTexParameteri(_t: u32, _n: u32, _v: i32) {}
+    pub unsafe fn glGenFramebuffers(_n: i32, out: *mut u32) {
+        if !out.is_null() {
+            *out = 0
+        }
+    }
+    pub unsafe fn glBindFramebuffer(_t: u32, _f: u32) {}
+    pub unsafe fn glFramebufferTexture2D(_t: u32, _a: u32, _tt: u32, _tex: u32, _l: i32) {}
+    pub unsafe fn glCheckFramebufferStatus(_t: u32) -> u32 {
+        0x8CD5
+    }
+    pub unsafe fn glDrawBuffers(_n: i32, _b: *const u32) {}
 }
 
 // ---------------------------------------------------------------- 셰이더
 
-const VS: &str = "\
+const VS_MAIN: &str = "\
 #version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
+layout(location = 3) in float aGlow;
 uniform mat4 uMvp;
 out vec3 vNormal;
 out vec3 vColor;
 out vec3 vWorld;
+out float vGlow;
 void main() {
     vNormal = aNormal;
     vColor = aColor;
     vWorld = aPos;
+    vGlow = aGlow;
     gl_Position = uMvp * vec4(aPos, 1.0);
 }
 ";
 
-// GLSL 은 C 문자열이라 위 `disagreement` 같은 오타가 있으면 컴파일이 실패한다 —
-// 그래서 셰이더는 아래 함수에서 한 번만 조립하고, 실패하면 조용히 비운다.
-fn fragment_source() -> &'static str {
-    "\
+/// 그림자 패스 — 깊이만 쓴다(색 없음).
+const VS_DEPTH: &str = "\
+#version 300 es
+layout(location = 0) in vec3 aPos;
+uniform mat4 uMvp;
+void main() {
+    gl_Position = uMvp * vec4(aPos, 1.0);
+}
+";
+
+const FS_DEPTH: &str = "\
 #version 300 es
 precision mediump float;
+void main() {
+}
+";
+
+/// 하늘 — 화면을 덮는 그라데이션(위는 맑은 파랑, 아래로 갈수록 밝은 살구빛 수평선).
+const VS_SKY: &str = "\
+#version 300 es
+out vec2 vUv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    vUv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 1.0, 1.0);
+}
+";
+
+const FS_SKY: &str = "\
+#version 300 es
+precision mediump float;
+in vec2 vUv;
+uniform vec3 uTop;
+uniform vec3 uHorizon;
+uniform vec3 uBottom;
+out vec4 outColor;
+void main() {
+    float t = clamp(vUv.y, 0.0, 1.0);
+    vec3 c = mix(uBottom, mix(uHorizon, uTop, smoothstep(0.0, 0.55, t)), smoothstep(0.0, 0.18, t));
+    outColor = vec4(c, 1.0);
+}
+";
+
+/// 메인 패스 — 태양광 + 반구광 + 그림자(PCF 2×2) + 반사광 + 파스텔 톤.
+fn fragment_source() -> String {
+    format!(
+        "\
+#version 300 es
+precision highp float;
 in vec3 vNormal;
 in vec3 vColor;
 in vec3 vWorld;
-uniform vec3 uLight;
-uniform vec3 uSky;
-uniform vec3 uFog;
+in float vGlow;
 uniform vec3 uEye;
-uniform float uFogK;
+uniform vec3 uFog;
+uniform vec3 uSun;
+uniform vec3 uSkyAmb;
+uniform vec3 uGroundAmb;
+uniform float uShadowOn;
+uniform float uShadowTexel;
+uniform float uShadowWorld;
+uniform mat4 uLightVp;
+uniform sampler2D uShadow;
 out vec4 outColor;
-void main() {
+
+// 광원 시점 깊이와 비교해 햇빛이 닿는지 본다 — 2×2 PCF 로 가장자리를 부드럽게.
+float sunlight(vec3 wp, vec3 n) {{
+    if (uShadowOn < 0.5) return 1.0;
+    // 법선 방향으로 한 텍셀만큼 밀어 자기 그림자(아크네)를 없앤다.
+    float off = 1.6 * uShadowWorld;
+    vec3 p = wp + n * off + uSun * off * 0.5;
+    vec4 lp = uLightVp * vec4(p, 1.0);
+    vec3 q = lp.xyz / max(lp.w, 1e-4) * 0.5 + 0.5;
+    if (q.x < 0.001 || q.x > 0.999 || q.y < 0.001 || q.y > 0.999 || q.z > 1.0) return 1.0;
+    float bias = 0.0004;
+    float sum = 0.0;
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2(-0.5, -0.5) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 0.5, -0.5) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2(-0.5,  0.5) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 0.5,  0.5) * uShadowTexel).r);
+    return sum * 0.25;
+}}
+
+void main() {{
     vec3 n = normalize(vNormal);
-    float lit = max(dot(n, normalize(uLight)), 0.0);
-    float shade = 0.52 + 0.48 * lit;
-    vec3 c = vColor * shade + uSky * 0.14;
+    vec3 sun = normalize(uSun);
+    float sh = sunlight(vWorld, n);
+    float ndl = max(dot(n, sun), 0.0) * sh;
+    vec3 hemi = mix(uGroundAmb, uSkyAmb, 0.5 + 0.5 * n.y);
+    vec3 light = hemi * {ambient} + uSun * {strength} * (0.30 + 0.70 * ndl);
+    // 저자 색을 제곱해 선형으로 — 마지막에 제곱근으로 되돌린다.
+    vec3 albedo = vColor * vColor;
+    vec3 c = albedo * light;
+    // 반사광 하이라이트
+    vec3 view = normalize(uEye - vWorld);
+    vec3 halfV = normalize(view + sun);
+    float spec = pow(max(dot(n, halfV), 0.0), 28.0) * sh * {specular};
+    c += vec3(spec);
+    // 발광(눈·LED·헤드라이트)은 빛을 받지 않고 스스로 빛난다.
+    c = mix(c, vColor * vColor * 1.35, clamp(vGlow, 0.0, 1.0));
+    c = pow(max(c, vec3(0.0)), vec3({gamma}));
     float d = length(vWorld - uEye);
-    float f = clamp((d - 90.0) * uFogK, 0.0, 1.0);
+    float f = clamp((d - {fog_start}) * {fog_k}, 0.0, 1.0);
     outColor = vec4(mix(c, uFog, f), 1.0);
-}
-"
+}}
+",
+        ambient = AMBIENT,
+        strength = SUN_STRENGTH,
+        specular = SPECULAR,
+        gamma = GAMMA_POW,
+        fog_start = FOG_START,
+        fog_k = FOG_K,
+    )
 }
 
 // ---------------------------------------------------------------- 렌더러 상태
 
+struct Program {
+    id: u32,
+    uniforms: Vec<(i32, i32)>,
+}
+
+impl Program {
+    fn loc(&self, i: usize) -> i32 {
+        self.uniforms.get(i).map(|u| u.1).unwrap_or(-1)
+    }
+}
+
+/// 셰이더 프로그램 하나를 만들고, 이름 붙은 uniform 위치를 모아 둔다.
+fn program(vs: &str, fs: &str, names: &[&str]) -> Option<Program> {
+    let v = compile(GL_VERTEX_SHADER, vs);
+    let f = compile(GL_FRAGMENT_SHADER, fs);
+    if v == 0 || f == 0 {
+        return None;
+    }
+    unsafe {
+        let p = sys::glCreateProgram();
+        sys::glAttachShader(p, v);
+        sys::glAttachShader(p, f);
+        sys::glLinkProgram(p);
+        let mut ok = 0;
+        sys::glGetProgramiv(p, GL_LINK_STATUS, &mut ok);
+        if ok == 0 {
+            return None;
+        }
+        let mut uniforms = Vec::with_capacity(names.len());
+        for (i, n) in names.iter().enumerate() {
+            let c = std::ffi::CString::new(*n).unwrap_or_default();
+            uniforms.push((i as i32, sys::glGetUniformLocation(p, c.as_ptr())));
+        }
+        Some(Program { id: p, uniforms })
+    }
+}
+
+// 메인 프로그램 uniform 번호
+const U_MVP: usize = 0;
+const U_EYE: usize = 1;
+const U_FOG: usize = 2;
+const U_SUN: usize = 3;
+const U_SKYAMB: usize = 4;
+const U_GROUNDAMB: usize = 5;
+const U_SHADOWON: usize = 6;
+const U_SHADOWTEXEL: usize = 7;
+const U_LIGHTVP: usize = 8;
+const U_SHADOW: usize = 9;
+const U_SHADOWWORLD: usize = 10;
+
 struct Renderer {
-    program: u32,
-    u_mvp: i32,
-    u_light: i32,
-    u_sky: i32,
-    u_fog: i32,
-    u_eye: i32,
-    u_fogk: i32,
+    main: Program,
+    depth: Program,
+    sky: Program,
     static_vbo: u32,
     static_count: i32,
     dyn_vbo: u32,
     dyn_capacity: usize,
+    shadow_fbo: u32,
+    shadow_tex: u32,
+    shadow_size: i32,
+    shadow_ok: bool,
     width: i32,
     height: i32,
     failed: bool,
@@ -192,16 +497,31 @@ fn renderer() -> &'static Mutex<Option<Renderer>> {
     &R
 }
 
-fn camera() -> &'static Mutex<Camera> {
-    static C: Mutex<Camera> = Mutex::new(Camera {
-        yaw: 0.0,
-        pitch: 0.72,
-        dist: 118.0,
-        target: [-24.0, 0.0, 0.0],
-        eye_pet: None,
-        eye_pitch: -0.05,
-    });
+fn camera() -> &'static Mutex<Option<Camera>> {
+    static C: Mutex<Option<Camera>> = Mutex::new(None);
     &C
+}
+
+/// 지금 카메라(없으면 기본 마을 시점을 만들어 둔다).
+fn cam() -> Camera {
+    let mut g = camera().lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        *g = Some(scene::home_camera());
+    }
+    g.unwrap_or_default()
+}
+
+/// 마지막으로 그린 화면의 행렬 — 이름표·말풍선·고르기를 월드 잠금 없이 하기 위해 남긴다.
+#[derive(Clone)]
+struct View {
+    mvp: [f32; 16],
+    width: f32,
+    height: f32,
+}
+
+fn view() -> &'static Mutex<Option<View>> {
+    static V: Mutex<Option<View>> = Mutex::new(None);
+    &V
 }
 
 /// 화면이 새로 만들어졌을 때(또는 복귀했을 때) 한 번 — GPU 자원을 새로 잡는다.
@@ -229,27 +549,7 @@ fn compile(kind: u32, src: &str) -> u32 {
     }
 }
 
-fn link() -> Option<u32> {
-    let vs = compile(GL_VERTEX_SHADER, VS);
-    let fs = compile(GL_FRAGMENT_SHADER, fragment_source());
-    if vs == 0 || fs == 0 {
-        return None;
-    }
-    unsafe {
-        let p = sys::glCreateProgram();
-        sys::glAttachShader(p, vs);
-        sys::glAttachShader(p, fs);
-        sys::glLinkProgram(p);
-        let mut ok = 0;
-        sys::glGetProgramiv(p, GL_LINK_STATUS, &mut ok);
-        if ok == 0 {
-            return None;
-        }
-        Some(p)
-    }
-}
-
-fn upload(buf: &mut u32, mesh: &Mesh, dynamic: bool) {
+fn upload_static(buf: &mut u32, mesh: &Mesh) {
     unsafe {
         if *buf == 0 {
             sys::glGenBuffers(1, buf);
@@ -259,9 +559,111 @@ fn upload(buf: &mut u32, mesh: &Mesh, dynamic: bool) {
             GL_ARRAY_BUFFER,
             (mesh.v.len() * 4) as isize,
             mesh.v.as_ptr() as *const std::ffi::c_void,
-            if dynamic { GL_DYNAMIC_DRAW } else { GL_STATIC_DRAW },
+            GL_STATIC_DRAW,
         );
     }
+}
+
+/// 동적 매시 — 자리가 모자랄 때만 새로 잡고, 그 밖에는 `glBufferSubData` 로 갈아 끼운다.
+fn upload_dynamic(r: &mut Renderer, mesh: &Mesh) {
+    unsafe {
+        if r.dyn_vbo == 0 || mesh.v.len() > r.dyn_capacity {
+            r.dyn_capacity = (mesh.v.len() * 2).max(4096 * FLOATS_PER_VERTEX);
+            if r.dyn_vbo == 0 {
+                sys::glGenBuffers(1, &mut r.dyn_vbo);
+            }
+            sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
+            sys::glBufferData(
+                GL_ARRAY_BUFFER,
+                (r.dyn_capacity * 4) as isize,
+                std::ptr::null(),
+                GL_DYNAMIC_DRAW,
+            );
+        }
+        sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
+        sys::glBufferSubData(
+            GL_ARRAY_BUFFER,
+            0,
+            (mesh.v.len() * 4) as isize,
+            mesh.v.as_ptr() as *const std::ffi::c_void,
+        );
+    }
+}
+
+/// 정점 속성을 묶는다 — 버퍼를 먼저 묶은 뒤에 가리킨다. 그림자 패스도 같은 모양을 쓴다.
+fn bind_attribs() {
+    unsafe {
+        sys::glEnableVertexAttribArray(0);
+        sys::glEnableVertexAttribArray(1);
+        sys::glEnableVertexAttribArray(2);
+        sys::glEnableVertexAttribArray(3);
+        sys::glVertexAttribPointer(0, 3, GL_FLOAT, 0, STRIDE, std::ptr::null());
+        sys::glVertexAttribPointer(1, 3, GL_FLOAT, 0, STRIDE, (3 * 4) as *const std::ffi::c_void);
+        sys::glVertexAttribPointer(2, 3, GL_FLOAT, 0, STRIDE, (6 * 4) as *const std::ffi::c_void);
+        sys::glVertexAttribPointer(3, 1, GL_FLOAT, 0, STRIDE, (9 * 4) as *const std::ffi::c_void);
+    }
+}
+
+/// 그림자 맵(깊이 텍스처 + FBO)을 만든다. 실패하면 `shadow_ok=false` — 그림자 없이 그린다.
+fn make_shadow_map(r: &mut Renderer) {
+    r.shadow_size = SHADOW_SIZE;
+    r.shadow_ok = false;
+    unsafe {
+        sys::glGenTextures(1, &mut r.shadow_tex);
+        sys::glActiveTexture(GL_TEXTURE0);
+        sys::glBindTexture(GL_TEXTURE_2D, r.shadow_tex);
+        sys::glTexImage2D(
+            GL_TEXTURE_2D,
+            0,
+            GL_DEPTH_COMPONENT24,
+            r.shadow_size,
+            r.shadow_size,
+            0,
+            GL_DEPTH_COMPONENT,
+            GL_UNSIGNED_INT,
+            std::ptr::null(),
+        );
+        sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
+        sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
+        sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE as i32);
+        sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE as i32);
+        sys::glGenFramebuffers(1, &mut r.shadow_fbo);
+        sys::glBindFramebuffer(GL_FRAMEBUFFER, r.shadow_fbo);
+        sys::glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, r.shadow_tex, 0);
+        let none = [GL_NONE];
+        sys::glDrawBuffers(1, none.as_ptr());
+        let status = sys::glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        sys::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        r.shadow_ok = status == GL_FRAMEBUFFER_COMPLETE;
+    }
+}
+
+/// 태양 시점의 빛 행렬 — 마을의 지금 보이는 곳을 담는다.
+pub fn light_view_proj(target: [f32; 3], dist: f32) -> [f32; 16] {
+    let sun = sun_dir();
+    let half = shadow_half_extent(dist);
+    // 지도가 움직일 때 그림자가 흔들리지 않게 텍셀 크기로 반올림한다.
+    let texel = 2.0 * half / SHADOW_SIZE as f32;
+    let center = [
+        (target[0] / texel).round() * texel,
+        (target[1] / texel).round() * texel,
+        (target[2] / texel).round() * texel,
+    ];
+    let eye = v3(center, v3m(sun, 260.0));
+    let view = scene::look_at(eye, center, [0.0, 1.0, 0.0]);
+    let proj = ortho(half, half, 1.0, 520.0);
+    scene::mul4(proj, view)
+}
+
+/// 정사영 — 태양 빛은 평행하므로 상자 하나에 담는다.
+pub fn ortho(half_w: f32, half_h: f32, near: f32, far: f32) -> [f32; 16] {
+    let mut m = [0.0f32; 16];
+    m[0] = 1.0 / half_w.max(1e-3);
+    m[5] = 1.0 / half_h.max(1e-3);
+    m[10] = -2.0 / (far - near);
+    m[14] = -(far + near) / (far - near);
+    m[15] = 1.0;
+    m
 }
 
 /// 한 프레임 그리기 — GL 스레드에서만 부른다.
@@ -274,52 +676,65 @@ pub fn frame(w: &World, width: i32, height: i32) {
         Err(_) => return,
     };
     if guard.is_none() {
-        // 첫 프레임 — 셰이더·정적 매시를 준비한다.
-        let Some(program) = link() else {
+        let Some(main) = program(
+            VS_MAIN,
+            &fragment_source(),
+            &[
+                "uMvp",
+                "uEye",
+                "uFog",
+                "uSun",
+                "uSkyAmb",
+                "uGroundAmb",
+                "uShadowOn",
+                "uShadowTexel",
+                "uLightVp",
+                "uShadow",
+                "uShadowWorld",
+            ],
+        ) else {
             *guard = Some(Renderer {
-                program: 0,
-                u_mvp: -1,
-                u_light: -1,
-                u_sky: -1,
-                u_fog: -1,
-                u_eye: -1,
-                u_fogk: -1,
+                main: Program { id: 0, uniforms: Vec::new() },
+                depth: Program { id: 0, uniforms: Vec::new() },
+                sky: Program { id: 0, uniforms: Vec::new() },
                 static_vbo: 0,
                 static_count: 0,
                 dyn_vbo: 0,
                 dyn_capacity: 0,
+                shadow_fbo: 0,
+                shadow_tex: 0,
+                shadow_size: 0,
+                shadow_ok: false,
                 width,
                 height,
                 failed: true,
             });
             return;
         };
-        let name = |s: &str| std::ffi::CString::new(s).unwrap_or_default();
-        let u_mvp = unsafe { sys::glGetUniformLocation(program, name("uMvp").as_ptr()) };
-        let u_light = unsafe { sys::glGetUniformLocation(program, name("uLight").as_ptr()) };
-        let u_sky = unsafe { sys::glGetUniformLocation(program, name("uSky").as_ptr()) };
-        let u_fog = unsafe { sys::glGetUniformLocation(program, name("uFog").as_ptr()) };
-        let u_eye = unsafe { sys::glGetUniformLocation(program, name("uEye").as_ptr()) };
-        let u_fogk = unsafe { sys::glGetUniformLocation(program, name("uFogK").as_ptr()) };
+        let depth = program(VS_DEPTH, FS_DEPTH, &["uMvp"])
+            .unwrap_or(Program { id: 0, uniforms: Vec::new() });
+        let sky = program(VS_SKY, FS_SKY, &["uTop", "uHorizon", "uBottom"])
+            .unwrap_or(Program { id: 0, uniforms: Vec::new() });
         let mut r = Renderer {
-            program,
-            u_mvp,
-            u_light,
-            u_sky,
-            u_fog,
-            u_eye,
-            u_fogk,
+            main,
+            depth,
+            sky,
             static_vbo: 0,
             static_count: 0,
             dyn_vbo: 0,
             dyn_capacity: 0,
+            shadow_fbo: 0,
+            shadow_tex: 0,
+            shadow_size: 0,
+            shadow_ok: false,
             width,
             height,
             failed: false,
         };
         let mesh = scene::static_mesh();
-        upload(&mut r.static_vbo, &mesh, false);
+        upload_static(&mut r.static_vbo, &mesh);
         r.static_count = mesh.len() as i32;
+        make_shadow_map(&mut r);
         *guard = Some(r);
     }
     let r = guard.as_mut().unwrap();
@@ -328,62 +743,127 @@ pub fn frame(w: &World, width: i32, height: i32) {
     }
     r.width = width;
     r.height = height;
+    if let Ok(mut s) = screen().lock() {
+        *s = (width, height);
+    }
 
-    let cam = *camera().lock().unwrap_or_else(|e| e.into_inner());
+    let cam = cam();
     let eye = cam.eye(w);
     let mvp = cam.view_proj(w, width as f32, height as f32);
+    let light_vp = light_view_proj(cam.target, cam.dist);
 
-    // 하늘 — 낮에서 저녁으로 은은하게
-    let hour = w.hour();
-    let daylight = crate::world::daylight(hour);
-    let sky = [0.55, 0.72, 0.92];
-    let sky_dim = [sky[0] * daylight, sky[1] * daylight, sky[2] * daylight];
+    // 하늘 — 낮에는 맑은 파랑, 아침·저녁에는 살구빛. (화면에 그대로 나갈 색)
+    let daylight = crate::world::daylight(w.hour());
+    let sky_top = [0.52, 0.76, 0.93];
+    let sky_horizon = [0.74 * daylight.max(0.9), 0.88 * daylight.max(0.9), 0.97];
+    let sky_bottom = [0.88, 0.93, 0.97];
+
+    // 동적 매시 — 한 번만 만든다(두 패스가 같이 쓴다).
+    let dyn_mesh = scene::dynamic_mesh(w);
+    upload_dynamic(r, &dyn_mesh);
 
     unsafe {
-        sys::glViewport(0, 0, width, height);
-        sys::glEnable(GL_DEPTH_TEST);
-        sys::glDepthFunc(GL_LEQUAL);
-        sys::glCullFace(GL_BACK);
-        sys::glDisable(GL_CULL_FACE);
-        sys::glClearColor(sky_dim[0], sky_dim[1], sky_dim[2], 1.0);
-        sys::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        sys::glUseProgram(r.program);
-        sys::glUniformMatrix4fv(r.u_mvp, 1, 0, mvp.as_ptr());
-        sys::glUniform3f(r.u_light, 0.45, 0.82, 0.35);
-        sys::glUniform3f(r.u_sky, 0.42 * daylight, 0.50 * daylight, 0.62 * daylight);
-        sys::glUniform3f(r.u_fog, sky_dim[0], sky_dim[1], sky_dim[2]);
-        sys::glUniform3f(r.u_eye, eye[0], eye[1], eye[2]);
-        sys::glUniform1f(r.u_fogk, 0.0045);
-        sys::glEnableVertexAttribArray(0);
-        sys::glEnableVertexAttribArray(1);
-        sys::glEnableVertexAttribArray(2);
+        // ---- 1) 그림자 패스 — 태양 시점에서 깊이만 채운다.
+        if r.shadow_ok {
+            sys::glBindFramebuffer(GL_FRAMEBUFFER, r.shadow_fbo);
+            sys::glViewport(0, 0, r.shadow_size, r.shadow_size);
+            sys::glClearColor(1.0, 1.0, 1.0, 1.0);
+            sys::glClear(GL_DEPTH_BUFFER_BIT);
+            sys::glEnable(GL_DEPTH_TEST);
+            sys::glDepthFunc(GL_LEQUAL);
+            sys::glDepthMask(1);
+            if r.depth.id != 0 {
+                sys::glUseProgram(r.depth.id);
+                sys::glUniformMatrix4fv(r.depth.loc(0), 1, 0, light_vp.as_ptr());
+                sys::glBindBuffer(GL_ARRAY_BUFFER, r.static_vbo);
+                bind_attribs();
+                sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
+                sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
+                bind_attribs();
+                sys::glDrawArrays(GL_TRIANGLES, 0, dyn_mesh.len() as i32);
+            }
+            sys::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        }
 
-        // 정적 매시 — 버퍼를 먼저 묶은 뒤 정점 속성을 가리켜야 GPU 가 읽는다.
+        // ---- 2) 하늘 + 메인 패스
+        sys::glViewport(0, 0, width, height);
+        sys::glDisable(GL_CULL_FACE);
+        sys::glCullFace(GL_BACK);
+        sys::glClearColor(sky_horizon[0], sky_horizon[1], sky_horizon[2], 1.0);
+        sys::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        if r.sky.id != 0 {
+            sys::glDisable(GL_DEPTH_TEST);
+            sys::glDepthMask(0);
+            for a in 0..4 {
+                sys::glDisableVertexAttribArray(a);
+            }
+            sys::glUseProgram(r.sky.id);
+            sys::glUniform3f(r.sky.loc(0), sky_top[0], sky_top[1], sky_top[2]);
+            sys::glUniform3f(r.sky.loc(1), sky_horizon[0], sky_horizon[1], sky_horizon[2]);
+            sys::glUniform3f(r.sky.loc(2), sky_bottom[0], sky_bottom[1], sky_bottom[2]);
+            sys::glDrawArrays(GL_TRIANGLES, 0, 3);
+            sys::glDepthMask(1);
+            sys::glEnable(GL_DEPTH_TEST);
+        }
+
+        sys::glUseProgram(r.main.id);
+        sys::glUniformMatrix4fv(r.main.loc(U_MVP), 1, 0, mvp.as_ptr());
+        sys::glUniformMatrix4fv(r.main.loc(U_LIGHTVP), 1, 0, light_vp.as_ptr());
+        sys::glUniform3f(r.main.loc(U_EYE), eye[0], eye[1], eye[2]);
+        sys::glUniform3f(
+            r.main.loc(U_FOG),
+            sky_horizon[0],
+            sky_horizon[1],
+            sky_horizon[2],
+        );
+        let sun = sun_dir();
+        sys::glUniform3f(r.main.loc(U_SUN), sun[0], sun[1], sun[2]);
+        let amb = 0.86 + 0.14 * daylight;
+        sys::glUniform3f(
+            r.main.loc(U_SKYAMB),
+            SKY_AMBIENT[0] * amb,
+            SKY_AMBIENT[1] * amb,
+            SKY_AMBIENT[2] * amb,
+        );
+        sys::glUniform3f(
+            r.main.loc(U_GROUNDAMB),
+            GROUND_AMBIENT[0] * amb,
+            GROUND_AMBIENT[1] * amb,
+            GROUND_AMBIENT[2] * amb,
+        );
+        sys::glUniform1f(r.main.loc(U_SHADOWON), if r.shadow_ok { 1.0 } else { 0.0 });
+        sys::glUniform1f(
+            r.main.loc(U_SHADOWTEXEL),
+            1.0 / r.shadow_size.max(1) as f32,
+        );
+        sys::glUniform1f(
+            r.main.loc(U_SHADOWWORLD),
+            2.0 * shadow_half_extent(cam.dist) / r.shadow_size.max(1) as f32,
+        );
+        sys::glUniform1i(r.main.loc(U_SHADOW), 0);
+        sys::glActiveTexture(GL_TEXTURE0);
+        sys::glBindTexture(GL_TEXTURE_2D, r.shadow_tex);
+
         sys::glBindBuffer(GL_ARRAY_BUFFER, r.static_vbo);
-        sys::glVertexAttribPointer(0, 3, GL_FLOAT, 0, STRIDE, std::ptr::null());
-        sys::glVertexAttribPointer(1, 3, GL_FLOAT, 0, STRIDE, (3 * 4) as *const std::ffi::c_void);
-        sys::glVertexAttribPointer(2, 3, GL_FLOAT, 0, STRIDE, (6 * 4) as *const std::ffi::c_void);
+        bind_attribs();
         sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
 
-        // 동적 매시 — 매 프레임 새로 올린다.
-        let dyn_mesh = scene::dynamic_mesh(w);
-        if dyn_mesh.len() * FLOATS_PER_VERTEX > r.dyn_capacity {
-            r.dyn_capacity = dyn_mesh.v.len() * 2;
-            upload(&mut r.dyn_vbo, &dyn_mesh, true);
-        } else {
-            sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
-            sys::glBufferData(
-                GL_ARRAY_BUFFER,
-                (dyn_mesh.v.len() * 4) as isize,
-                dyn_mesh.v.as_ptr() as *const std::ffi::c_void,
-                GL_DYNAMIC_DRAW,
-            );
-        }
         sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
-        sys::glVertexAttribPointer(0, 3, GL_FLOAT, 0, STRIDE, std::ptr::null());
-        sys::glVertexAttribPointer(1, 3, GL_FLOAT, 0, STRIDE, (3 * 4) as *const std::ffi::c_void);
-        sys::glVertexAttribPointer(2, 3, GL_FLOAT, 0, STRIDE, (6 * 4) as *const std::ffi::c_void);
+        bind_attribs();
         sys::glDrawArrays(GL_TRIANGLES, 0, dyn_mesh.len() as i32);
+    }
+
+    let snap = View {
+        mvp,
+        width: width as f32,
+        height: height as f32,
+    };
+    if let Ok(mut o) = overlay_cache().lock() {
+        *o = build_overlay(&snap, w);
+    }
+    if let Ok(mut v) = view().lock() {
+        *v = Some(snap);
     }
 }
 
@@ -391,76 +871,148 @@ pub fn frame(w: &World, width: i32, height: i32) {
 
 /// 드래그 — 마을을 돌린다(라디안).
 pub fn orbit(dx: f32, dy: f32) {
-    if let Ok(mut c) = camera().lock() {
-        if c.eye_pet.is_some() {
-            c.eye_pitch = (c.eye_pitch - dy * 0.004).clamp(-0.9, 0.7);
-            return;
-        }
+    let mut c = cam();
+    if c.eye_pet.is_some() {
+        c.eye_pitch = (c.eye_pitch - dy * 0.004).clamp(-0.9, 0.7);
+    } else {
         c.yaw -= dx * 0.007;
         c.pitch = (c.pitch + dy * 0.006).clamp(0.18, 1.45);
+    }
+    if let Ok(mut g) = camera().lock() {
+        *g = Some(c);
+    }
+}
+
+/// 두 손가락 — 지도 위를 평행 이동(팬).
+pub fn pan(dx: f32, dy: f32) {
+    let mut c = cam();
+    let (_, h) = size();
+    c.pan(dx, dy, h);
+    if let Ok(mut g) = camera().lock() {
+        *g = Some(c);
     }
 }
 
 /// 핀치 — 줌(배율).
 pub fn zoom(scale: f32) {
-    if let Ok(mut c) = camera().lock() {
-        c.dist = (c.dist / scale.max(0.2)).clamp(28.0, 230.0);
+    let mut c = cam();
+    c.dist = (c.dist / scale.max(0.2)).clamp(Camera::ZOOM_MIN, Camera::ZOOM_MAX);
+    if let Ok(mut g) = camera().lock() {
+        *g = Some(c);
     }
 }
 
-/// 마을 전체 시점으로.
+/// 마을 전체 시점으로 — 팬 오프셋도 처음 자리로.
 pub fn home_view() {
-    if let Ok(mut c) = camera().lock() {
-        *c = scene::home_camera();
+    if let Ok(mut g) = camera().lock() {
+        *g = Some(scene::home_camera());
     }
 }
 
 /// 로봇 눈높이(1인칭)로 — None 이면 마을 시점으로 돌아온다.
 pub fn set_eye(pet: Option<usize>) {
-    if let Ok(mut c) = camera().lock() {
-        c.eye_pet = pet;
-        if pet.is_some() {
-            c.eye_pitch = -0.05;
-        }
+    let mut c = cam();
+    c.eye_pet = pet;
+    if pet.is_some() {
+        c.eye_pitch = -0.05;
+    }
+    if let Ok(mut g) = camera().lock() {
+        *g = Some(c);
     }
 }
 
 /// 지금 보고 있는 시점 — (로봇 id, 마을 시점 여부).
 pub fn eye_pet() -> Option<usize> {
-    camera().lock().ok().and_then(|c| c.eye_pet)
+    cam().eye_pet
 }
 
-/// 화면 좌표에서 로봇 고르기.
+/// 화면 좌표에서 로봇 고르기 — 지금 카메라로 광선을 쏜다.
 pub fn pick(w: &World, sx: f32, sy: f32) -> i32 {
-    let (w_px, h_px) = size();
-    let cam = *camera().lock().unwrap_or_else(|e| e.into_inner());
-    cam.pick(w, w_px, h_px, sx, sy).map(|i| i as i32).unwrap_or(-1)
+    let (w_px, h_px) = screen_size();
+    cam().pick(w, w_px, h_px, sx, sy).map(|i| i as i32).unwrap_or(-1)
 }
 
-/// 월드 좌표 → 화면 px.
-pub fn project(w: &World, x: f32, y: f32, z: f32) -> Option<(f32, f32)> {
-    let (w_px, h_px) = size();
-    let cam = *camera().lock().unwrap_or_else(|e| e.into_inner());
-    cam.project(w, w_px, h_px, [x, y, z])
+/// 월드 좌표 → 화면 px(말풍선·이름표). 화면 밖이면 None. — 마지막 프레임 행렬을 쓴다.
+pub fn project(x: f32, y: f32, z: f32) -> Option<(f32, f32)> {
+    let v = view().lock().ok().and_then(|v| v.clone())?;
+    project_with(&v.mvp, v.width, v.height, [x, y, z])
+}
+
+fn project_with(vp: &[f32; 16], width: f32, height: f32, p: [f32; 3]) -> Option<(f32, f32)> {
+    let x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+    let y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+    let ww = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+    if ww <= 0.01 {
+        return None;
+    }
+    let ndc_x = x / ww;
+    let ndc_y = y / ww;
+    Some(((ndc_x * 0.5 + 0.5) * width, (0.5 - ndc_y * 0.5) * height))
+}
+
+/// 프레임 끝에 만들어 두는 이름표 좌표 — UI 스레드가 월드 락 없이 바로 읽는다.
+fn overlay_cache() -> &'static Mutex<String> {
+    static O: Mutex<String> = Mutex::new(String::new());
+    &O
+}
+
+fn build_overlay(v: &View, w: &World) -> String {
+    let mut out = String::with_capacity(w.pets.len() * 16);
+    for (i, p) in w.pets.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        match project_with(&v.mvp, v.width, v.height, [p.pos[0], p.pos[1] + 1.02, p.pos[2]]) {
+            Some((x, y)) => out.push_str(&format!("{x:.0},{y:.0}")),
+            None => out.push('x'),
+        }
+    }
+    out
+}
+
+/// 로봇 머리 위 좌표들 — 이름표·말풍선이 매 프레임 부드럽게 따라간다.
+/// 결과는 `"x,y x,y …"`(공백 구분), 화면 밖이면 `-`.
+pub fn overlay() -> String {
+    overlay_cache()
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default()
 }
 
 fn size() -> (f32, f32) {
-    if let Ok(g) = renderer().lock() {
-        if let Some(r) = g.as_ref() {
-            return (r.width as f32, r.height as f32);
+    if let Ok(s) = screen().lock() {
+        let (w, h) = *s;
+        if w > 0 && h > 0 {
+            return (w as f32, h as f32);
         }
     }
-    (1080.0, 540.0)
+    (1080.0, 2160.0)
 }
 
-/// GL 스레드 밖에서 화면 크기를 알려 준다(터치 좌표 변환용).
+/// 화면 크기 — GL 스레드 밖에서도 바로 읽도록 따로 둔다(렌더러 락은 프레임 내내 잡혀 있다).
+fn screen() -> &'static Mutex<(i32, i32)> {
+    static S: Mutex<(i32, i32)> = Mutex::new((1080, 2160));
+    &S
+}
+
+/// GL 스레드 밖에서 화면 크기를 알려 준다(터치 좌표 변환용). 렌더러 락은 잡지 않는다
+/// (프레임 락과 순서가 엇갈리지 않게) — 프레임이 자기 크기를 매번 새로 적는다.
 pub fn set_size(width: i32, height: i32) {
-    if let Ok(mut g) = renderer().lock() {
-        if let Some(r) = g.as_mut() {
-            r.width = width;
-            r.height = height;
+    if width > 0 && height > 0 {
+        if let Ok(mut s) = screen().lock() {
+            *s = (width, height);
         }
     }
+}
+
+/// 지금 화면에 보이는 폭·높이(px) — 고르기 계산용.
+pub fn screen_size() -> (f32, f32) {
+    size()
+}
+
+/// 마지막 프레임의 카메라 복사본.
+pub fn camera_copy() -> Camera {
+    cam()
 }
 
 #[cfg(test)]
@@ -470,9 +1022,24 @@ mod tests {
 
     #[test]
     fn shader_sources_declare_gles3() {
-        assert!(VS.starts_with("#version 300 es"));
-        assert!(fragment_source().contains("out vec4 outColor"));
-        assert!(fragment_source().contains("uFogK"));
+        assert!(VS_MAIN.starts_with("#version 300 es"));
+        let fs = fragment_source();
+        assert!(fs.contains("out vec4 outColor"));
+        assert!(fs.contains("uShadowTexel"));
+        assert!(fs.contains("texture(uShadow"));
+        assert!(VS_DEPTH.contains("gl_Position"));
+        assert!(VS_SKY.contains("gl_VertexID"));
+    }
+
+    #[test]
+    fn shader_braces_are_balanced() {
+        for src in [VS_MAIN, VS_DEPTH, FS_DEPTH, VS_SKY, FS_SKY, &fragment_source()] {
+            let open = src.matches('{').count();
+            let close = src.matches('}').count();
+            assert_eq!(open, close, "GLSL 중괄호 짝이 안 맞는다:\n{src}");
+            assert!(!src.contains("{{"), "format! 이스케이프가 남았다:\n{src}");
+        }
+        std::fs::write("/workspace/scratch/frag_dump.glsl", fragment_source()).ok();
     }
 
     #[test]
@@ -480,22 +1047,103 @@ mod tests {
         let mut buf = 0u32;
         let mut m = Mesh::new();
         m.block(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, [1.0, 1.0, 1.0]);
-        upload(&mut buf, &m, false);
+        upload_static(&mut buf, &m);
     }
 
     #[test]
     fn the_camera_zooms_and_orbits_within_limits() {
         home_view();
-        let before = camera().lock().unwrap().dist;
+        let before = cam().dist;
         zoom(2.0);
-        assert!(camera().lock().unwrap().dist < before);
+        assert!(cam().dist < before);
         for _ in 0..200 {
             zoom(0.5);
         }
-        assert!(camera().lock().unwrap().dist <= 230.0);
+        assert!(cam().dist >= Camera::ZOOM_MIN - 0.001);
+        for _ in 0..200 {
+            zoom(2.0);
+        }
+        assert!(cam().dist <= Camera::ZOOM_MAX + 0.001);
         orbit(100.0, 100.0);
-        let p = camera().lock().unwrap().pitch;
+        let p = cam().pitch;
         assert!((0.18..=1.45).contains(&p));
         home_view();
+    }
+
+    #[test]
+    fn the_zoom_reaches_close_to_a_robot_and_the_whole_village() {
+        home_view();
+        for _ in 0..60 {
+            zoom(1.6);
+        }
+        assert!(cam().dist <= 6.5, "로봇 바로 앞까지: {}", cam().dist);
+        for _ in 0..60 {
+            zoom(0.6);
+        }
+        assert!(cam().dist >= 250.0, "마을 전체: {}", cam().dist);
+        home_view();
+    }
+
+    #[test]
+    fn two_fingers_drag_the_map_and_stay_on_the_ground() {
+        home_view();
+        let start = cam().target;
+        pan(120.0, 0.0);
+        let moved = cam().target;
+        assert!((moved[0] - start[0]).abs() > 0.5 || (moved[2] - start[2]).abs() > 0.5, "지도가 움직여야 한다");
+        // 한없이 밀어도 대지 밖으로 나가지 않는다.
+        for _ in 0..200 {
+            pan(-400.0, -400.0);
+        }
+        let t = cam().target;
+        assert!(t[0] >= scene::PAN_X.0 - 0.01 && t[0] <= scene::PAN_X.1 + 0.01, "{:?}", t);
+        assert!(t[2] >= scene::PAN_Z.0 - 0.01 && t[2] <= scene::PAN_Z.1 + 0.01, "{:?}", t);
+        home_view();
+        assert_eq!(cam().target, scene::home_camera().target, "집 보기에서 팬이 초기화된다");
+    }
+
+    #[test]
+    fn sunlight_lights_the_ground_brightly_and_shadows_keep_it_visible() {
+        // 잔디(위를 보는 면)는 밝고 화사해야 하고, 그늘도 완전히 죽지 않아야 한다.
+        let grass = scene::GRASS_PASTEL;
+        let up = [0.0, 1.0, 0.0];
+        let lit = shade_color(grass, up, 1.0);
+        let shade = shade_color(grass, up, 0.0);
+        let lum = |c: [f32; 3]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        assert!(lum(lit) > 0.66, "햇빛 받은 잔디가 밝아야 한다: {lit:?}");
+        assert!(lum(lit) < 0.90, "너무 하얗게 타면 안 된다: {lit:?}");
+        assert!(lum(shade) > 0.30, "그늘이 새까매지면 안 된다: {shade:?}");
+        assert!(lum(shade) < lum(lit) * 0.80, "그늘이 햇빛보다 어두워야 그림자가 보인다");
+    }
+
+    #[test]
+    fn the_pastel_ground_matches_the_bright_reference_look() {
+        // 사용자가 첨부한 예전(Three.js 시절) 화면의 잔디색 — (152, 204, 138).
+        let want = [152.0 / 255.0, 204.0 / 255.0, 138.0 / 255.0];
+        let got = shade_color(scene::GRASS_PASTEL, [0.0, 1.0, 0.0], 1.0);
+        for i in 0..3 {
+            assert!(
+                (got[i] - want[i]).abs() < 0.06,
+                "잔디색이 기준과 다르다: {got:?} vs {want:?}"
+            );
+        }
+        // 예전 셰이더는 땅 법선이 아래를 봐서 늘 어둡게(52%) 깔렸다 — 그보다 확실히 밝아야 한다.
+        let old_ground = 0.52 * (0.299 * 0.56 + 0.587 * 0.78 + 0.114 * 0.44);
+        let lum = 0.299 * got[0] + 0.587 * got[1] + 0.114 * got[2];
+        assert!(lum > old_ground * 1.6, "밝기 {old_ground:.2} → {lum:.2}");
+    }
+
+    #[test]
+    fn the_sun_throws_a_shadow_towards_the_opposite_side() {
+        let lp = light_view_proj([0.0, 0.0, 0.0], 120.0);
+        // 땅 위 한 점이 그림자 맵 안으로 들어온다.
+        let p = [0.0f32, 0.0, 0.0];
+        let x = lp[0] * p[0] + lp[4] * p[1] + lp[8] * p[2] + lp[12];
+        let y = lp[1] * p[0] + lp[5] * p[1] + lp[9] * p[2] + lp[13];
+        let w = lp[3] * p[0] + lp[7] * p[1] + lp[11] * p[2] + lp[15];
+        assert!((x / w).abs() < 1.0 && (y / w).abs() < 1.0, "중심이 그림자 맵 안: {} {}", x / w, y / w);
+        // 태양 쪽은 위쪽 하늘이다.
+        let s = sun_dir();
+        assert!(s[1] > 0.5 && (s[0] * s[0] + s[1] * s[1] + s[2] * s[2] - 1.0).abs() < 1e-4);
     }
 }
