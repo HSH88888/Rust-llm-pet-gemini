@@ -690,13 +690,21 @@ fn build_amusement(m: &mut Mesh) {
 /// 한 프레임의 움직이는 것들 — 로봇·자동차·집·놀이기구·열차.
 pub fn dynamic_mesh(w: &World) -> Mesh {
     let mut m = Mesh::new();
+    dynamic_mesh_into(w, &mut m);
+    m
+}
+
+/// 같은 매시 버퍼를 비워 다시 채운다 — 매 프레임 힙을 새로 잡지 않는다(렌더러가 재사용).
+pub fn dynamic_mesh_into(w: &World, m: &mut Mesh) {
+    m.v.clear();
+    m.glow = 0.0;
     let clock = w.clock;
 
     // ---- 집 — 로봇마다 단계가 다르다
     for i in 0..10 {
         let (hx, hz) = layout::house_center(i);
         let tier = w.pets[i].wallet.house.clamp(1, 10);
-        house(&mut m, hx, hz, layout::home_angle(i), tier);
+        house(&mut *m, hx, hz, layout::home_angle(i), tier);
     }
 
     // ---- 차고에 세워 둔 차(가진 차 상위 6대)
@@ -704,7 +712,7 @@ pub fn dynamic_mesh(w: &World) -> Mesh {
     cars.sort_by_key(|p| std::cmp::Reverse(p.wallet.car));
     for (k, p) in cars.iter().take(layout::GARAGE_BAYS).enumerate() {
         let (bx, bz, yaw) = layout::garage_bay(k);
-        car(&mut m, [bx, 0.0, bz], yaw, p.wallet.car, false);
+        car(&mut *m, [bx, 0.0, bz], yaw, p.wallet.car, false);
     }
 
     // ---- 로봇들
@@ -717,10 +725,10 @@ pub fn dynamic_mesh(w: &World) -> Mesh {
         let in_car = p.driving || racing_car;
         let talking = w.talking(p.id);
         if in_car && p.wallet.car > 0 {
-            car(&mut m, [p.pos[0], 0.0, p.pos[2]], p.yaw, p.wallet.car, p.id % 2 == 0);
-            robot(&mut m, [p.pos[0], 0.52, p.pos[2]], p.yaw, p, true, clock, talking);
+            car(&mut *m, [p.pos[0], 0.0, p.pos[2]], p.yaw, p.wallet.car, p.id % 2 == 0);
+            robot(&mut *m, [p.pos[0], 0.52, p.pos[2]], p.yaw, p, true, clock, talking);
         } else {
-            robot(&mut m, [p.pos[0], p.pos[1], p.pos[2]], p.yaw, p, false, clock, talking);
+            robot(&mut *m, [p.pos[0], p.pos[1], p.pos[2]], p.yaw, p, false, clock, talking);
         }
     }
 
@@ -766,7 +774,6 @@ pub fn dynamic_mesh(w: &World) -> Mesh {
         m.cylinder(x + 2.6, z, 0.0, 3.4, 0.07, 5, WHITE);
         m.boxat([x + 2.85, 3.1, z], 0.0, 0.3, 0.22, 0.02, flag);
     }
-    m
 }
 
 /// 건물 한 채 — 단계가 높을수록 층이 늘고 지붕·기둥이 생긴다.

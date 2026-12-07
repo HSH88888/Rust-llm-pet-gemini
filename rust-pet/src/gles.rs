@@ -483,6 +483,8 @@ struct Renderer {
     static_count: i32,
     dyn_vbo: u32,
     dyn_capacity: usize,
+    /// 매 프레임 비워 다시 채우는 동적 매시 — 힙 할당을 되풀이하지 않는다.
+    dyn_mesh: Mesh,
     shadow_fbo: u32,
     shadow_tex: u32,
     shadow_size: i32,
@@ -565,22 +567,22 @@ fn upload_static(buf: &mut u32, mesh: &Mesh) {
 }
 
 /// 동적 매시 — 자리가 모자랄 때만 새로 잡고, 그 밖에는 `glBufferSubData` 로 갈아 끼운다.
-fn upload_dynamic(r: &mut Renderer, mesh: &Mesh) {
+fn upload_dynamic(vbo: &mut u32, capacity: &mut usize, mesh: &Mesh) {
     unsafe {
-        if r.dyn_vbo == 0 || mesh.v.len() > r.dyn_capacity {
-            r.dyn_capacity = (mesh.v.len() * 2).max(4096 * FLOATS_PER_VERTEX);
-            if r.dyn_vbo == 0 {
-                sys::glGenBuffers(1, &mut r.dyn_vbo);
+        if *vbo == 0 || mesh.v.len() > *capacity {
+            *capacity = (mesh.v.len() * 2).max(4096 * FLOATS_PER_VERTEX);
+            if *vbo == 0 {
+                sys::glGenBuffers(1, vbo);
             }
-            sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
+            sys::glBindBuffer(GL_ARRAY_BUFFER, *vbo);
             sys::glBufferData(
                 GL_ARRAY_BUFFER,
-                (r.dyn_capacity * 4) as isize,
+                (*capacity * 4) as isize,
                 std::ptr::null(),
                 GL_DYNAMIC_DRAW,
             );
         }
-        sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
+        sys::glBindBuffer(GL_ARRAY_BUFFER, *vbo);
         sys::glBufferSubData(
             GL_ARRAY_BUFFER,
             0,
@@ -701,6 +703,7 @@ pub fn frame(w: &World, width: i32, height: i32) {
                 static_count: 0,
                 dyn_vbo: 0,
                 dyn_capacity: 0,
+                dyn_mesh: Mesh::new(),
                 shadow_fbo: 0,
                 shadow_tex: 0,
                 shadow_size: 0,
@@ -723,6 +726,7 @@ pub fn frame(w: &World, width: i32, height: i32) {
             static_count: 0,
             dyn_vbo: 0,
             dyn_capacity: 0,
+            dyn_mesh: Mesh::new(),
             shadow_fbo: 0,
             shadow_tex: 0,
             shadow_size: 0,
@@ -758,9 +762,10 @@ pub fn frame(w: &World, width: i32, height: i32) {
     let sky_horizon = [0.74 * daylight.max(0.9), 0.88 * daylight.max(0.9), 0.97];
     let sky_bottom = [0.88, 0.93, 0.97];
 
-    // 동적 매시 — 한 번만 만든다(두 패스가 같이 쓴다).
-    let dyn_mesh = scene::dynamic_mesh(w);
-    upload_dynamic(r, &dyn_mesh);
+    // 동적 매시 — 재사용 버퍼를 비워 다시 채운다(두 패스가 같이 쓴다).
+    scene::dynamic_mesh_into(w, &mut r.dyn_mesh);
+    let dyn_count = r.dyn_mesh.len() as i32;
+    upload_dynamic(&mut r.dyn_vbo, &mut r.dyn_capacity, &r.dyn_mesh);
 
     unsafe {
         // ---- 1) 그림자 패스 — 태양 시점에서 깊이만 채운다.
@@ -780,7 +785,7 @@ pub fn frame(w: &World, width: i32, height: i32) {
                 sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
                 sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
                 bind_attribs();
-                sys::glDrawArrays(GL_TRIANGLES, 0, dyn_mesh.len() as i32);
+                sys::glDrawArrays(GL_TRIANGLES, 0, dyn_count);
             }
             sys::glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
@@ -851,7 +856,7 @@ pub fn frame(w: &World, width: i32, height: i32) {
 
         sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
         bind_attribs();
-        sys::glDrawArrays(GL_TRIANGLES, 0, dyn_mesh.len() as i32);
+        sys::glDrawArrays(GL_TRIANGLES, 0, dyn_count);
     }
 
     let snap = View {
