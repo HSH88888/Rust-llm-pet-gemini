@@ -1,4 +1,4 @@
-//! 순수 러스트 3D 장면 `v2.0.0` — 마을·두 트랙·차고·수리소·놀이공원·로봇·자동차의
+//! 순수 러스트 3D 장면 `v2.2.0` — 마을·두 트랙·차고·수리소·놀이공원·로봇·자동차의
 //! **정점 매시를 직접 만든다**(외부 라이브러리 0개). GL 호출은 [`crate::gles`] 가 한다.
 //!
 //! * 정적 매시: 땅·도로·타원 트랙·S자 서킷·상가·공장·은행·단지·차고·수리소·놀이공원
@@ -108,6 +108,21 @@ impl Mesh {
         self.tri(a, c, d, col);
     }
 
+    /// 법선을 **직접 지정**하는 삼각형 — 감는 순서와 상관없이 바깥을 향하게.
+    pub fn tri_n(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], n: [f32; 3], col: Col) {
+        let n = unit(n);
+        let g = self.glow;
+        for p in [a, b, c] {
+            self.v.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], g]);
+        }
+    }
+
+    /// 법선을 직접 지정하는 사각형.
+    pub fn quad_n(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], n: [f32; 3], col: Col) {
+        self.tri_n(a, b, c, n, col);
+        self.tri_n(a, c, d, n, col);
+    }
+
     /// yaw 로 돌린 상자 — `hz` 는 바라보는 방향(앞뒤), `hx` 는 옆.
     pub fn boxat(&mut self, c: [f32; 3], yaw: f32, hx: f32, hy: f32, hz: f32, col: Col) {
         self.box_colored(c, yaw, hx, hy, hz, col, shade(col, 0.82));
@@ -123,13 +138,15 @@ impl Mesh {
         };
         let (a, b, cc, d) = (p(-1.0, -1.0, -1.0), p(1.0, -1.0, -1.0), p(1.0, -1.0, 1.0), p(-1.0, -1.0, 1.0));
         let (e, f2, g, h) = (p(-1.0, 1.0, -1.0), p(1.0, 1.0, -1.0), p(1.0, 1.0, 1.0), p(-1.0, 1.0, 1.0));
-        let down = shade(side, 0.6);
-        self.quad(e, h, g, f2, top); // 위
-        self.quad(a, b, cc, d, down); // 아래
-        self.quad(a, e, f2, b, side); // 뒤(-z)
-        self.quad(d, cc, g, h, side); // 앞(+z)
-        self.quad(a, d, h, e, shade(side, 0.9)); // 왼
-        self.quad(b, f2, g, cc, shade(side, 0.95)); // 오른
+        let down = shade(side, 0.60);
+        let n_up = up;
+        let n_down = mul(up, -1.0);
+        self.quad_n(e, h, g, f2, n_up, top); // 위
+        self.quad_n(a, b, cc, d, n_down, down); // 아래
+        self.quad_n(a, e, f2, b, mul(f, -1.0), side); // 뒤(-f)
+        self.quad_n(d, cc, g, h, f, side); // 앞(+f)
+        self.quad_n(a, d, h, e, mul(r, -1.0), shade(side, 0.90)); // 왼
+        self.quad_n(b, f2, g, cc, r, shade(side, 0.95)); // 오른
     }
 
     /// 축에 맞춘 건물 상자(회전 없음) — (cx,cz) 중심, y0..y1 높이.
@@ -162,12 +179,17 @@ impl Mesh {
         let (p0, p1, p2, p3) = (p(0.0, -1.0, -1.0), p(1.0, -1.0, -1.0), p(1.0, 1.0, -1.0), p(0.0, 1.0, -1.0));
         let (q0, q1, q2, q3) = (p(0.0, -1.0, 1.0), p(1.0, -1.0, 1.0), p(1.0, 1.0, 1.0), p(0.0, 1.0, 1.0));
         let side = shade(col, 0.86);
-        self.quad(p0, p1, p2, p3, side);
-        self.quad(q0, q1, q2, q3, side);
-        self.quad(p0, q0, q1, p1, shade(col, 0.7));
-        self.quad(p3, p2, q2, q3, shade(col, 0.95));
-        self.quad(p0, p3, q3, q0, side);
-        self.quad(p1, q1, q2, p2, side);
+        let n_up = up;
+        let n_down = mul(up, -1.0);
+        let n_right = mul(right, -1.0);
+        let n_left = right;
+        self.quad_n(p0, p1, p2, p3, n_down, side); // 아래
+        self.quad_n(q0, q1, q2, q3, n_up, shade(col, 0.98)); // 위
+        self.quad_n(p0, q0, q1, p1, n_right, shade(col, 0.72));
+        self.quad_n(p3, p2, q2, q3, n_left, shade(col, 0.95));
+        // 양 끝 단면
+        self.quad_n(p0, q0, q3, p3, mul(u, -1.0), shade(col, 0.80));
+        self.quad_n(p1, p2, q2, q1, u, shade(col, 0.90));
     }
 
     /// 수직 원기둥 — 바닥 y0, 꼭대기 y1.
@@ -182,21 +204,31 @@ impl Mesh {
             let p1 = [cx + c1 * r, y0, cz + s1 * r];
             let p2 = [cx + c1 * r, y1, cz + s1 * r];
             let p3 = [cx + c0 * r, y1, cz + s0 * r];
-            self.quad(p0, p1, p2, p3, if k % 2 == 0 { col } else { shade(col, 0.93) });
+            let mid = (a0 + a1) * 0.5;
+            let nrm = [mid.cos(), 0.0, mid.sin()];
+            self.quad_n(p0, p1, p2, p3, nrm, if k % 2 == 0 { col } else { shade(col, 0.93) });
         }
+        // 위·아래 뚜껑
+        self.disc_n([cx, y1, cz], [0.0, 1.0, 0.0], r, n, shade(col, 1.02));
+        self.disc_n([cx, y0, cz], [0.0, -1.0, 0.0], r, n, shade(col, 0.7));
     }
 
     /// 원뿔(지붕·나무).
     pub fn cone(&mut self, cx: f32, cz: f32, y0: f32, y1: f32, r: f32, segs: usize, col: Col) {
         let n = segs.max(6);
         let apex = [cx, y1, cz];
+        let slope = (y1 - y0).abs().max(1e-3);
         for k in 0..n {
             let a0 = k as f32 / n as f32 * TAU;
             let a1 = (k + 1) as f32 / n as f32 * TAU;
             let p0 = [cx + a0.cos() * r, y0, cz + a0.sin() * r];
             let p1 = [cx + a1.cos() * r, y0, cz + a1.sin() * r];
-            self.tri(p0, p1, apex, if k % 2 == 0 { col } else { shade(col, 0.92) });
+            let mid = (a0 + a1) * 0.5;
+            // 원뿔 옆면 법선 — 바깥 + 위로 기운다.
+            let nrm = unit([mid.cos() * slope, r, mid.sin() * slope]);
+            self.tri_n(p0, p1, apex, nrm, if k % 2 == 0 { col } else { shade(col, 0.92) });
         }
+        self.disc_n([cx, y0, cz], [0.0, -1.0, 0.0], r, n, shade(col, 0.70));
     }
 
     /// 수평 원판.
@@ -207,6 +239,150 @@ impl Mesh {
             let a0 = k as f32 / n as f32 * TAU;
             let a1 = (k + 1) as f32 / n as f32 * TAU;
             self.tri(c, [cx + a1.cos() * r, y, cz + a1.sin() * r], [cx + a0.cos() * r, y, cz + a0.sin() * r], col);
+        }
+    }
+
+    /// 저폴리 구 — 가로등 갓·눈알·장식 볼. 위아래 극점과 `rings` 개 띠.
+    pub fn sphere(&mut self, c: [f32; 3], rx: f32, ry: f32, rz: f32, seg: usize, rings: usize, col: Col) {
+        let s = seg.max(6);
+        let rr = rings.max(3);
+        let pt = |i: usize, j: usize| -> [f32; 3] {
+            let phi = PI * j as f32 / rr as f32;
+            let th = TAU * i as f32 / s as f32;
+            [
+                c[0] + rx * phi.sin() * th.cos(),
+                c[1] + ry * phi.cos(),
+                c[2] + rz * phi.sin() * th.sin(),
+            ]
+        };
+        let top = [c[0], c[1] + ry, c[2]];
+        let bottom = [c[0], c[1] - ry, c[2]];
+        for j in 0..rr {
+            for i in 0..s {
+                let tone = if (i + j) % 2 == 0 { col } else { shade(col, 0.94) };
+                if j == 0 {
+                    self.tri(top, pt(i + 1, 1), pt(i, 1), tone);
+                } else if j == rr - 1 {
+                    self.tri(pt(i, j), pt(i + 1, j), bottom, tone);
+                } else {
+                    self.quad(pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1), tone);
+                }
+            }
+        }
+    }
+
+    /// 정이십면체 — 원본 Three.js 나무 수관과 같은 **둥글고 풍성한 다면체**.
+    /// `squash` 로 세로를 눌러 수관 모양을 만든다.
+    pub fn ico(&mut self, c: [f32; 3], r: f32, squash: f32, spin: f32, col: Col) {
+        let t = (1.0 + 5.0f32.sqrt()) * 0.5;
+        let base: [[f32; 3]; 12] = [
+            [-1.0, t, 0.0], [1.0, t, 0.0], [-1.0, -t, 0.0], [1.0, -t, 0.0],
+            [0.0, -1.0, t], [0.0, 1.0, t], [0.0, -1.0, -t], [0.0, 1.0, -t],
+            [t, 0.0, -1.0], [t, 0.0, 1.0], [-t, 0.0, -1.0], [-t, 0.0, 1.0],
+        ];
+        let faces: [[usize; 3]; 20] = [
+            [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+            [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+            [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+            [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+        ];
+        let (s, cs) = spin.sin_cos();
+        let v = |i: usize| -> [f32; 3] {
+            let b = unit(base[i]);
+            let x = b[0] * cs + b[2] * s;
+            let z = -b[0] * s + b[2] * cs;
+            [c[0] + x * r, c[1] + b[1] * r * squash, c[2] + z * r]
+        };
+        for (k, f) in faces.iter().enumerate() {
+            // 면마다 밝기를 살짝 달리해 저폴리 면이 또렷하게 읽히게.
+            let tone = match k % 3 {
+                0 => shade(col, 0.92),
+                1 => col,
+                _ => shade(col, 1.05),
+            };
+            self.tri(v(f[0]), v(f[1]), v(f[2]), tone);
+        }
+    }
+
+    /// 고리(토러스) — 눈 테두리·바퀴 테·난간 장식. `axis` 가 고리가 향하는 방향.
+    pub fn torus(&mut self, c: [f32; 3], axis: [f32; 3], big: f32, tube: f32, major: usize, minor: usize, col: Col) {
+        let n = unit(axis);
+        let mut a = cross(n, [0.0, 1.0, 0.0]);
+        if norm(a) < 1e-3 {
+            a = cross(n, [1.0, 0.0, 0.0]);
+        }
+        let a = unit(a);
+        let b = unit(cross(n, a));
+        let (mm, nn) = (major.max(6), minor.max(4));
+        for i in 0..mm {
+            let u0 = i as f32 / mm as f32 * TAU;
+            let u1 = (i + 1) as f32 / mm as f32 * TAU;
+            let d0 = add(mul(a, u0.cos()), mul(b, u0.sin()));
+            let d1 = add(mul(a, u1.cos()), mul(b, u1.sin()));
+            for j in 0..nn {
+                let v0 = j as f32 / nn as f32 * TAU;
+                let v1 = (j + 1) as f32 / nn as f32 * TAU;
+                let p = |d: [f32; 3], v: f32| -> [f32; 3] {
+                    add(add(c, mul(d, big + tube * v.cos())), mul(n, tube * v.sin()))
+                };
+                self.quad(
+                    p(d0, v0),
+                    p(d1, v0),
+                    p(d1, v1),
+                    p(d0, v1),
+                    if (i + j) % 2 == 0 { col } else { shade(col, 0.95) },
+                );
+            }
+        }
+    }
+
+    /// 원판 — 법선 `n` 을 향하게(문 손잡이·물빛·눈동자 바닥).
+    pub fn disc_n(&mut self, c: [f32; 3], n: [f32; 3], r: f32, seg: usize, col: Col) {
+        let n = unit(n);
+        let mut a = cross(n, [0.0, 1.0, 0.0]);
+        if norm(a) < 1e-3 {
+            a = cross(n, [1.0, 0.0, 0.0]);
+        }
+        let a = unit(a);
+        let b = unit(cross(n, a));
+        let k = seg.max(6);
+        for i in 0..k {
+            let u0 = i as f32 / k as f32 * TAU;
+            let u1 = (i + 1) as f32 / k as f32 * TAU;
+            let p0 = add(c, add(mul(a, u0.cos() * r), mul(b, u0.sin() * r)));
+            let p1 = add(c, add(mul(a, u1.cos() * r), mul(b, u1.sin() * r)));
+            self.tri_n(c, p0, p1, n, col);
+        }
+    }
+
+    /// 두 점 사이 원뿔대(원기둥·깔때기) — `r0` 은 a 쪽, `r1` 은 b 쪽 반지름.
+    pub fn tube(&mut self, a: [f32; 3], b: [f32; 3], r0: f32, r1: f32, seg: usize, col: Col) {
+        let d = sub(b, a);
+        let len = norm(d);
+        if len < 1e-4 {
+            return;
+        }
+        let u = mul(d, 1.0 / len);
+        let mut side = cross(u, [0.0, 1.0, 0.0]);
+        if norm(side) < 1e-3 {
+            side = cross(u, [1.0, 0.0, 0.0]);
+        }
+        let side = unit(side);
+        let up = unit(cross(side, u));
+        let k = seg.max(6);
+        for i in 0..k {
+            let t0 = i as f32 / k as f32 * TAU;
+            let t1 = (i + 1) as f32 / k as f32 * TAU;
+            let dir = |t: f32| add(mul(side, t.cos()), mul(up, t.sin()));
+            let p0 = add(a, mul(dir(t0), r0));
+            let p1 = add(a, mul(dir(t1), r0));
+            let p2 = add(b, mul(dir(t1), r1));
+            let p3 = add(b, mul(dir(t0), r1));
+            let mid = (t0 + t1) * 0.5;
+            let slope = (r0 - r1) / len;
+            let radial = dir(mid);
+            let nrm = unit(add(radial, mul(u, -slope)));
+            self.quad_n(p0, p1, p2, p3, nrm, if i % 2 == 0 { col } else { shade(col, 0.94) });
         }
     }
 
@@ -285,15 +461,12 @@ pub fn coaster_train_pos(clock: f32, car: usize) -> (f32, f32, f32) {
 // ---------------------------------------------------------------- 정적 매시(마을)
 
 const GRASS: Col = [0.62, 0.83, 0.55];
-const GRASS_DARK: Col = [0.55, 0.77, 0.48];
+const GRASS_DARK: Col = [0.51, 0.74, 0.45];
 const SAND: Col = [0.91, 0.86, 0.70];
 const ASPHALT: Col = [0.47, 0.49, 0.54];
 const BRICK: Col = [0.85, 0.50, 0.42];
 const WHITE: Col = [0.97, 0.97, 0.95];
 const STEEL: Col = [0.70, 0.75, 0.84];
-const WOOD: Col = [0.63, 0.47, 0.33];
-const LEAF: Col = [0.37, 0.64, 0.39];
-const LEAF2: Col = [0.45, 0.72, 0.44];
 
 /// 시험이 쓰는 잔디색 — 햇빛 아래 화면에 나갈 색과 거의 같다.
 pub const GRASS_PASTEL: Col = GRASS;
@@ -347,12 +520,29 @@ pub fn static_mesh() -> Mesh {
     let half_x = (gx1 - gx0) * 0.5;
     let cx = (gx0 + gx1) * 0.5;
     m.block(cx, 0.0, -1.2, -0.06, half_x, gz, [0.42, 0.34, 0.26]);
-    // 마을 판·공원·산책로·놀이터
+    // 마을 판·공원·산책로·놀이터 — 따뜻한 모래빛 광장과 밝은 잔디
     m.disc(0.0, 0.0, 0.02, layout::VILLAGE_RADIUS, 48, GRASS_DARK);
-    m.disc(0.0, 0.0, 0.05, layout::PARK_RADIUS, 40, [0.48, 0.74, 0.40]);
-    m.ring(0.0, 0.0, 0.04, layout::WALKWAY_RADIUS - 0.4, layout::WALKWAY_RADIUS + 0.4, 48, SAND);
+    m.disc(0.0, 0.0, 0.03, layout::PARK_RADIUS + 0.6, 40, [0.55, 0.78, 0.47]);
+    // 공원 안 모래 길 — 분수대를 도는 고리 하나
+    m.ring(0.0, 0.0, 0.045, 2.55, 3.25, 40, [0.94, 0.89, 0.73]);
+    // 분수대 둘레의 모래 마당
+    m.disc(0.0, 0.0, 0.04, 2.45, 32, [0.96, 0.92, 0.78]);
+    // 산책로(따뜻한 모래) — 두 줄 테두리로 또렷하게
+    m.ring(0.0, 0.0, 0.04, layout::WALKWAY_RADIUS - 0.55, layout::WALKWAY_RADIUS + 0.55, 56, [0.94, 0.89, 0.73]);
+    m.ring(0.0, 0.0, 0.047, layout::WALKWAY_RADIUS + 0.55, layout::WALKWAY_RADIUS + 0.66, 56, [0.88, 0.85, 0.75]);
+    m.ring(0.0, 0.0, 0.047, layout::WALKWAY_RADIUS - 0.66, layout::WALKWAY_RADIUS - 0.55, 56, [0.88, 0.85, 0.75]);
+    // 마을 안으로 들어오는 길 — 동·서 길목
+    for gate in [layout::EAST_GATE, layout::WEST_GATE] {
+        let gx = gate.sin() * (layout::VILLAGE_RADIUS + 0.4);
+        let gz = gate.cos() * (layout::VILLAGE_RADIUS + 0.4);
+        let wx = gate.sin() * (layout::WALKWAY_RADIUS + 1.0);
+        let wz = gate.cos() * (layout::WALKWAY_RADIUS + 1.0);
+        m.beam([gx, 0.045, gz], [wx, 0.045, wz], 1.5, 0.012, [0.94, 0.89, 0.73]);
+        m.beam([gx, 0.05, gz], [wx, 0.05, wz], 1.7, 0.006, [0.88, 0.85, 0.75]);
+    }
     let (pgx, pgz) = layout::playground_center();
     m.disc(pgx, pgz, 0.04, layout::SANDBOX_RADIUS, 24, SAND);
+    m.ring(pgx, pgz, 0.05, layout::SANDBOX_RADIUS, layout::SANDBOX_RADIUS + 0.16, 24, [0.80, 0.66, 0.48]);
     // 상가 거리 포장
     m.block(
         (layout::STREET_X0 + layout::STREET_X1) * 0.5,
@@ -361,7 +551,7 @@ pub fn static_mesh() -> Mesh {
         0.05,
         (layout::STREET_X1 - layout::STREET_X0) * 0.5,
         layout::STREET_Z,
-        [0.72, 0.70, 0.66],
+        [0.80, 0.77, 0.70],
     );
     // 놀이공원 마당
     m.disc(layout::AMUSE_CX, layout::AMUSE_CZ, 0.03, layout::AMUSE_R, 56, SAND);
@@ -411,16 +601,11 @@ pub fn static_mesh() -> Mesh {
         m.beam([hx + dx / d * 0.6, 0.05, hz + dz / d * 0.6], [sx, 0.05, sz], 0.55, 0.02, [0.72, 0.68, 0.62]);
     }
 
-    // ---- 상가 6곳
+    // ---- 상가 6곳 — 어닝·간판·진열창·문·화분까지
     for sp in layout::SHOPS.iter() {
         let (sx, sz) = layout::shop_center(sp.id);
         let c = rgb(sp.color[0], sp.color[1], sp.color[2]);
-        m.block(sx, sz, 0.0, 2.3, layout::SHOP_HALF_W, layout::SHOP_HALF_D, c);
-        m.block(sx, sz, 2.3, 2.6, layout::SHOP_HALF_W + 0.18, layout::SHOP_HALF_D + 0.18, shade(c, 0.7));
-        // 간판
-        m.block(sx - layout::SHOP_HALF_D - 0.05, sz, 1.7, 2.15, 0.06, layout::SHOP_HALF_W * 0.8, shade(c, 1.15));
-        // 진열창
-        m.block(sx - layout::SHOP_HALF_D - 0.03, sz, 0.55, 1.45, 0.04, layout::SHOP_HALF_W * 0.7, [0.96, 0.97, 0.92]);
+        shop(&mut m, sx, sz, c);
     }
 
     // ---- 협동조합 공장
@@ -437,7 +622,25 @@ pub fn static_mesh() -> Mesh {
         m.block(f + s * (door + seg * 0.5), fz2 + layout::FACTORY_HALF_D, 0.0, 3.2, seg * 0.5, 0.18, fc);
     }
     m.block(f, fz2, 3.2, 3.55, layout::FACTORY_HALF_W + 0.3, layout::FACTORY_HALF_D + 0.3, [0.55, 0.62, 0.78]);
+    m.block(f, fz2, 3.55, 3.66, layout::FACTORY_HALF_W + 0.12, layout::FACTORY_HALF_D + 0.12, [0.66, 0.72, 0.86]);
+    // 굴뚝 — 테두리 두 줄과 뚜껑
     m.cylinder(f + 4.6, fz2 - 4.0, 3.5, 5.4, 0.45, 10, [0.70, 0.70, 0.72]);
+    m.cylinder(f + 4.6, fz2 - 4.0, 4.9, 5.02, 0.49, 10, [0.60, 0.60, 0.64]);
+    m.cylinder(f + 4.6, fz2 - 4.0, 5.38, 5.52, 0.52, 10, [0.58, 0.58, 0.62]);
+    // 앞면 창문 네 개 — 불 켜진 작업장
+    for ox in [-3.4f32, -1.0, 1.0, 3.4] {
+        lit_window(
+            &mut m,
+            [f + ox, 1.95, fz2 + layout::FACTORY_HALF_D + 0.19],
+            0.0,
+            0.85,
+            0.42,
+            [0.86, 0.93, 1.0],
+        );
+    }
+    // 정문 위 간판
+    m.block(f, fz2 + layout::FACTORY_HALF_D + 0.05, 2.55, 3.05, 2.0, 0.10, [0.92, 0.96, 1.0]);
+    m.block(f, fz2 + layout::FACTORY_HALF_D + 0.09, 2.68, 2.92, 1.55, 0.06, [0.34, 0.44, 0.66]);
     // 컨베이어·기계
     for &(x, z, kind) in layout::FACTORY_SPOTS.iter() {
         let c = match kind {
@@ -464,95 +667,106 @@ pub fn static_mesh() -> Mesh {
         m.block(b.0 + s * (bd + seg * 0.5), b.1 - layout::BANK_HALF_D, 0.0, 2.6, seg * 0.5, 0.18, bc);
     }
     m.block(b.0, b.1, 2.6, 2.95, layout::BANK_HALF_W + 0.3, layout::BANK_HALF_D + 0.3, [0.70, 0.78, 0.86]);
-    // 기둥 네 개
+    m.block(b.0, b.1, 2.95, 3.10, layout::BANK_HALF_W + 0.10, layout::BANK_HALF_D + 0.10, [0.78, 0.85, 0.92]);
+    // 박공 페디먼트(上面) — 북쪽 정면 위
+    m.tri(
+        [b.0 - layout::BANK_HALF_W - 0.22, 3.10, b.1 - layout::BANK_HALF_D - 0.22],
+        [b.0 + layout::BANK_HALF_W + 0.22, 3.10, b.1 - layout::BANK_HALF_D - 0.22],
+        [b.0, 4.05, b.1 - layout::BANK_HALF_D - 0.22],
+        [0.90, 0.94, 0.98],
+    );
+    m.tri(
+        [b.0 - layout::BANK_HALF_W - 0.22, 3.10, b.1 + layout::BANK_HALF_D + 0.22],
+        [b.0, 4.05, b.1 + layout::BANK_HALF_D + 0.22],
+        [b.0 + layout::BANK_HALF_W + 0.22, 3.10, b.1 + layout::BANK_HALF_D + 0.22],
+        [0.84, 0.90, 0.96],
+    );
+    // 지붕 두 판
+    m.quad(
+        [b.0 - layout::BANK_HALF_W - 0.30, 3.05, b.1 - layout::BANK_HALF_D - 0.34],
+        [b.0 - layout::BANK_HALF_W - 0.30, 3.05, b.1 + layout::BANK_HALF_D + 0.34],
+        [b.0, 4.10, b.1 + layout::BANK_HALF_D + 0.30],
+        [b.0, 4.10, b.1 - layout::BANK_HALF_D - 0.30],
+        [0.62, 0.72, 0.82],
+    );
+    m.quad(
+        [b.0 + layout::BANK_HALF_W + 0.30, 3.05, b.1 - layout::BANK_HALF_D - 0.34],
+        [b.0, 4.10, b.1 - layout::BANK_HALF_D - 0.30],
+        [b.0, 4.10, b.1 + layout::BANK_HALF_D + 0.30],
+        [b.0 + layout::BANK_HALF_W + 0.30, 3.05, b.1 + layout::BANK_HALF_D + 0.34],
+        [0.58, 0.68, 0.78],
+    );
+    // 기둥 네 개 — 기단·머리장식 추가
     for sx in [-1.0f32, 1.0] {
         for sz in [-1.0f32, 1.0] {
-            m.cylinder(b.0 + sx * (layout::BANK_HALF_W - 0.4), b.1 + sz * (layout::BANK_HALF_D - 0.4), 0.0, 2.6, 0.16, 8, WHITE);
+            let px = b.0 + sx * (layout::BANK_HALF_W - 0.4);
+            let pz = b.1 + sz * (layout::BANK_HALF_D - 0.4);
+            m.cylinder(px, pz, 0.0, 0.18, 0.22, 10, [0.90, 0.90, 0.86]);
+            m.cylinder(px, pz, 0.18, 2.6, 0.16, 10, WHITE);
+            m.cylinder(px, pz, 2.45, 2.58, 0.21, 10, [0.94, 0.94, 0.90]);
         }
     }
+    // 계단 세 단(북쪽 정면)
+    for k in 0..3 {
+        let y0 = k as f32 * 0.09;
+        m.block(b.0, b.1 - layout::BANK_HALF_D - 0.85 + k as f32 * 0.28, 0.0, y0 + 0.09, 1.9 - k as f32 * 0.22, 0.18, [0.88, 0.88, 0.84]);
+    }
+    // 간판과 불 켜진 창
+    m.block(b.0, b.1 - layout::BANK_HALF_D - 0.07, 2.05, 2.48, 1.6, 0.06, [0.96, 0.98, 1.0]);
+    m.block(b.0, b.1 - layout::BANK_HALF_D - 0.11, 2.16, 2.36, 1.25, 0.05, [0.30, 0.50, 0.70]);
+    for s in [-1.0f32, 1.0] {
+        lit_window(&mut m, [b.0 + s * 2.55, 1.45, b.1 - layout::BANK_HALF_D - 0.10], 0.0, 0.55, 0.48, [1.0, 0.95, 0.80]);
+    }
 
-    // ---- 남쪽 주거 단지
+    // ---- 남쪽 주거 단지 — 작은 집도 문·창·박공지붕까지
     for i in 0..layout::DISTRICT_COUNT {
         let (dx, dz) = layout::district_center(i);
         let c = [[0.72, 0.62, 0.52], [0.66, 0.72, 0.62], [0.70, 0.68, 0.78], [0.78, 0.72, 0.60], [0.74, 0.66, 0.70]][i % 5];
-        m.block(dx, dz, 0.0, 1.7, layout::DISTRICT_HALF_W, layout::DISTRICT_HALF_D, c);
-        m.cone(dx, dz, 1.7, 2.7, layout::DISTRICT_HALF_W + 0.35, 4, shade(c, 0.65));
+        cottage(&mut m, dx, dz, c);
     }
 
-    // ---- 차고 — 앞이 열린 건물 + 주차선
-    let g = (layout::GARAGE_CX, layout::GARAGE_CZ);
-    let gc = [0.66, 0.56, 0.46];
-    m.block(g.0 + layout::GARAGE_HALF_D, g.1, 0.0, 3.0, 0.16, layout::GARAGE_HALF_W, gc);
-    m.block(g.0, g.1 - layout::GARAGE_HALF_W, 0.0, 3.0, layout::GARAGE_HALF_D, 0.16, gc);
-    m.block(g.0, g.1 + layout::GARAGE_HALF_W, 0.0, 3.0, layout::GARAGE_HALF_D, 0.16, gc);
-    m.block(g.0, g.1, 3.0, 3.3, layout::GARAGE_HALF_D + 0.35, layout::GARAGE_HALF_W + 0.35, [0.50, 0.52, 0.58]);
-    // 간판 "차고"
-    m.block(g.0 - layout::GARAGE_HALF_D + 0.05, g.1, 2.3, 2.9, 0.05, 1.5, [0.95, 0.78, 0.30]);
-    for k in 0..layout::GARAGE_BAYS {
-        let (bx, bz, _) = layout::garage_bay(k);
-        m.block(bx, bz, 0.005, 0.03, 1.05, 0.05, WHITE);
-        m.block(bx, bz + 0.5, 0.005, 0.03, 1.05, 0.05, WHITE);
-    }
-
-    // ---- 수리소(튜닝샵)
-    let t = (layout::SHOP_CX, layout::SHOP_CZ);
-    let tc = [0.52, 0.58, 0.64];
-    m.block(t.0 + layout::SHOP_D, t.1, 0.0, 3.4, 0.17, layout::SHOP_W, tc);
-    m.block(t.0, t.1 - layout::SHOP_W, 0.0, 3.4, layout::SHOP_D, 0.17, tc);
-    m.block(t.0, t.1 + layout::SHOP_W, 0.0, 3.4, layout::SHOP_D, 0.17, tc);
-    let td = 2.4 * 0.5;
-    for s in [-1.0f32, 1.0] {
-        let seg = layout::SHOP_W - td;
-        m.block(t.0 - layout::SHOP_D, t.1 + s * (td + seg * 0.5), 0.0, 3.4, 0.17, seg * 0.5, tc);
-    }
-    m.block(t.0, t.1, 3.4, 3.75, layout::SHOP_D + 0.35, layout::SHOP_W + 0.35, [0.40, 0.44, 0.50]);
-    // 리프트와 공구대
-    m.block(t.0 + 0.6, t.1, 0.05, 0.22, 1.3, 1.7, [0.92, 0.78, 0.24]);
-    m.cylinder(t.0 + 0.6, t.1 - 1.2, 0.0, 1.9, 0.10, 8, [0.86, 0.30, 0.26]);
-    m.cylinder(t.0 + 0.6, t.1 + 1.2, 0.0, 1.9, 0.10, 8, [0.86, 0.30, 0.26]);
-    m.block(t.0 + 2.0, t.1 + 2.2, 0.0, 1.1, 0.5, 0.7, [0.70, 0.34, 0.26]);
-    // 간판
-    m.block(t.0 - layout::SHOP_D - 0.06, t.1, 2.6, 3.2, 0.06, 1.7, [0.30, 0.72, 0.86]);
+    // ---- 차고·수리소 — 셔터·간판·타이어·공구까지(클로드판 건물 수준)
+    garage(&mut m);
+    repair_shop(&mut m);
 
     // ---- 놀이공원
     build_amusement(&mut m);
 
-    // ---- 나무·가로등·벤치·분수·놀이터
+    // ---- 나무·가로등·벤치·분수·놀이터 (원본 Three.js 판 디테일)
     for &(x, z, sz) in s.trees.iter() {
-        let h = 1.6 * sz + 0.9;
-        m.cylinder(x, z, 0.0, h * 0.55, 0.12 * sz, 6, WOOD);
-        m.cone(x, z, h * 0.45, h * 1.15, 0.85 * sz, 7, LEAF);
-        m.cone(x, z, h * 0.85, h * 1.45, 0.62 * sz, 7, LEAF2);
+        tree(&mut m, x, z, sz);
     }
     for &(x, z) in s.lamps.iter() {
-        m.cylinder(x, z, 0.0, 2.5, 0.07, 5, [0.35, 0.36, 0.4]);
-        m.block(x, z, 2.5, 2.68, 0.16, 0.16, [1.0, 0.94, 0.68]);
+        let r = (x * x + z * z).sqrt();
+        lamp(&mut m, x, z, if r > layout::VILLAGE_RADIUS { 2.25 } else { 1.9 });
     }
     for &(x, z, yaw) in s.benches.iter() {
-        m.boxat([x, 0.30, z], yaw, 0.22, 0.05, 0.85, WOOD);
-        m.boxat([x, 0.55, z], yaw + 0.0, 0.05, 0.22, 0.85, shade(WOOD, 0.9));
+        bench(&mut m, x, z, yaw);
     }
-    // 분수
-    m.cylinder(0.0, 0.0, 0.0, 0.35, layout::FOUNTAIN_RADIUS, 20, [0.82, 0.80, 0.76]);
-    m.disc(0.0, 0.0, 0.36, layout::FOUNTAIN_RADIUS - 0.16, 20, [0.42, 0.66, 0.88]);
-    m.cylinder(0.0, 0.0, 0.36, 1.0, 0.18, 8, [0.86, 0.86, 0.82]);
-    m.disc(0.0, 0.0, 1.02, 0.42, 12, [0.55, 0.75, 0.92]);
+    // ---- 공원 꽃밭·잔디 포기·자갈 — 원본처럼 발치를 채운다
+    garden_scatter(&mut m);
+    // ---- 분수대 — 테두리·물·물기둥·물방울
+    fountain(&mut m, 0.0, 0.0, layout::FOUNTAIN_RADIUS);
 
-    // 놀이터 기구
+    // ---- 놀이터 기구
     for &(lx, lz, _r, kind) in layout::PLAY_GEAR.iter() {
         let (x, z) = layout::playground_world(lx, lz);
         match kind {
             "slide" => {
                 m.beam([x - 0.7, 0.0, z], [x - 0.7, 1.5, z], 0.12, 0.12, [0.85, 0.40, 0.32]);
                 m.beam([x - 0.7, 1.5, z], [x + 0.9, 0.15, z], 0.55, 0.1, [0.95, 0.72, 0.30]);
+                m.beam([x - 0.7, 1.5, z], [x - 0.7, 1.9, z], 0.06, 0.06, [0.55, 0.58, 0.64]);
+                m.boxat([x + 0.9, 0.2, z], 0.0, 0.4, 0.06, 0.4, [0.88, 0.52, 0.42]);
             }
             "seesaw" => {
                 m.beam([x - 1.0, 0.5, z], [x + 1.0, 0.5, z], 0.28, 0.1, [0.35, 0.66, 0.86]);
                 m.cylinder(x, z, 0.0, 0.5, 0.12, 6, STEEL);
+                m.torus([x, 0.5, z], [0.0, 0.0, 1.0], 0.10, 0.03, 8, 4, shade(STEEL, 0.8));
             }
             "merry" => {
                 m.cylinder(x, z, 0.0, 0.9, 0.12, 6, STEEL);
                 m.cone(x, z, 0.9, 1.7, 0.55, 8, [0.90, 0.52, 0.62]);
+                m.disc(x, z, 1.71, 0.1, 8, [1.0, 0.88, 0.46]);
             }
             _ => {
                 m.beam([x - 0.4, 0.0, z], [x - 0.4, 1.2, z], 0.08, 0.08, STEEL);
@@ -562,6 +776,431 @@ pub fn static_mesh() -> Mesh {
         }
     }
     m
+}
+
+// ---------------------------------------------------------------- 마을 소품(원본 디테일)
+
+/// 앞쪽·옆쪽 단위 벡터 — `boxat` 의 규약과 같다(f = 앞, r = 오른쪽).
+fn basis(yaw: f32) -> ([f32; 3], [f32; 3]) {
+    ([yaw.sin(), 0.0, -yaw.cos()], [yaw.cos(), 0.0, yaw.sin()])
+}
+
+/// 나무 — **둥글고 풍성한 다면체 수관 3~4덩이** + 갈색 줄기(원본 makeTree 와 같은 구성).
+pub fn tree(m: &mut Mesh, x: f32, z: f32, s: f32) {
+    let s = s * 2.10;
+    let h = 0.68 * s;
+    // 줄기 — 아래가 조금 굵고 살짝 기울다
+    m.tube([x, 0.0, z], [x + 0.03 * s, h, z], 0.105 * s, 0.075 * s, 7, [0.60, 0.41, 0.27]);
+    m.tube([x, 0.0, z], [x, 0.10 * s, z], 0.14 * s, 0.11 * s, 8, [0.54, 0.37, 0.24]);
+    // 수관 — 큰 덩이 하나 + 옆/뒤 작은 덩이 둘
+    m.ico([x, h + 0.30 * s, z], 0.54 * s, 0.92, 0.4, [0.36, 0.62, 0.34]);
+    m.ico([x + 0.27 * s, h + 0.12 * s, z + 0.12 * s], 0.40 * s, 0.95, 1.9, [0.30, 0.55, 0.30]);
+    m.ico([x - 0.25 * s, h + 0.14 * s, z - 0.16 * s], 0.37 * s, 0.95, 3.3, [0.34, 0.59, 0.32]);
+    if s > 1.2 {
+        m.ico([x + 0.05 * s, h + 0.62 * s, z - 0.02 * s], 0.26 * s, 0.9, 5.0, [0.39, 0.66, 0.36]);
+    }
+}
+
+/// 가로등 — 기둥·받침·따뜻한 전구·갓(원본 makeLamp).
+pub fn lamp(m: &mut Mesh, x: f32, z: f32, h: f32) {
+    let bronze = [0.42, 0.35, 0.29];
+    m.tube([x, 0.0, z], [x, h, z], 0.06, 0.045, 7, bronze);
+    m.tube([x, 0.0, z], [x, 0.07, z], 0.135, 0.105, 9, bronze);
+    // 전구 — 스스로 빛난다
+    m.with_glow(0.85, |m| {
+        m.sphere([x, h + 0.10, z], 0.15, 0.15, 0.15, 8, 5, [1.0, 0.93, 0.72]);
+    });
+    // 갓
+    m.tube([x, h + 0.21, z], [x, h + 0.28, z], 0.15, 0.02, 9, bronze);
+    m.tube([x, h + 0.19, z], [x, h + 0.21, z], 0.17, 0.15, 9, shade(bronze, 1.1));
+}
+
+/// 벤치 — 나무 좌판·등받이 + 철제 다리·팔걸이(원본 makeBench).
+pub fn bench(m: &mut Mesh, x: f32, z: f32, yaw: f32) {
+    let wood = [0.72, 0.50, 0.30];
+    let wood2 = [0.63, 0.43, 0.26];
+    let frame = [0.30, 0.28, 0.26];
+    let (f, r) = basis(yaw);
+    m.boxat([x, 0.40, z], yaw, 0.50, 0.035, 0.20, wood);
+    // 좌판 널 세 줄
+    for k in -1..=1 {
+        let o = k as f32 * 0.30;
+        m.boxat([x + f[0] * o, 0.405, z + f[2] * o], yaw, 0.50, 0.02, 0.085, if k == 0 { wood } else { shade(wood, 0.95) });
+    }
+    // 등받이(살짝 젖혀)
+    m.boxat([x - f[0] * 0.19, 0.57, z - f[2] * 0.19], yaw, 0.49, 0.14, 0.026, wood2);
+    // 다리·팔걸이
+    for s in [-1.0f32, 1.0] {
+        let ox = x + r[0] * s * 0.40;
+        let oz = z + r[2] * s * 0.40;
+        m.boxat([ox, 0.20, oz], yaw, 0.03, 0.20, 0.16, frame);
+        m.boxat([ox, 0.31, oz], yaw, 0.035, 0.02, 0.17, shade(frame, 1.25));
+        m.boxat([ox - f[0] * 0.18, 0.45, oz - f[2] * 0.18], yaw, 0.025, 0.10, 0.025, frame);
+    }
+}
+
+/// 분수대 — 테두리·물·가운데 기둥·물기둥·물방울.
+pub fn fountain(m: &mut Mesh, cx: f32, cz: f32, r: f32) {
+    let stone = [0.85, 0.83, 0.79];
+    // 바깥 테두리(두 단)
+    m.cylinder(cx, cz, 0.0, 0.30, r, 24, stone);
+    m.cylinder(cx, cz, 0.30, 0.42, r, 24, shade(stone, 1.04));
+    m.ring(cx, cz, 0.42, r - 0.30, r, 24, shade(stone, 0.93));
+    // 물 — 옅은 하늘색, 살짝 빛난다
+    m.with_glow(0.12, |m| {
+        m.disc(cx, cz, 0.36, r - 0.26, 24, [0.42, 0.68, 0.90]);
+        m.ring(cx, cz, 0.365, r - 0.52, r - 0.26, 24, [0.62, 0.82, 0.97]);
+    });
+    // 가운데 기둥과 윗 그릇
+    m.tube([cx, 0.36, cz], [cx, 1.05, cz], 0.22, 0.15, 10, shade(stone, 0.98));
+    m.cylinder(cx, cz, 1.02, 1.10, 0.44, 16, stone);
+    m.with_glow(0.12, |m| m.disc(cx, cz, 1.06, 0.38, 16, [0.55, 0.78, 0.95]));
+    m.disc_n([cx, 1.10, cz], [0.0, 1.0, 0.0], 0.42, 16, shade(stone, 1.06));
+    // 물기둥 — 위로 솟는 가는 기둥 몇 줄기
+    m.with_glow(0.3, |m| {
+        m.tube([cx, 1.10, cz], [cx, 2.05, cz], 0.055, 0.02, 7, [0.80, 0.92, 1.0]);
+        for k in 0..5 {
+            let a = k as f32 / 5.0 * TAU + 0.4;
+            let (sx, sz) = (a.cos(), a.sin());
+            m.tube(
+                [cx + sx * 0.05, 1.18, cz + sz * 0.05],
+                [cx + sx * 0.42, 1.55, cz + sz * 0.42],
+                0.028,
+                0.012,
+                5,
+                [0.86, 0.95, 1.0],
+            );
+        }
+        // 떨어지는 물방울
+        for k in 0..10 {
+            let a = k as f32 * 0.63;
+            let rr = 0.30 + 0.10 * ((k % 3) as f32);
+            m.sphere(
+                [cx + a.cos() * rr, 0.55 + 0.12 * ((k % 4) as f32), cz + a.sin() * rr],
+                0.045,
+                0.07,
+                0.045,
+                5,
+                3,
+                [0.88, 0.96, 1.0],
+            );
+        }
+    });
+}
+
+/// 공원·마을 발치의 꽃·잔디 포기·자갈 — 원본처럼 화면을 풍성하게.
+fn garden_scatter(m: &mut Mesh) {
+    let mut seed: u32 = 0x51F7_1A03;
+    let mut rnd = move || -> f32 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((seed >> 8) & 0xFFFF) as f32 / 65535.0
+    };
+    let flowers = [[1.0, 0.62, 0.71], [1.0, 0.82, 0.40], [1.0, 0.97, 0.94], [0.78, 0.61, 0.94], [1.0, 0.56, 0.42]];
+    // 공원 꽃밭
+    for i in 0..26 {
+        let a = rnd() * TAU;
+        let r = layout::PARK_RADIUS - 0.5 - rnd() * 1.2;
+        if r < 1.6 {
+            continue;
+        }
+        let cx = a.cos() * r;
+        let cz = a.sin() * r;
+        for k in 0..3 {
+            let oa = rnd() * TAU * 0.15;
+            let c = flowers[(i + k) % flowers.len()];
+            m.sphere(
+                [cx + (rnd() - 0.5) * 0.24 + oa.cos() * 0.06, 0.07 + rnd() * 0.03, cz + (rnd() - 0.5) * 0.24],
+                0.036,
+                0.030,
+                0.036,
+                5,
+                3,
+                c,
+            );
+        }
+    }
+    // 산책로 밖 잔디 포기·자갈
+    for _ in 0..140 {
+        let a = rnd() * TAU;
+        let r = layout::WALKWAY_RADIUS + 1.2 + rnd() * (layout::HOUSE_RADIUS - layout::WALKWAY_RADIUS - 3.4);
+        let x = a.cos() * r;
+        let z = a.sin() * r;
+        if rnd() < 0.55 {
+            m.cone(x, z, 0.0, 0.08, 0.045, 4, [0.55, 0.70, 0.36]);
+        } else {
+            m.sphere([x, 0.02, z], 0.055, 0.03, 0.055, 5, 3, [0.80, 0.72, 0.58]);
+        }
+    }
+    // 광장 가장자리 조약돌
+    for _ in 0..70 {
+        let a = rnd() * TAU;
+        let r = layout::WALKWAY_RADIUS + 0.6 + rnd() * 0.7;
+        m.sphere(
+            [a.cos() * r, 0.02, a.sin() * r],
+            0.05,
+            0.028,
+            0.05,
+            5,
+            3,
+            [0.86, 0.83, 0.76],
+        );
+    }
+}
+
+/// 박공지붕 — 두 장의 경사판 + 삼각 박공벽 + 용마루. `yaw` 회전, 용마루는 옆 방향.
+pub fn gable_roof(m: &mut Mesh, cx: f32, cz: f32, yaw: f32, hx: f32, hz: f32, y0: f32, h: f32, roof: Col, wall_col: Col) {
+    let (f, r) = basis(yaw);
+    let p = |sx: f32, sy: f32, sz: f32| -> [f32; 3] {
+        [
+            cx + r[0] * sx * hx + f[0] * sz * hz,
+            y0 + sy * h,
+            cz + r[2] * sx * hx + f[2] * sz * hz,
+        ]
+    };
+    let eave = 0.10;
+    let (ax, az) = (1.0 + eave / hx.max(0.2), 1.0 + eave / hz.max(0.2));
+    // 앞뒤 경사판 — 법선이 위를 향하도록 감는다.
+    for s in [-1.0f32, 1.0] {
+        let (a, b) = (p(-ax, 0.0, s * az), p(ax, 0.0, s * az));
+        let (c, d) = (p(ax, 1.0, 0.0), p(-ax, 1.0, 0.0));
+        let tone = if s < 0.0 { roof } else { shade(roof, 0.94) };
+        if s < 0.0 {
+            m.quad(a, b, c, d, tone);
+        } else {
+            m.quad(a, d, c, b, tone);
+        }
+        // 처마 끝 단면(아래를 향하는 얇은 띠)
+        let (e, f2) = (p(-ax, -0.09, s * az), p(ax, -0.09, s * az));
+        let (g, h) = (p(ax, 0.01, s * az), p(-ax, 0.01, s * az));
+        if s < 0.0 {
+            m.quad(e, h, g, f2, shade(roof, 0.66));
+        } else {
+            m.quad(e, f2, g, h, shade(roof, 0.66));
+        }
+    }
+    // 삼각 박공벽(양 끝)
+    for s in [-1.0f32, 1.0] {
+        if s < 0.0 {
+            m.tri(p(s, 0.0, -1.0), p(s, 0.0, 1.0), p(s, 1.0, 0.0), shade(wall_col, 0.99));
+        } else {
+            m.tri(p(s, 0.0, 1.0), p(s, 0.0, -1.0), p(s, 1.0, 0.0), shade(wall_col, 0.95));
+        }
+    }
+    // 용마루
+    m.boxat([cx, y0 + h, cz], yaw + PI * 0.5, 0.05, 0.05, hx * ax * 0.98, shade(roof, 0.78));
+}
+
+/// 밝은 창문 — 흰 창틀 + 따뜻한 노란 불빛(원본 집의 창).
+pub fn lit_window(m: &mut Mesh, c: [f32; 3], yaw: f32, hw: f32, hh: f32, tint: Col) {
+    let frame = [0.98, 0.96, 0.90];
+    m.boxat([c[0], c[1], c[2]], yaw, hw + 0.055, hh + 0.055, 0.035, frame);
+    m.with_glow(0.45, |m| {
+        m.boxat(c, yaw, hw, hh, 0.045, tint);
+    });
+    // 창살(세로·가로 한 줄씩)
+    m.boxat(c, yaw, 0.012, hh + 0.02, 0.055, frame);
+    m.boxat(c, yaw, hw + 0.02, 0.012, 0.055, frame);
+}
+
+/// 어닝(차양) — 줄무늬 천막. `c` 는 벽에 붙는 위쪽 모서리 중심.
+pub fn awning(m: &mut Mesh, c: [f32; 3], yaw: f32, hw: f32, depth: f32, col: Col) {
+    let (f, r) = basis(yaw);
+    let n = 6usize;
+    for i in 0..n {
+        let x0 = -1.0 + 2.0 * i as f32 / n as f32;
+        let x1 = -1.0 + 2.0 * (i + 1) as f32 / n as f32;
+        let tone = if i % 2 == 0 { col } else { [0.99, 0.98, 0.94] };
+        let a = [c[0] + r[0] * x0 * hw, c[1], c[2] + r[2] * x0 * hw];
+        let b = [c[0] + r[0] * x1 * hw, c[1], c[2] + r[2] * x1 * hw];
+        let a2 = [a[0] + f[0] * depth, c[1] - depth * 0.42, a[2] + f[2] * depth];
+        let b2 = [b[0] + f[0] * depth, c[1] - depth * 0.42, b[2] + f[2] * depth];
+        m.quad(a, b, b2, a2, tone);
+        // 물결 처마
+        m.quad(a2, b2, [b2[0], b2[1] - 0.07, b2[2]], [a2[0], a2[1] - 0.07, a2[2]], shade(tone, 0.9));
+    }
+}
+
+/// 작은 나무 화분 — 상가·차고 앞 장식.
+pub fn planter(m: &mut Mesh, x: f32, z: f32) {
+    m.tube([x, 0.0, z], [x, 0.28, z], 0.16, 0.20, 7, [0.78, 0.68, 0.56]);
+    m.ico([x, 0.56, z], 0.24, 0.9, 0.7, [0.34, 0.60, 0.34]);
+}
+
+/// 차고 — 앞이 열린 건물: 셔터·간판·바닥선·공구장·벽등·타이어.
+pub fn garage(m: &mut Mesh) {
+    let (cx, cz) = (layout::GARAGE_CX, layout::GARAGE_CZ);
+    let hw = layout::GARAGE_HALF_W; // z 방향 반폭
+    let hd = layout::GARAGE_HALF_D; // x 방향 반깊이
+    let wall = [0.74, 0.64, 0.53];
+    let trim = [0.56, 0.46, 0.38];
+    let roof = [0.44, 0.47, 0.53];
+    // 기단·마당
+    m.block(cx - hd * 0.4, cz, 0.0, 0.10, hd + 1.0, hw + 0.7, [0.72, 0.70, 0.66]);
+    // 벽 — 뒤·옆
+    m.block(cx + hd, cz, 0.10, 3.2, 0.16, hw, wall);
+    m.block(cx, cz - hw, 0.10, 3.2, hd, 0.16, shade(wall, 0.97));
+    m.block(cx, cz + hw, 0.10, 3.2, hd, 0.16, shade(wall, 0.97));
+    // 앞벽 — 문을 가운데 비우고 양쪽 기둥만
+    for s in [-1.0f32, 1.0] {
+        let seg = hw - 2.3;
+        m.block(cx - hd, cz + s * (2.3 + seg * 0.5), 0.10, 3.2, 0.16, seg * 0.5, wall);
+        // 기둥 보강
+        m.block(cx - hd - 0.06, cz + s * 2.35, 0.10, 3.2, 0.10, 0.16, trim);
+    }
+    // 지붕 — 두 단 + 처마 테두리 + 용마루 장식
+    m.block(cx, cz, 3.2, 3.46, hd + 0.45, hw + 0.45, roof);
+    m.block(cx, cz, 3.46, 3.58, hd + 0.25, hw + 0.25, shade(roof, 1.12));
+    m.block(cx - hd - 0.42, cz, 3.10, 3.24, 0.10, hw + 0.45, shade(roof, 0.86));
+    // 앞 간판 — 노란 판 + 흰 테두리
+    m.block(cx - hd - 0.30, cz, 2.55, 3.05, 0.10, 1.55, [0.98, 0.82, 0.30]);
+    m.block(cx - hd - 0.34, cz, 2.55, 3.05, 0.06, 1.70, [0.99, 0.96, 0.88]);
+    m.block(cx - hd - 0.30, cz, 2.75, 2.85, 0.11, 1.25, [0.42, 0.34, 0.22]);
+    // 셔터 — 천장에 말아 올린 상태(가로줄 여러 개)
+    for k in 0..layout::GARAGE_BAYS {
+        let (bx, bz, _) = layout::garage_bay(k);
+        let sx = cx - hd + 0.16;
+        m.block(sx, bz, 2.62, 2.98, 0.10, 0.92, [0.62, 0.64, 0.68]);
+        for j in 0..5 {
+            let y = 2.64 + j as f32 * 0.07;
+            m.block(sx - 0.02, bz, y, y + 0.03, 0.10, 0.94, [0.50, 0.52, 0.56]);
+        }
+        // 바닥 주차선 두 줄
+        m.block(bx, bz - 0.5, 0.005, 0.03, 1.05, 0.05, WHITE);
+        m.block(bx, bz + 0.5, 0.005, 0.03, 1.05, 0.05, WHITE);
+        // 벽등 — 따뜻한 전구
+        m.with_glow(0.8, |m| m.sphere([cx - hd + 0.18, 2.45, bz], 0.07, 0.07, 0.07, 6, 4, [1.0, 0.92, 0.70]));
+    }
+    // 안쪽 공구장·부품 선반
+    m.block(cx + hd - 0.5, cz - 1.6, 0.10, 1.55, 0.45, 1.5, [0.52, 0.42, 0.34]);
+    for j in 0..3 {
+        let y = 0.45 + j as f32 * 0.38;
+        m.block(cx + hd - 0.5, cz - 1.6, y, y + 0.05, 0.50, 1.55, [0.80, 0.66, 0.48]);
+        for k in 0..3 {
+            m.block(cx + hd - 0.62, cz - 2.2 + k as f32 * 0.55, y + 0.05, y + 0.26, 0.16, 0.16, [0.86, 0.44, 0.36]);
+        }
+    }
+    // 공구 상자·오일 드럼 · 작업대
+    m.block(cx + 0.6, cz + 2.6, 0.10, 0.90, 0.45, 0.30, [0.86, 0.32, 0.28]);
+    m.cylinder(cx + 1.4, cz + 2.9, 0.10, 0.90, 0.24, 10, [0.36, 0.44, 0.56]);
+    m.disc(cx + 1.4, cz + 2.9, 0.91, 0.24, 10, [0.48, 0.56, 0.68]);
+    // 밖에 쌓아 둔 타이어
+    tire_stack(m, cx - hd - 1.0, cz - hw + 0.9, 3);
+    tire_stack(m, cx - hd - 1.0, cz - hw + 1.8, 2);
+}
+
+/// 수리소(튜닝샵) — 앞이 열린 작업장: 리프트·공구장·현수등·튜닝 안내판.
+pub fn repair_shop(m: &mut Mesh) {
+    let (cx, cz) = (layout::SHOP_CX, layout::SHOP_CZ);
+    let hw = layout::SHOP_W;
+    let hd = layout::SHOP_D;
+    let wall = [0.60, 0.66, 0.72];
+    let trim = [0.40, 0.46, 0.54];
+    let roof = [0.38, 0.42, 0.48];
+    m.block(cx - hd * 0.4, cz, 0.0, 0.10, hd + 1.1, hw + 0.8, [0.70, 0.71, 0.70]);
+    // 벽
+    m.block(cx + hd, cz, 0.10, 3.5, 0.17, hw, wall);
+    m.block(cx, cz - hw, 0.10, 3.5, hd, 0.17, shade(wall, 0.96));
+    m.block(cx, cz + hw, 0.10, 3.5, hd, 0.17, shade(wall, 0.96));
+    let td = 1.2f32;
+    for s in [-1.0f32, 1.0] {
+        let seg = hw - td;
+        m.block(cx - hd, cz + s * (td + seg * 0.5), 0.10, 3.5, 0.17, seg * 0.5, wall);
+        m.block(cx - hd - 0.07, cz + s * 1.25, 0.10, 3.5, 0.11, 0.17, trim);
+    }
+    // 지붕 — 두 단 + 처마 테두리
+    m.block(cx, cz, 3.5, 3.78, hd + 0.5, hw + 0.5, roof);
+    m.block(cx, cz, 3.78, 3.92, hd + 0.28, hw + 0.28, shade(roof, 1.15));
+    m.block(cx - hd - 0.46, cz, 3.38, 3.54, 0.12, hw + 0.5, shade(roof, 0.84));
+    // 간판 — 파란 판 + 흰 글자띠
+    m.block(cx - hd - 0.32, cz, 2.80, 3.32, 0.11, 1.75, [0.28, 0.66, 0.84]);
+    m.block(cx - hd - 0.36, cz, 2.80, 3.32, 0.06, 1.90, [0.98, 0.98, 0.96]);
+    m.block(cx - hd - 0.32, cz, 3.00, 3.12, 0.12, 1.35, [1.0, 0.98, 0.90]);
+    // 바닥에 깔린 노란 리프트 + 두 기둥
+    m.block(cx + 0.6, cz, 0.10, 0.26, 1.4, 1.8, [0.94, 0.78, 0.22]);
+    m.block(cx + 0.6, cz, 0.26, 0.32, 1.2, 1.6, [0.80, 0.64, 0.18]);
+    for s in [-1.0f32, 1.0] {
+        m.cylinder(cx + 0.6, cz + s * 1.3, 0.10, 2.0, 0.10, 8, [0.88, 0.34, 0.28]);
+        m.boxat([cx + 0.6, 2.02, cz + s * 1.3], 0.0, 0.13, 0.06, 0.13, [0.70, 0.26, 0.22]);
+    }
+    // 공구 벽 — 판 + 렌치·드라이버 줄
+    m.block(cx + hd - 0.22, cz - 1.7, 0.60, 1.90, 0.07, 1.5, [0.44, 0.48, 0.54]);
+    for k in 0..7 {
+        let zz = cz - 2.35 + k as f32 * 0.22;
+        m.block(cx + hd - 0.30, zz, 1.05, 1.65, 0.05, 0.035, [0.86, 0.88, 0.92]);
+    }
+    for k in 0..5 {
+        let zz = cz - 0.95 + k as f32 * 0.20;
+        m.block(cx + hd - 0.30, zz, 0.80, 1.35, 0.05, 0.04, [0.96, 0.72, 0.26]);
+    }
+    // 작업대·부품 상자·기름 통
+    m.block(cx + 1.9, cz + 2.7, 0.10, 0.95, 0.55, 0.75, [0.66, 0.34, 0.28]);
+    m.block(cx + 1.9, cz + 2.7, 0.95, 1.02, 0.60, 0.80, [0.86, 0.74, 0.52]);
+    m.cylinder(cx + 1.0, cz + 3.0, 0.10, 0.85, 0.22, 10, [0.92, 0.60, 0.24]);
+    // 천장 현수등 두 개 — 따뜻한 빛
+    for s in [-0.6f32, 0.9] {
+        m.beam([cx + s, 3.5, cz], [cx + s, 2.95, cz], 0.03, 0.03, [0.30, 0.30, 0.32]);
+        m.with_glow(0.85, |m| m.sphere([cx + s, 2.88, cz], 0.14, 0.10, 0.14, 8, 5, [1.0, 0.94, 0.74]));
+    }
+    // 밖 타이어·안내판
+    tire_stack(m, cx - hd - 1.2, cz - hw + 0.9, 3);
+    tire_stack(m, cx - hd - 1.2, cz + hw - 0.9, 2);
+    planter(m, cx - hd - 1.4, cz + 0.3);
+}
+
+/// 상가 한 칸 — 어닝·간판·진열창·문·화분(원본 buildShop 수준).
+pub fn shop(m: &mut Mesh, cx: f32, cz: f32, col: Col) {
+    let hd = layout::SHOP_HALF_D; // x 반깊이
+    let hw = layout::SHOP_HALF_W; // z 반폭
+    let yawf = -PI * 0.5; // 정면은 서쪽(-x)
+    // 기단
+    m.block(cx, cz, 0.0, 0.12, hd + 0.22, hw + 0.16, [0.78, 0.76, 0.72]);
+    // 몸체·윗단
+    m.block(cx, cz, 0.12, 2.35, hd, hw, col);
+    m.block(cx, cz, 2.35, 2.62, hd + 0.16, hw + 0.16, shade(col, 0.68));
+    m.block(cx, cz, 2.62, 2.72, hd + 0.05, hw + 0.05, shade(col, 0.88));
+    // 앞 처마
+    m.block(cx - hd - 0.10, cz, 2.30, 2.44, 0.14, hw + 0.16, shade(col, 0.80));
+    // 간판(밝은 판 + 글자띠)
+    m.boxat([cx - hd - 0.06, 1.98, cz], yawf, hw * 0.72, 0.16, 0.05, shade(col, 1.18));
+    m.boxat([cx - hd - 0.09, 1.98, cz], yawf, hw * 0.60, 0.075, 0.04, [1.0, 0.98, 0.92]);
+    // 어닝(정면 진열창 위)
+    awning(m, [cx - hd - 0.02, 1.72, cz], yawf, hw * 0.92, 0.62, shade(col, 1.05));
+    // 진열창 두 칸 — 따뜻한 불빛
+    for s in [-1.0f32, 1.0] {
+        lit_window(
+            m,
+            [cx - hd - 0.05, 1.15, cz + s * (hw * 0.52)],
+            yawf,
+            0.40,
+            0.36,
+            [1.0, 0.93, 0.74],
+        );
+    }
+    // 문 — 어두운 문짝 + 흰 문틀
+    m.boxat([cx - hd - 0.06, 0.72, cz], yawf, 0.30, 0.60, 0.05, [0.34, 0.28, 0.24]);
+    m.boxat([cx - hd - 0.10, 0.72, cz], yawf, 0.035, 0.62, 0.04, [0.98, 0.96, 0.90]);
+    m.boxat([cx - hd - 0.10, 1.34, cz], yawf, 0.32, 0.045, 0.04, [0.98, 0.96, 0.90]);
+    m.boxat([cx - hd - 0.10, 0.72, cz], yawf, 0.32, 0.60, 0.02, [0.90, 0.88, 0.84]);
+    // 계단 한 단
+    m.block(cx - hd - 0.28, cz, 0.0, 0.14, 0.30, 0.42, [0.84, 0.82, 0.78]);
+    // 옆 창 한 칸씩
+    for s in [-1.0f32, 1.0] {
+        m.boxat([cx + 0.2, 1.35, cz + s * (hw + 0.03)], 0.0, 0.35, 0.30, 0.04, [0.86, 0.94, 0.98]);
+        m.boxat([cx + 0.2, 1.35, cz + s * (hw + 0.05)], 0.0, 0.40, 0.35, 0.02, [0.98, 0.97, 0.93]);
+    }
+    // 문 앞 화분과 상자
+    planter(m, cx - hd - 0.55, cz - hw * 0.75);
+    m.boxat([cx - hd - 0.55, 0.30, cz + hw * 0.80], 0.0, 0.20, 0.20, 0.20, [0.82, 0.68, 0.46]);
+    m.boxat([cx - hd - 0.55, 0.16, cz + hw * 0.80], 0.0, 0.23, 0.05, 0.23, [0.70, 0.56, 0.38]);
+}
+
+/// 타이어 더미 — 수리소·차고 앞.
+pub fn tire_stack(m: &mut Mesh, x: f32, z: f32, n: usize) {
+    for k in 0..n {
+        let y = 0.09 + k as f32 * 0.18;
+        m.torus([x, y, z], [0.0, 1.0, 0.0], 0.22, 0.085, 12, 5, if k % 2 == 0 { [0.16, 0.16, 0.18] } else { [0.22, 0.22, 0.24] });
+        m.cylinder(x, z, y - 0.02, y + 0.02, 0.13, 8, [0.55, 0.56, 0.60]);
+    }
 }
 
 impl Mesh {
@@ -583,13 +1222,23 @@ impl Mesh {
 /// 놀이공원 — 입구 아치·울타리·매표소·롤러코스터·관람차·회전목마.
 fn build_amusement(m: &mut Mesh) {
     let (gx, gz) = (layout::AMUSE_GATE_X, layout::AMUSE_GATE_Z);
-    // 입구 아치
+    // 입구 아치 — 굵은 기둥·두 단 아치·색 띠·등
     for s in [-1.0f32, 1.0] {
-        m.cylinder(gx, gz + s * 4.2, 0.0, 5.0, 0.26, 8, [0.86, 0.34, 0.36]);
+        m.cylinder(gx, gz + s * 4.2, 0.0, 0.35, 0.42, 10, [0.80, 0.30, 0.32]);
+        m.tube([gx, 0.35, gz + s * 4.2], [gx, 5.0, gz + s * 4.2], 0.30, 0.26, 10, [0.88, 0.36, 0.38]);
+        m.cylinder(gx, gz + s * 4.2, 5.0, 5.25, 0.36, 10, [0.98, 0.82, 0.38]);
+        m.with_glow(0.8, |m| m.sphere([gx, 5.42, gz + s * 4.2], 0.18, 0.18, 0.18, 8, 5, [1.0, 0.94, 0.72]));
     }
-    m.block(gx, gz, 5.0, 6.2, 0.5, 4.8, [0.96, 0.62, 0.30]);
-    m.block(gx, gz, 6.2, 6.9, 0.35, 3.2, [0.98, 0.84, 0.42]);
-    // 울타리 기둥
+    m.block(gx, gz, 5.0, 6.05, 0.42, 4.5, [0.96, 0.62, 0.30]);
+    m.block(gx, gz, 6.05, 6.55, 0.58, 5.0, [0.98, 0.84, 0.42]);
+    m.block(gx, gz, 6.55, 6.70, 0.34, 4.6, [0.90, 0.34, 0.36]);
+    // 아치 간판 — 파도 무늬 대신 색 띠
+    for k in 0..7 {
+        let z0 = gz - 3.6 + k as f32 * 1.05;
+        let tone = if k % 2 == 0 { [0.99, 0.98, 0.92] } else { [0.90, 0.32, 0.34] };
+        m.block(gx - 0.45, z0 + 0.52, 5.35, 5.95, 0.04, 0.50, tone);
+    }
+    // 울타리 — 기둥·공 두 개·두 줄 난간
     let n = 30;
     for k in 0..n {
         let a = k as f32 / n as f32 * TAU;
@@ -598,7 +1247,9 @@ fn build_amusement(m: &mut Mesh) {
         if (x - gx).abs() < 5.0 {
             continue;
         }
-        m.cylinder(x, z, 0.0, 1.0, 0.06, 5, WHITE);
+        m.cylinder(x, z, 0.0, 0.10, 0.12, 6, [0.92, 0.90, 0.86]);
+        m.tube([x, 0.10, z], [x, 0.95, z], 0.06, 0.055, 6, WHITE);
+        m.with_glow(0.35, |m| m.sphere([x, 1.02, z], 0.075, 0.075, 0.075, 6, 4, [0.96, 0.90, 0.78]));
         let a2 = (k + 1) as f32 / n as f32 * TAU;
         let x2 = layout::AMUSE_CX + a2.cos() * (layout::AMUSE_R + 1.2);
         let z2 = layout::AMUSE_CZ + a2.sin() * (layout::AMUSE_R + 1.2);
@@ -606,13 +1257,28 @@ fn build_amusement(m: &mut Mesh) {
             continue;
         }
         m.beam([x, 0.85, z], [x2, 0.85, z2], 0.05, 0.05, [0.92, 0.90, 0.86]);
+        m.beam([x, 0.45, z], [x2, 0.45, z2], 0.04, 0.04, [0.88, 0.86, 0.82]);
     }
-    // 매표소
+    amuse_props(m);
+    // 매표소 — 창문·어닝·간판·지붕 테두리
     let (tx, tz) = layout::AMUSE_TICKET;
-    m.block(tx, tz, 0.0, 2.0, 1.2, 0.9, [0.96, 0.86, 0.62]);
-    m.block(tx, tz, 2.0, 2.3, 1.35, 1.05, [0.90, 0.36, 0.38]);
-    m.block(tx - 0.9, tz, 1.1, 1.6, 0.35, 0.5, [0.98, 0.96, 0.90]);
-
+    m.block(tx, tz, 0.0, 0.12, 1.35, 1.05, [0.80, 0.74, 0.64]);
+    m.block(tx, tz, 0.12, 2.05, 1.2, 0.9, [0.98, 0.90, 0.70]);
+    m.block(tx, tz, 2.05, 2.22, 1.38, 1.08, [0.64, 0.50, 0.38]);
+    m.block(tx, tz, 2.22, 2.36, 1.28, 0.98, [0.90, 0.40, 0.40]);
+    m.cone(tx, tz, 2.36, 3.00, 1.18, 4, [0.92, 0.36, 0.38]);
+    // 창구 — 불 켜진 유리 + 사람이 서는 턱
+    lit_window(m, [tx - 0.92, 1.35, tz], -PI * 0.5, 0.55, 0.36, [1.0, 0.95, 0.80]);
+    m.block(tx - 1.05, tz, 0.90, 0.98, 0.22, 0.62, [0.98, 0.96, 0.88]);
+    // 어닝과 간판
+    awning(m, [tx - 0.92, 1.85, tz], -PI * 0.5, 0.85, 0.55, [0.92, 0.40, 0.42]);
+    m.boxat([tx - 0.94, 2.12, tz], -PI * 0.5, 0.62, 0.10, 0.05, [1.0, 0.98, 0.90]);
+    // 줄 서는 난간 두 줄
+    for k in 0..2 {
+        let px = tx - 1.9 - k as f32 * 0.0;
+        let pz = tz - 1.4 + k as f32 * 1.4;
+        m.cylinder(px, pz, 0.0, 0.9, 0.04, 5, [0.90, 0.88, 0.84]);
+    }
     // 롤러코스터 — 두 줄 레일 + 침목 + 지지 기둥 + 역
     let segs = 160;
     let mut prev: Option<([f32; 3], [f32; 3])> = None;
@@ -631,66 +1297,237 @@ fn build_amusement(m: &mut Mesh) {
         if let Some((pl, pr)) = prev {
             m.beam(pl, rail_l, 0.12, 0.12, [0.88, 0.30, 0.32]);
             m.beam(pr, rail_r, 0.12, 0.12, [0.88, 0.30, 0.32]);
+            // 레일 아래 보강재
+            m.beam(
+                [pl[0], pl[1] - 0.13, pl[2]],
+                [rail_l[0], rail_l[1] - 0.13, rail_l[2]],
+                0.07,
+                0.07,
+                [0.80, 0.80, 0.84],
+            );
             if k % 3 == 0 {
                 m.beam(rail_l, rail_r, 0.10, 0.10, [0.94, 0.86, 0.60]);
             }
             // 지지 기둥 — 바닥까지
             if k % 6 == 0 && p[1] > 1.2 {
                 m.beam([p[0], 0.0, p[2]], [p[0], p[1] - 0.1, p[2]], 0.16, 0.16, [0.55, 0.58, 0.64]);
+                m.boxat([p[0], 0.06, p[2]], 0.0, 0.26, 0.06, 0.26, [0.68, 0.68, 0.70]);
             }
         }
         prev = Some((rail_l, rail_r));
     }
-    // 역
+    // 역 — 승강장·기둥·천장·울타리·계단
     let (sx, sz) = layout::COASTER_STATION;
-    m.block(sx, sz, 0.0, 0.5, 3.0, 2.2, [0.78, 0.72, 0.62]);
+    m.block(sx, sz, 0.0, 0.5, 3.0, 2.2, [0.82, 0.76, 0.66]);
+    m.block(sx, sz, 0.5, 0.56, 3.1, 2.3, [0.94, 0.90, 0.82]);
     for s in [-1.0f32, 1.0] {
-        m.cylinder(sx + s * 2.6, sz - 1.6, 0.0, 2.8, 0.12, 6, STEEL);
-        m.cylinder(sx + s * 2.6, sz + 1.6, 0.0, 2.8, 0.12, 6, STEEL);
+        m.cylinder(sx + s * 2.6, sz - 1.6, 0.0, 2.8, 0.12, 8, STEEL);
+        m.cylinder(sx + s * 2.6, sz + 1.6, 0.0, 2.8, 0.12, 8, STEEL);
+        m.cylinder(sx + s * 2.6, sz - 1.6, 2.8, 2.95, 0.20, 8, [0.96, 0.78, 0.36]);
+        m.cylinder(sx + s * 2.6, sz + 1.6, 2.8, 2.95, 0.20, 8, [0.96, 0.78, 0.36]);
     }
     m.block(sx, sz, 2.8, 3.1, 3.0, 2.4, [0.92, 0.44, 0.36]);
+    m.block(sx, sz, 3.1, 3.22, 3.15, 2.55, [0.98, 0.84, 0.50]);
+    // 승강장 난간
+    for k in 0..8 {
+        let zz = sz - 2.1 + k as f32 * 0.6;
+        m.cylinder(sx - 3.0, zz, 0.5, 1.4, 0.045, 5, [0.96, 0.94, 0.88]);
+    }
+    m.beam([sx - 3.0, 1.38, sz - 2.1], [sx - 3.0, 1.38, sz + 2.1], 0.06, 0.06, [0.96, 0.94, 0.88]);
+    // 계단
+    for k in 0..4 {
+        m.block(sx - 3.5 - k as f32 * 0.26, sz, 0.0, 0.5 - k as f32 * 0.11, 0.14, 1.2, [0.86, 0.82, 0.76]);
+    }
+    // 역 간판
+    m.block(sx - 2.6, sz, 2.15, 2.55, 0.06, 1.5, [0.98, 0.96, 0.90]);
+    m.block(sx - 2.68, sz, 2.26, 2.44, 0.04, 1.15, [0.88, 0.30, 0.32]);
 
-    // 관람차 — A자 다리·축·바퀴살·테두리
+    // 관람차 — A자 다리·축·바퀴살·테두리·꼭대기 깃발
     let (fx, fz) = (layout::FERRIS_CX, layout::FERRIS_CZ);
     let hub = layout::FERRIS_HUB;
+    m.cylinder(fx, fz, 0.0, 0.22, 3.4, 16, [0.80, 0.76, 0.70]);
+    m.cylinder(fx, fz, 0.22, 0.4, 3.1, 16, [0.86, 0.82, 0.76]);
     for s in [-1.0f32, 1.0] {
         let base_z = fz + s * (layout::FERRIS_R * 0.75);
-        m.beam([fx - 1.2, 0.0, base_z], [fx, hub, fz], 0.16, 0.16, [0.86, 0.60, 0.30]);
-        m.beam([fx + 1.2, 0.0, base_z], [fx, hub, fz], 0.16, 0.16, [0.86, 0.60, 0.30]);
+        m.beam([fx - 1.2, 0.22, base_z], [fx, hub, fz], 0.16, 0.16, [0.86, 0.60, 0.30]);
+        m.beam([fx + 1.2, 0.22, base_z], [fx, hub, fz], 0.16, 0.16, [0.86, 0.60, 0.30]);
+        // A자 다리 사이 가로대
+        for k in 0..3 {
+            let t = 0.30 + k as f32 * 0.22;
+            let lx = -1.2 + (0.0 - (-1.2)) * t;
+            let rx = 1.2 + (0.0 - 1.2) * t;
+            let y = 0.22 + (hub - 0.22) * t;
+            let zz = base_z + (fz - base_z) * t;
+            m.beam([fx + lx, y, zz], [fx + rx, y, zz], 0.08, 0.08, [0.78, 0.54, 0.28]);
+        }
     }
-    m.cylinder(fx, fz, 0.0, 0.4, 1.4, 12, [0.78, 0.70, 0.60]);
-    // 축 (원기둥을 눕혀 — 빔으로)
+    // 축
     m.beam([fx - 1.6, hub, fz], [fx + 1.6, hub, fz], 0.3, 0.3, [0.62, 0.64, 0.70]);
     let spokes = 12;
     for k in 0..spokes {
         let a = k as f32 / spokes as f32 * TAU;
         let rim = [fx, hub + a.sin() * layout::FERRIS_R, fz + a.cos() * layout::FERRIS_R];
         m.beam([fx, hub, fz], rim, 0.07, 0.07, [0.84, 0.84, 0.88]);
-        if k + 1 < spokes {
-            let a2 = (k + 1) as f32 / spokes as f32 * TAU;
-            let rim2 = [fx, hub + a2.sin() * layout::FERRIS_R, fz + a2.cos() * layout::FERRIS_R];
-            m.beam(rim, rim2, 0.06, 0.06, [0.76, 0.76, 0.82]);
-        }
+        let a2 = (k as f32 + 1.0) / spokes as f32 * TAU;
+        let rim2 = [fx, hub + a2.sin() * layout::FERRIS_R, fz + a2.cos() * layout::FERRIS_R];
+        m.beam(rim, rim2, 0.075, 0.075, if k % 2 == 0 { [0.92, 0.42, 0.44] } else { [0.96, 0.94, 0.90] });
+        // 바퀴살 전구
+        let mid = [fx, hub + a.sin() * layout::FERRIS_R * 0.55, fz + a.cos() * layout::FERRIS_R * 0.55];
+        m.with_glow(0.55, |m| m.sphere(mid, 0.065, 0.065, 0.065, 5, 3, [1.0, 0.94, 0.74]));
     }
+    // 꼭대기 별·깃발
+    m.with_glow(0.6, |m| m.sphere([fx, hub + layout::FERRIS_R + 0.35, fz], 0.14, 0.14, 0.14, 6, 4, [0.99, 0.84, 0.38]));
+    m.beam([fx, hub + layout::FERRIS_R, fz], [fx, hub + layout::FERRIS_R + 0.4, fz], 0.04, 0.04, [0.62, 0.64, 0.70]);
 
-    // 회전목마 — 바닥·천장·중심 기둥
+    // 회전목마 — 바닥·줄무늬 천장·중심 기둥·전구·울타리
     let (cx, cz) = (layout::CAROUSEL_CX, layout::CAROUSEL_CZ);
-    m.cylinder(cx, cz, 0.0, 0.35, layout::CAROUSEL_R, 20, [0.86, 0.78, 0.64]);
-    m.cone(cx, cz, 2.9, 3.9, layout::CAROUSEL_R + 0.35, 14, [0.90, 0.42, 0.44]);
-    m.cylinder(cx, cz, 0.35, 3.0, 0.22, 8, [0.94, 0.86, 0.52]);
+    m.cylinder(cx, cz, 0.0, 0.18, layout::CAROUSEL_R + 0.35, 20, [0.80, 0.72, 0.60]);
+    m.cylinder(cx, cz, 0.18, 0.35, layout::CAROUSEL_R, 20, [0.90, 0.82, 0.68]);
+    m.ring(cx, cz, 0.36, layout::CAROUSEL_R - 0.35, layout::CAROUSEL_R, 20, [0.98, 0.86, 0.52]);
+    // 천장 — 14조각 번갈아 색
+    let seg = 14usize;
+    for k in 0..seg {
+        let a0 = k as f32 / seg as f32 * TAU;
+        let a1 = (k + 1) as f32 / seg as f32 * TAU;
+        let tone = if k % 2 == 0 { [0.92, 0.42, 0.44] } else { [0.99, 0.97, 0.92] };
+        let r = layout::CAROUSEL_R + 0.35;
+        m.tri(
+            [cx, 4.15, cz],
+            [cx + a0.cos() * r, 2.95, cz + a0.sin() * r],
+            [cx + a1.cos() * r, 2.95, cz + a1.sin() * r],
+            tone,
+        );
+        // 처마 장식
+        m.quad(
+            [cx + a0.cos() * r, 2.95, cz + a0.sin() * r],
+            [cx + a1.cos() * r, 2.95, cz + a1.sin() * r],
+            [cx + a1.cos() * r, 2.80, cz + a1.sin() * r],
+            [cx + a0.cos() * r, 2.80, cz + a0.sin() * r],
+            shade(tone, 0.9),
+        );
+    }
+    m.cylinder(cx, cz, 0.35, 4.2, 0.22, 10, [0.94, 0.86, 0.52]);
+    m.with_glow(0.6, |m| m.sphere([cx, 4.32, cz], 0.24, 0.24, 0.24, 8, 5, [0.99, 0.86, 0.40]));
+    for k in 0..10 {
+        let a = k as f32 / 10.0 * TAU;
+        let rr = layout::CAROUSEL_R + 0.28;
+        m.with_glow(0.5, |m| m.sphere([cx + a.cos() * rr, 2.86, cz + a.sin() * rr], 0.055, 0.055, 0.055, 5, 3, [1.0, 0.95, 0.80]));
+    }
     for k in 0..6 {
         let a = k as f32 / 6.0 * TAU;
-        m.cylinder(cx + a.cos() * 3.1, cz + a.sin() * 3.1, 0.35, 3.0, 0.06, 5, [0.94, 0.90, 0.80]);
+        m.cylinder(cx + a.cos() * 3.1, cz + a.sin() * 3.1, 0.35, 2.95, 0.06, 6, [0.98, 0.94, 0.84]);
     }
-    m.disc(cx, cz, 3.92, 0.4, 10, [0.98, 0.86, 0.36]);
+    // 울타리
+    for k in 0..16 {
+        let a = k as f32 / 16.0 * TAU;
+        let rr = layout::CAROUSEL_R + 1.5;
+        let x = cx + a.cos() * rr;
+        let z = cz + a.sin() * rr;
+        m.cylinder(x, z, 0.0, 0.5, 0.05, 5, [0.90, 0.88, 0.82]);
+        let a2 = (k as f32 + 1.0) / 16.0 * TAU;
+        m.beam(
+            [x, 0.46, z],
+            [cx + a2.cos() * rr, 0.46, cz + a2.sin() * rr],
+            0.04,
+            0.04,
+            [0.96, 0.94, 0.88],
+        );
+    }
+}
+
+/// 놀이공원 소품 — 들어가는 길·꽃밭·벤치·쓰레기통·표지판.
+fn amuse_props(m: &mut Mesh) {
+    let (gx, gz) = (layout::AMUSE_GATE_X, layout::AMUSE_GATE_Z);
+    // 입구에서 광장으로 이어지는 밝은 모래길
+    m.beam([gx + 1.0, 0.055, gz], [layout::AMUSE_CX - 4.0, 0.055, layout::AMUSE_CZ], 2.6, 0.014, [0.95, 0.91, 0.78]);
+    m.beam([gx + 1.0, 0.06, gz], [layout::AMUSE_CX - 4.0, 0.06, layout::AMUSE_CZ], 2.9, 0.008, [0.88, 0.85, 0.74]);
+    // 관람차로 도는 길
+    m.beam(
+        [gx + 1.0, 0.055, gz],
+        [layout::FERRIS_CX - layout::FERRIS_R - 2.0, 0.055, layout::FERRIS_CZ - 1.0],
+        1.8,
+        0.014,
+        [0.95, 0.91, 0.78],
+    );
+    // 꽃밭 세 곳 — 테두리 돌 + 꽃
+    let beds = [
+        (layout::AMUSE_CX - 9.0, layout::AMUSE_CZ - 8.0, 2.2),
+        (layout::AMUSE_CX + 2.0, layout::AMUSE_CZ + 10.0, 1.8),
+        (layout::AMUSE_CX - 11.0, layout::AMUSE_CZ + 7.0, 1.6),
+    ];
+    for (bx, bz, br) in beds {
+        m.ring(bx, bz, 0.055, br, br + 0.18, 18, [0.86, 0.82, 0.74]);
+        m.disc(bx, bz, 0.05, br, 18, [0.62, 0.72, 0.46]);
+        for k in 0..9 {
+            let a = k as f32 / 9.0 * TAU + 0.3;
+            let rr = br * (0.25 + 0.5 * ((k % 3) as f32) / 2.0);
+            let c = [[1.0, 0.62, 0.70], [1.0, 0.84, 0.44], [0.80, 0.64, 0.94], [1.0, 0.96, 0.90]][k % 4];
+            m.sphere([bx + a.cos() * rr, 0.09, bz + a.sin() * rr], 0.075, 0.055, 0.075, 5, 3, c);
+        }
+        m.ico([bx, 0.55, bz], 0.42, 0.85, 0.6, [0.34, 0.60, 0.34]);
+    }
+    // 벤치 네 개 — 길가에 마주 보게
+    for (bx, bz, yaw) in [
+        (layout::AMUSE_CX - 5.0, layout::AMUSE_CZ - 5.2, 0.0),
+        (layout::AMUSE_CX + 1.5, layout::AMUSE_CZ - 2.0, PI * 0.5),
+        (layout::FERRIS_CX - 3.0, layout::FERRIS_CZ + 2.0, PI),
+        (layout::CAROUSEL_CX - 1.0, layout::CAROUSEL_CZ - 6.2, PI * 0.5),
+    ] {
+        bench(m, bx, bz, yaw);
+    }
+    // 쓰레기통·표지판
+    for (bx, bz) in [
+        (layout::AMUSE_CX - 8.0, layout::AMUSE_CZ - 2.0),
+        (layout::AMUSE_CX + 0.5, layout::AMUSE_CZ + 4.0),
+        (layout::FERRIS_CX - 5.0, layout::FERRIS_CZ - 3.0),
+    ] {
+        m.tube([bx, 0.0, bz], [bx, 0.72, bz], 0.17, 0.19, 8, [0.52, 0.62, 0.50]);
+        m.disc(bx, bz, 0.73, 0.18, 8, [0.38, 0.46, 0.38]);
+    }
+    for (bx, bz, yaw, col) in [
+        (layout::FERRIS_CX - layout::FERRIS_R - 3.2, layout::FERRIS_CZ - 2.0, 0.0, [0.92, 0.44, 0.42]),
+        (layout::CAROUSEL_CX - layout::CAROUSEL_R - 2.6, layout::CAROUSEL_CZ - 2.0, 0.0, [0.36, 0.66, 0.90]),
+    ] {
+        let (f, _r) = basis(yaw);
+        m.tube([bx, 0.0, bz], [bx, 1.55, bz], 0.06, 0.05, 6, [0.62, 0.58, 0.52]);
+        m.boxat([bx + f[0] * 0.02, 1.62, bz + f[2] * 0.02], yaw, 0.45, 0.26, 0.04, col);
+        m.boxat([bx + f[0] * 0.02, 1.62, bz + f[2] * 0.02], yaw, 0.50, 0.31, 0.02, [0.99, 0.97, 0.92]);
+    }
+}
+
+/// 동네 작은 집 — 기단·문·창·박공지붕·굴뚝.
+pub fn cottage(m: &mut Mesh, cx: f32, cz: f32, col: Col) {
+    let hw = layout::DISTRICT_HALF_W;
+    let hd = layout::DISTRICT_HALF_D;
+    m.block(cx, cz, 0.0, 0.14, hw + 0.18, hd + 0.18, [0.80, 0.78, 0.74]);
+    m.block(cx, cz, 0.14, 1.75, hw, hd, col);
+    // 앞(북쪽) 문과 창
+    m.boxat([cx, 0.62, cz - hd - 0.04], 0.0, 0.24, 0.48, 0.04, [0.42, 0.32, 0.26]);
+    m.boxat([cx, 0.62, cz - hd - 0.08], 0.0, 0.03, 0.50, 0.03, [0.98, 0.96, 0.90]);
+    lit_window(m, [cx + hw * 0.55, 1.15, cz - hd - 0.05], 0.0, 0.28, 0.26, [1.0, 0.94, 0.76]);
+    lit_window(m, [cx - hw * 0.55, 1.15, cz - hd - 0.05], 0.0, 0.28, 0.26, [1.0, 0.94, 0.76]);
+    // 옆 창
+    m.boxat([cx + hw + 0.03, 1.10, cz], PI * 0.5, 0.30, 0.28, 0.04, [0.88, 0.94, 0.98]);
+    // 박공지붕
+    gable_roof(m, cx, cz, 0.0, hw * 1.02, hd * 1.02, 1.75, 0.78, shade(col, 0.62), col);
+    // 굴뚝
+    m.block(cx + hw * 0.55, cz + hd * 0.35, 1.9, 2.65, 0.13, 0.13, [0.72, 0.60, 0.54]);
+    m.block(cx + hw * 0.55, cz + hd * 0.35, 2.65, 2.73, 0.17, 0.17, [0.62, 0.52, 0.48]);
+    // 계단
+    m.block(cx, cz - hd - 0.24, 0.0, 0.12, 0.34, 0.14, [0.86, 0.84, 0.80]);
 }
 
 // ---------------------------------------------------------------- 동적 매시(로봇·차·집·놀이기구)
 
 /// 한 프레임의 움직이는 것들 — 로봇·자동차·집·놀이기구·열차.
 pub fn dynamic_mesh(w: &World) -> Mesh {
+    // 미리보기·시험용 — 집(천천히 바뀜)과 움직이는 것들을 합쳐 한 매시로.
     let mut m = Mesh::new();
-    dynamic_mesh_into(w, &mut m);
+    scenery_mesh_into(w, &mut m);
+    let mut d = Mesh::new();
+    dynamic_mesh_into(w, &mut d);
+    m.v.extend_from_slice(&d.v);
+    m.glow = 0.0;
     m
 }
 
@@ -699,21 +1536,6 @@ pub fn dynamic_mesh_into(w: &World, m: &mut Mesh) {
     m.v.clear();
     m.glow = 0.0;
     let clock = w.clock;
-
-    // ---- 집 — 로봇마다 단계가 다르다
-    for i in 0..10 {
-        let (hx, hz) = layout::house_center(i);
-        let tier = w.pets[i].wallet.house.clamp(1, 10);
-        house(&mut *m, hx, hz, layout::home_angle(i), tier);
-    }
-
-    // ---- 차고에 세워 둔 차(가진 차 상위 6대)
-    let mut cars: Vec<&Pet> = w.pets.iter().filter(|p| p.wallet.car > 0).collect();
-    cars.sort_by_key(|p| std::cmp::Reverse(p.wallet.car));
-    for (k, p) in cars.iter().take(layout::GARAGE_BAYS).enumerate() {
-        let (bx, bz, yaw) = layout::garage_bay(k);
-        car(&mut *m, [bx, 0.0, bz], yaw, p.wallet.car, false);
-    }
 
     // ---- 로봇들
     for p in w.pets.iter() {
@@ -777,63 +1599,276 @@ pub fn dynamic_mesh_into(w: &World, m: &mut Mesh) {
 }
 
 /// 건물 한 채 — 단계가 높을수록 층이 늘고 지붕·기둥이 생긴다.
+/// 집·차고에 세워 둔 차 — **단계가 바뀔 때만** 다시 만든다(GPU 업로드 절약).
+pub fn scenery_mesh_into(w: &World, m: &mut Mesh) {
+    m.v.clear();
+    m.glow = 0.0;
+    for i in 0..10 {
+        let (hx, hz) = layout::house_center(i);
+        let tier = w.pets[i].wallet.house.clamp(1, 10);
+        house(&mut *m, hx, hz, layout::home_angle(i), tier);
+    }
+    let mut cars: Vec<&Pet> = w.pets.iter().filter(|p| p.wallet.car > 0).collect();
+    cars.sort_by_key(|p| std::cmp::Reverse(p.wallet.car));
+    for (k, p) in cars.iter().take(layout::GARAGE_BAYS).enumerate() {
+        let (bx, bz, yaw) = layout::garage_bay(k);
+        car(&mut *m, [bx, 0.0, bz], yaw, p.wallet.car, false);
+    }
+}
+
+/// 집·차고 차의 지금 모습을 나타내는 서명 — 이 값이 바뀌면 매시를 다시 만든다.
+pub fn scenery_signature(w: &World) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for p in w.pets.iter() {
+        h ^= p.wallet.house.clamp(1, 10) as u64;
+        h = h.wrapping_mul(0x1000_0000_01b3);
+        h ^= p.wallet.car as u64;
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    h
+}
+
+/// 집 한 채 — 단계가 높을수록 층·지붕·테라스·울타리·기둥·유리 탑이 더해진다.
+///
+/// 원본 Three.js 판처럼 **문·따뜻한 불빛 창문·테라스 난간·파라솔·기단·다층 지붕**을 갖춘다.
 pub fn house(m: &mut Mesh, cx: f32, cz: f32, angle: f32, tier: u8) {
-    let c = HOUSE_COLORS[(tier.clamp(1, 10) - 1) as usize];
+    let tier = tier.clamp(1, 10);
+    let owner = HOUSE_COLORS[(tier - 1) as usize];
+    // 벽은 로봇 색을 흰색 쪽으로 60% 섞어 파스텔하게(원본과 같은 방식).
+    let wall = [
+        owner[0] * 0.40 + 0.60 * 0.98,
+        owner[1] * 0.40 + 0.60 * 0.97,
+        owner[2] * 0.40 + 0.60 * 0.94,
+    ];
+    let roof_col = [
+        owner[0] * 0.78 + 0.22 * 0.99,
+        owner[1] * 0.78 + 0.22 * 0.97,
+        owner[2] * 0.78 + 0.22 * 0.94,
+    ];
     let hw = layout::HOUSE_HALF_W;
     let hd = layout::HOUSE_HALF_D;
-    let yaw = angle;
+    // 정면(현관)이 마을 안쪽을 본다.
+    let yawf = -angle;
+    let f = [yawf.sin(), 0.0, -yawf.cos()];
+    let r = [yawf.cos(), 0.0, yawf.sin()];
+    let at = |a: f32, y: f32, b: f32| -> [f32; 3] {
+        [cx + r[0] * a + f[0] * b, y, cz + r[2] * a + f[2] * b]
+    };
+    let y_base = 0.16;
+
     if tier == 1 {
-        // 텐트 — 삼각 지붕
-        m.block_rot(cx, cz, 0.0, 0.85, hw * 0.95, hd * 0.95, yaw, c);
-        m.cone(cx, cz, 0.85, 2.1, hw * 1.25, 4, shade(c, 0.9));
+        // 텐트 — 천막·기둥·작은 깃발
+        m.block_rot(cx, cz, y_base, y_base + 0.80, hw * 0.92, hd * 0.92, yawf, shade(owner, 0.92));
+        m.quad(
+            at(-hw * 1.18, y_base, -hd * 1.18),
+            at(hw * 1.18, y_base, -hd * 1.18),
+            at(hw * 1.18, y_base + 1.35, 0.0),
+            at(-hw * 1.18, y_base + 1.35, 0.0),
+            shade(owner, 0.86),
+        );
+        m.quad(
+            at(hw * 1.18, y_base, -hd * 1.18),
+            at(hw * 1.18, y_base, hd * 1.18),
+            at(hw * 1.18, y_base + 1.35, 0.0),
+            at(hw * 1.18, y_base + 1.35, 0.0),
+            shade(owner, 0.78),
+        );
+        m.boxat(at(0.0, y_base + 0.40, hd * 1.0), yawf, 0.34, 0.40, 0.03, [0.55, 0.45, 0.36]);
+        m.tube(at(0.0, y_base + 1.30, 0.0), at(0.0, y_base + 1.75, 0.0), 0.02, 0.015, 5, [0.62, 0.52, 0.40]);
+        m.boxat(at(0.0, y_base + 1.66, 0.16), yawf, 0.14, 0.08, 0.01, [0.94, 0.44, 0.42]);
+        // 텐트 앞 돗자리
+        m.block_rot(cx, cz + 0.0, 0.05, 0.09, hw * 1.5, hd * 1.5, yawf, [0.80, 0.86, 0.62]);
         return;
     }
-    let floors = match tier {
+
+    let floors: usize = match tier {
         2 => 1,
         3 | 4 => 1,
         5 | 6 => 2,
         7 | 8 => 3,
         _ => 4,
     };
-    let h = match tier {
-        2 => 1.4,
-        3 | 4 => 1.7,
-        _ => 1.6,
+    let fh: f32 = match tier {
+        2 => 1.80,
+        3 | 4 => 2.10,
+        5 | 6 => 1.62,
+        _ => 1.52,
     };
-    for f in 0..floors {
-        let y0 = 0.15 + f as f32 * h;
-        let hx = if f == 0 { hw } else { hw * 0.92 };
-        let hz = if f == 0 { hd } else { hd * 0.92 };
-        m.block_rot(cx, cz, y0, y0 + h, hx, hz, yaw, if f % 2 == 0 { c } else { shade(c, 0.94) });
-        // 창문
-        m.block_rot(cx, cz, y0 + h * 0.45, y0 + h * 0.8, hx * 1.02, hz * 0.5, yaw, [0.92, 0.96, 0.98]);
+
+    // ---- 기단과 마당
+    m.block_rot(cx, cz, 0.0, y_base, hw + 0.32, hd + 0.32, yawf, [0.86, 0.82, 0.72]);
+    m.block_rot(cx, cz, y_base, y_base + 0.03, hw + 0.08, hd + 0.08, yawf, [0.92, 0.90, 0.84]);
+
+    // ---- 층별 벽
+    for fl in 0..floors {
+        let y0 = y_base + fl as f32 * fh;
+        let shrink = if fl == 0 { 1.0 } else { 0.94 };
+        let (hhx, hhz) = (hw * shrink, hd * shrink);
+        m.block_rot(cx, cz, y0, y0 + fh, hhx, hhz, yawf, if fl % 2 == 0 { wall } else { shade(wall, 0.97) });
+        // 층 경계 띠
+        m.block_rot(cx, cz, y0 + fh - 0.06, y0 + fh, hhx + 0.05, hhz + 0.05, yawf, shade(wall, 0.90));
+        // 앞면 창 두 개 — 따뜻한 불빛
+        for s in [-1.0f32, 1.0] {
+            lit_window(
+                m,
+                at(s * hhx * 0.55, y0 + fh * 0.64, hhz + 0.03),
+                yawf,
+                hhx * 0.25,
+                fh * 0.15,
+                [1.0, 0.87, 0.58],
+            );
+        }
+        // 옆면 창 하나씩
+        for s in [-1.0f32, 1.0] {
+            m.boxat(
+                at(s * (hhx + 0.03), y0 + fh * 0.56, 0.0),
+                yawf + PI * 0.5,
+                hhx * 0.26,
+                fh * 0.15,
+                0.035,
+                [0.86, 0.93, 0.98],
+            );
+            m.boxat(
+                at(s * (hhx + 0.05), y0 + fh * 0.56, 0.0),
+                yawf + PI * 0.5,
+                hhx * 0.30,
+                fh * 0.19,
+                0.02,
+                [0.98, 0.97, 0.93],
+            );
+        }
+        // 뒷면 작은 창
+        m.boxat(at(0.0, y0 + fh * 0.62, -(hhz + 0.03)), yawf, hhx * 0.22, fh * 0.14, 0.035, [0.80, 0.88, 0.94]);
     }
-    let top = 0.15 + floors as f32 * h;
+    let top = y_base + floors as f32 * fh;
+
+    // ---- 현관 — 문틀·문짝·차양·계단·현관등
+    let door_w = 0.33;
+    m.boxat(at(0.0, y_base + 0.52, hd + 0.05), yawf, door_w, 0.50, 0.05, [0.52, 0.36, 0.26]);
+    m.boxat(at(0.0, y_base + 0.52, hd + 0.08), yawf, door_w * 0.42, 0.42, 0.03, [0.62, 0.44, 0.30]);
+    for s in [-1.0f32, 1.0] {
+        m.boxat(at(s * (door_w + 0.09), y_base + 0.52, hd + 0.07), yawf, 0.055, 0.56, 0.06, [0.98, 0.96, 0.90]);
+    }
+    m.boxat(at(0.0, y_base + 1.10, hd + 0.07), yawf, door_w + 0.16, 0.07, 0.06, [0.98, 0.96, 0.90]);
+    // 문 위 차양
+    awning(m, at(0.0, y_base + 1.38, hd + 0.04), yawf, door_w + 0.16, 0.34, shade(owner, 0.95));
+    // 현관등 — 따뜻한 불빛
+    m.with_glow(0.85, |m| {
+        m.sphere(at(door_w + 0.26, y_base + 1.18, hd + 0.12), 0.075, 0.075, 0.075, 6, 4, [1.0, 0.93, 0.72]);
+    });
+    // 계단 두 단
+    for k in 0..2 {
+        m.block_rot(cx, cz, 0.0, y_base - k as f32 * 0.05, door_w + 0.20 - k as f32 * 0.06, hd + 0.34 + k as f32 * 0.12, yawf, [0.90, 0.88, 0.82]);
+    }
+    // 현관 앞 길
+    m.beam(
+        at(0.0, 0.055, hd + 0.9),
+        at(0.0, 0.055, hd + 2.3),
+        0.55,
+        0.02,
+        [0.85, 0.82, 0.74],
+    );
+
+    // ---- 지붕 — 단계별로 다르다
     match tier {
+        2 => {
+            gable_roof(m, cx, cz, yawf, hw * 1.02, hd * 1.02, top, 0.95, roof_col, wall);
+        }
         3 | 4 => {
-            // 박공지붕
-            m.cone(cx, cz, top, top + 1.1, hw * 1.35, 4, shade(c, 0.62));
+            gable_roof(m, cx, cz, yawf, hw * 1.05, hd * 1.02, top, 1.15, roof_col, wall);
+            // 굴뚝(4단계)
+            if tier >= 4 {
+                m.block_rot(cx + r[0] * hw * 0.55 + f[0] * (-hd * 0.35), cz + r[2] * hw * 0.55 + f[2] * (-hd * 0.35), top + 0.25, top + 1.05, 0.14, 0.14, yawf, [0.72, 0.58, 0.50]);
+                m.block_rot(cx + r[0] * hw * 0.55 + f[0] * (-hd * 0.35), cz + r[2] * hw * 0.55 + f[2] * (-hd * 0.35), top + 1.05, top + 1.13, 0.19, 0.19, yawf, [0.62, 0.50, 0.44]);
+            }
         }
         5 | 6 => {
-            m.block_rot(cx, cz, top, top + 0.25, hw * 1.1, hd * 1.1, yaw, shade(c, 0.58));
-            // 테라스 난간
-            m.block_rot(cx, cz, top + 0.25, top + 0.45, hw * 0.55, hd * 1.12, yaw, [0.90, 0.88, 0.84]);
-        }
-        7 | 8 => {
-            m.cone(cx, cz, top, top + 1.4, hw * 1.4, 8, shade(c, 0.55));
-            // 굴뚝
-            m.cylinder(cx + hw * 0.5, cz - hd * 0.4, top + 0.4, top + 1.3, 0.16, 6, [0.72, 0.60, 0.56]);
+            // 1층 지붕은 테라스 — 난간과 파라솔
+            let ty = y_base + fh;
+            m.block_rot(cx, cz, ty, ty + 0.10, hw + 0.55, hd + 0.55, yawf, [0.90, 0.86, 0.76]);
+            for k in 0..5 {
+                let a = (k as f32 / 4.0 - 0.5) * (hw * 1.7);
+                m.boxat(at(a, ty + 0.30, hd + 0.50), yawf, 0.035, 0.22, 0.035, [0.98, 0.96, 0.90]);
+            }
+            m.boxat(at(0.0, ty + 0.53, hd + 0.50), yawf, hw * 1.0, 0.04, 0.05, [0.98, 0.96, 0.90]);
+            if tier >= 6 {
+                // 파라솔
+                let (pa, pb) = (hw * 0.62, hd + 0.42);
+                m.tube(at(pa, ty + 0.10, pb), at(pa, ty + 0.95, pb), 0.03, 0.025, 6, [0.72, 0.62, 0.50]);
+                let pc = at(pa, ty + 1.12, pb);
+                m.cone(pc[0], pc[2], ty + 0.95, ty + 1.32, 0.62, 8, shade(owner, 0.85));
+            }
+            m.block_rot(cx, cz, top - 0.10, top + 0.06, hw * 0.96, hd * 0.96, yawf, shade(wall, 0.96));
+            gable_roof(m, cx, cz, yawf, hw * 0.94, hd * 0.94, top + 0.06, 0.88, roof_col, wall);
         }
         _ => {
-            // 별장·타워 — 유리 돔과 기둥
-            m.cylinder(cx, cz, top, top + 0.9, hw * 0.9, 12, [0.72, 0.84, 0.94]);
-            m.cone(cx, cz, top + 0.9, top + 2.2, hw * 1.05, 12, [0.80, 0.88, 1.0]);
+            gable_roof(m, cx, cz, yawf, hw * 1.05, hd * 1.0, top, 1.20, roof_col, wall);
+            // 굴뚝
+            m.block_rot(cx + r[0] * hw * 0.58 + f[0] * (-hd * 0.3), cz + r[2] * hw * 0.58 + f[2] * (-hd * 0.3), top + 0.20, top + 1.35, 0.15, 0.15, yawf, [0.70, 0.56, 0.48]);
+            m.block_rot(cx + r[0] * hw * 0.58 + f[0] * (-hd * 0.3), cz + r[2] * hw * 0.58 + f[2] * (-hd * 0.3), top + 1.35, top + 1.44, 0.20, 0.20, yawf, [0.60, 0.48, 0.42]);
+            // 다락 창
+            m.boxat(at(0.0, top + 0.55, hd * 0.62), yawf, 0.26, 0.22, 0.04, [1.0, 0.90, 0.64]);
+            m.boxat(at(0.0, top + 0.55, hd * 0.64), yawf, 0.30, 0.26, 0.02, [0.98, 0.96, 0.90]);
+            if tier >= 9 {
+                // 흰 기둥 다섯 — 현관 포치
+                for k in 0..5 {
+                    let a = (k as f32 / 4.0 - 0.5) * (hw * 1.75);
+                    m.tube(at(a, y_base, hd + 0.80), at(a, y_base + 2.35, hd + 0.80), 0.075, 0.070, 8, [0.99, 0.98, 0.94]);
+                    let cb = at(a, 0.0, hd + 0.80);
+                    m.cylinder(cb[0], cb[2], y_base, y_base + 0.10, 0.11, 8, [0.94, 0.92, 0.88]);
+                }
+                m.block_rot(cx, cz, y_base + 2.35, y_base + 2.48, hw * 1.20, hd + 0.90, yawf, [0.94, 0.92, 0.88]);
+            }
         }
     }
+
+    // ---- 7단계부터: 앞마당 울타리
     if tier >= 7 {
-        for s in [-1.0f32, 1.0] {
-            m.cylinder(cx + s * hw * 1.1, cz + hd * 0.8, 0.0, 2.4, 0.12, 6, WHITE);
+        for k in -6..=6 {
+            let a = k as f32 * 0.30;
+            m.boxat(at(a, y_base + 0.30, hd + 1.65), yawf, 0.03, 0.20, 0.03, [0.99, 0.97, 0.92]);
         }
+        m.boxat(at(0.0, y_base + 0.46, hd + 1.65), yawf, 1.95, 0.03, 0.035, [0.99, 0.97, 0.92]);
+        m.boxat(at(0.0, y_base + 0.22, hd + 1.65), yawf, 1.95, 0.03, 0.035, [0.96, 0.94, 0.89]);
+        // 정원 나무·꽃
+        planter(m, at(-hw * 0.85, 0.10, hd + 1.1)[0], at(-hw * 0.85, 0.10, hd + 1.1)[2]);
+        for k in 0..4 {
+            let a = -0.9 + k as f32 * 0.6;
+            m.sphere(at(a, 0.10, hd + 1.92), 0.05, 0.04, 0.05, 5, 3, [[1.0, 0.62, 0.70], [1.0, 0.84, 0.44], [0.80, 0.62, 0.94], [1.0, 0.96, 0.90]][k % 4]);
+        }
+    }
+
+    // ---- 8단계부터: 양옆 날개방
+    if tier >= 8 {
+        for s in [-1.0f32, 1.0] {
+            let wx = cx + r[0] * s * (hw + 0.75) + f[0] * (-hd * 0.15);
+            let wz = cz + r[2] * s * (hw + 0.75) + f[2] * (-hd * 0.15);
+            m.block_rot(wx, wz, y_base, y_base + fh * 0.95, 0.78, hd * 0.75, yawf, shade(wall, 0.98));
+            m.block_rot(wx, wz, y_base + fh * 0.95, y_base + fh * 0.95 + 0.10, 0.86, hd * 0.82, yawf, shade(roof_col, 1.02));
+            m.boxat(
+                [wx + f[0] * (hd * 0.78 + 0.03), y_base + fh * 0.52, wz + f[2] * (hd * 0.78 + 0.03)],
+                yawf,
+                0.22,
+                0.20,
+                0.03,
+                [0.98, 0.94, 0.86],
+            );
+        }
+    }
+
+    // ---- 10단계: 유리 탑과 경광등
+    if tier >= 10 {
+        let txc = cx + f[0] * (-hd * 1.15);
+        let tzc = cz + f[2] * (-hd * 1.15);
+        m.block_rot(txc, tzc, top, top + 2.30, 0.85, 0.85, yawf, [0.78, 0.86, 0.94]);
+        for b in 0..4 {
+            let y = top + 0.45 + b as f32 * 0.52;
+            m.block_rot(txc, tzc, y, y + 0.06, 0.89, 0.89, yawf, [0.62, 0.86, 0.94]);
+        }
+        m.block_rot(txc, tzc, top + 2.30, top + 2.44, 0.92, 0.92, yawf, [0.94, 0.96, 0.98]);
+        m.with_glow(1.0, |m| {
+            m.sphere([txc, top + 2.60, tzc], 0.11, 0.11, 0.11, 6, 4, [1.0, 0.48, 0.48]);
+        });
     }
 }
 
@@ -873,218 +1908,291 @@ pub fn car(m: &mut Mesh, pos: [f32; 3], yaw: f32, grade: u8, alt: bool) {
     });
 }
 
-/// 로봇 — 몸·머리·귀·눈·입·가슴 LED·안테나. 차에 타면 다리를 접는다.
+/// 가슴 LED 120상태 × 8프레임 점판 — 한 번만 계산해 둔다(63칸: 7줄 × 9칸).
+fn chest_levels() -> &'static Vec<[u8; 63]> {
+    static T: std::sync::OnceLock<Vec<[u8; 63]>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let mut out = Vec::with_capacity(crate::states::STATE_COUNT * crate::chest::FRAMES);
+        for id in 0..crate::states::STATE_COUNT {
+            let e = id / crate::states::VARIANT_COUNT;
+            let v = id % crate::states::VARIANT_COUNT;
+            for f in crate::chest::frames(e, v) {
+                let mut cell = [0u8; 63];
+                for y in 0..crate::chest::H {
+                    for x in 0..crate::chest::W {
+                        cell[y * crate::chest::W + x] = f[y][x];
+                    }
+                }
+                out.push(cell);
+            }
+        }
+        out
+    })
+}
+
+/// 눈 렌즈 안의 불빛 점 — 감정별 모양(웃음 ^·별·하트·물결…). 5×5.
+fn eye_pattern(eye: &str) -> [&'static str; 5] {
+    match eye {
+        "happy_arc" | "crescent" => ["..#..", ".#.#.", "#...#", ".....", "....."],
+        "closed" => [".....", ".....", "#####", ".....", "....."],
+        "wink" => ["..#..", ".#.#.", "#...#", ".....", "..#.."],
+        "wide" => ["..#..", ".#.#.", "#...#", ".#.#.", "..#.."],
+        "half" => [".....", ".....", "#####", "#####", "#####"],
+        "squint" => [".....", ".....", "####.", "..#..", "....."],
+        "cross" => ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
+        "spiral" => ["##...", ".#.#.", ".#..#", ".#.#.", "##..."],
+        "star" => ["..#..", "#####", ".###.", ".#.#.", "#...#"],
+        "heart" => [".#.#.", "#####", "#####", ".###.", "..#.."],
+        "tear" => [".###.", "#####", ".###.", "..#..", "..#.."],
+        "dot" => [".....", "..#..", ".###.", "..#..", "....."],
+        "sparkle" => ["..#..", "..#..", "#####", "..#..", "..#.."],
+        // 둥근 눈 — 렌즈를 가득 채운 빛
+        _ => [".###.", "#####", "#####", "#####", ".###."],
+    }
+}
+
+/// 입 표시창 — 7×3 점으로 감정별 입 모양.
+fn mouth_pattern(mouth: &str) -> [&'static str; 3] {
+    match mouth {
+        "smile" | "cat" => ["#.....#", ".#...#.", "..###.."],
+        "open_smile" | "grin" | "munch" | "yawn" | "gasp" | "small_o" => [".#####.", "#######", ".#####."],
+        "frown" | "pout" => ["..###..", ".#...#.", "#.....#"],
+        "wavy" => [".#.#.#.", "#.#.#.#", "......."],
+        "tongue" => [".#####.", "#######", "..###.."],
+        "smirk" => [".......", ".#####.", "....#.."],
+        _ => [".......", "#######", "......."],
+    }
+}
+
+/// 로봇 — **원본 월-E 디자인 1:1**: 캐터필러 궤도·각진 메탈 섀시·리벳 볼트·
+/// 2관절 집게 팔·9×7 가슴 LED·쌍안경 카메라 헤드·개성 안테나.
+/// 로봇 — **원본 월-E 디자인 1:1**: 캐터필러 궤도·각진 메탈 섀시·리벳 볼트·
+/// 2관절 집게 팔·9×7 가슴 LED·쌍안경 카메라 헤드·개성 안테나.
 ///
 /// 표정과 LED 색은 지금 감정 상태(`p.state_id`)에서, 안테나 광신호는 대화 여부에서 온다.
 pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock: f32, talking: bool) {
-    let body = rgb(p.color[0], p.color[1], p.color[2]);
-    let accent = rgb(p.accent[0], p.accent[1], p.accent[2]);
+    let body = shade(rgb(p.color[0], p.color[1], p.color[2]), 0.54);
+    let accent_raw = rgb(p.accent[0], p.accent[1], p.accent[2]);
+    let accent = shade(accent_raw, 0.90);
     let st = crate::states::state(p.state_id as usize);
     let face = st.face;
-    // 감정 색 — 가슴 LED·안테나·눈동자에 함께 쓴다.
     let emo = rgb(st.color[0], st.color[1], st.color[2]);
-    let emo_soft = [
-        (emo[0] * 0.35 + 0.65).min(1.0),
-        (emo[1] * 0.35 + 0.65).min(1.0),
-        (emo[2] * 0.35 + 0.65).min(1.0),
-    ];
-    // 몸 전체에 아주 약한 발광을 준다 — 그늘에서도 로봇 색이 살아 있게.
-    let pen = m.glow;
-    m.glow = 0.14;
+    let dark = [0.10, 0.10, 0.13];
+    let glass = [0.04, 0.04, 0.07];
+    let steel = [0.55, 0.55, 0.60];
+    let led = [1.0, 0.82, 0.48];
     let f = [yaw.sin(), 0.0, -yaw.cos()];
-    let r = unit([yaw.cos(), 0.0, yaw.sin()]);
-    let base_y = pos[1];
+    let r = [yaw.cos(), 0.0, yaw.sin()];
+    let lift = if seated { -0.22 } else { 0.0 };
+    let y0 = pos[1];
     let pulse = (clock * (2.2 + st.motion.bounce * 4.0)).sin() * 0.5 + 0.5;
-    let head_y = base_y + 0.62;
-    let face_z = 0.215;
+    let px = |a: f32, b: f32| -> f32 { pos[0] + r[0] * a + f[0] * b };
+    let pz = |a: f32, b: f32| -> f32 { pos[2] + r[2] * a + f[2] * b };
+    let at = |a: f32, y: f32, b: f32| -> [f32; 3] { [px(a, b), y0 + y + lift, pz(a, b)] };
 
-    // 다리
+    let pen = m.glow;
+    // 금속이 그늘에서도 색을 잃지 않게 아주 약한 자기빛
+    m.glow = 0.10;
+
+    // ---- 캐터필러 궤도 2개 (차에 타면 접는다)
     if !seated {
         for s in [-1.0f32, 1.0] {
-            let x = pos[0] + r[0] * s * 0.12;
-            let z = pos[2] + r[2] * s * 0.12;
-            m.boxat([x, base_y + 0.10, z], yaw, 0.075, 0.10, 0.09, shade(body, 0.8));
+            let cx = s * 0.29;
+            m.boxat(at(cx, 0.13, 0.0), yaw, 0.125, 0.11, 0.27, dark);
+            // 상단 이빨 띠
+            m.boxat(at(cx, 0.205, 0.0), yaw, 0.132, 0.032, 0.24, shade(accent_raw, 0.62));
+            // 앞뒤 이빨
+            for z in [-1.0f32, 1.0] {
+                m.boxat(at(cx, 0.072, z * 0.245), yaw, 0.10, 0.045, 0.03, shade(dark, 1.7));
+            }
+            // 바퀴 — 검은 고무 + 바깥 주황/컬러 휠 캡 + 빛나는 허브
+            for z in [-1.0f32, 1.0] {
+                m.tube(at(cx, 0.115, z * 0.16), at(cx + s * 0.125, 0.115, z * 0.16), 0.080, 0.075, 10, dark);
+                m.tube(at(cx + s * 0.120, 0.115, z * 0.16), at(cx + s * 0.152, 0.115, z * 0.16), 0.066, 0.052, 10, accent);
+                m.with_glow(0.85, |m| {
+                    m.tube(at(cx + s * 0.148, 0.115, z * 0.16), at(cx + s * 0.162, 0.115, z * 0.16), 0.028, 0.024, 8, led);
+                });
+            }
+            // 궤도 앞뒤 마감(어두운 금속)
+            m.boxat(at(cx, 0.04, 0.27), yaw, 0.105, 0.035, 0.015, shade(steel, 0.55));
         }
     }
-    // 몸통
-    m.boxat([pos[0], base_y + 0.34, pos[2]], yaw, 0.20, 0.20, 0.16, body);
-    // 팔
+
+    // ---- 각진 메탈 섀시
+    m.boxat(at(0.0, 0.46, 0.0), yaw, 0.32, 0.19, 0.21, body);
+    // 아래 범퍼
+    m.boxat(at(0.0, 0.255, 0.0), yaw, 0.31, 0.038, 0.20, accent);
+    // 어깨 고리(칼라)
+    m.boxat(at(0.0, 0.71, 0.0), yaw, 0.25, 0.05, 0.17, dark);
+    // 윗판
+    m.boxat(at(0.0, 0.665, 0.0), yaw, 0.25, 0.018, 0.16, accent);
+    // 앞판 네 귀퉁이 작은 리벳 볼트
+    for sx in [-1.0f32, 1.0] {
+        for sy in [0.33f32, 0.61] {
+            m.sphere(at(sx * 0.27, sy, 0.212), 0.018, 0.018, 0.018, 5, 3, [0.42, 0.35, 0.32]);
+        }
+    }
+    // 옆면 배기구·손잡이
     for s in [-1.0f32, 1.0] {
-        m.boxat([pos[0] + r[0] * s * 0.24, base_y + 0.36, pos[2] + r[2] * s * 0.24], yaw, 0.055, 0.13, 0.06, shade(body, 0.9));
-    }
-    // 가슴 LED 디스플레이 — 어두운 판 위에 감정 빛 점 3×2.
-    let led_y = base_y + 0.375;
-    m.boxat([pos[0] + f[0] * 0.165, led_y, pos[2] + f[2] * 0.165], yaw, 0.105, 0.082, 0.012, [0.10, 0.11, 0.16]);
-    // 강도(살짝·조금·많이·아주)에 따라 켜지는 점이 2 → 6 개로 늘어난다.
-    let lit = (2 + st.variant as usize).min(6);
-    for row in 0..2 {
-        for col in 0..3 {
-            let k = row * 3 + col;
-            let on = k < lit;
-            let c = if on {
-                if k + 1 == lit {
-                    // 마지막 점은 숨쉬듯 깜빡인다.
-                    [emo[0] * (0.6 + 0.4 * pulse), emo[1] * (0.6 + 0.4 * pulse), emo[2] * (0.6 + 0.4 * pulse)]
-                } else {
-                    emo
-                }
-            } else {
-                [0.22, 0.24, 0.30]
-            };
-            let ox = (col as f32 - 1.0) * 0.030;
-            let oy = (row as f32 - 0.5) * 0.030;
-            m.with_glow(if on { 1.0 } else { 0.0 }, |m| {
-                m.boxat(
-                    [
-                        pos[0] + f[0] * 0.178 + r[0] * ox,
-                        led_y - oy,
-                        pos[2] + f[2] * 0.178 + r[2] * ox,
-                    ],
-                    yaw,
-                    0.011,
-                    0.011,
-                    0.006,
-                    c,
-                )
-            });
+        m.boxat(at(s * 0.322, 0.52, -0.02), yaw, 0.012, 0.06, 0.10, shade(body, 0.72));
+        for k in 0..3 {
+            m.boxat(at(s * 0.331, 0.44 + k as f32 * 0.06, -0.02), yaw, 0.008, 0.012, 0.085, steel);
         }
     }
-    // 머리
-    m.boxat([pos[0], head_y, pos[2]], yaw, 0.24, 0.19, 0.21, accent);
-    // ---- 눈 — 모양·크기가 감정을 따른다.
-    let mut ew = 0.048 * (0.9 + 0.25 * face.eye_size);
-    let mut eh = 0.052 * face.eye_size;
-    match face.eye {
-        "closed" | "crescent" | "happy_arc" | "wink" => eh = 0.013,
-        "half" | "squint" | "dot" | "cross" | "spiral" => eh *= 0.55,
-        "wide" | "sparkle" | "star" | "heart" | "tear" => {
-            ew *= 1.12;
-            eh *= 1.15;
-        }
-        _ => {}
-    }
-    let eye_col = if face.eye == "closed" || face.eye == "crescent" || face.eye == "happy_arc" {
-        shade(emo_soft, 0.9)
-    } else {
-        [0.96, 0.99, 1.0]
-    };
-    for s in [-1.0f32, 1.0] {
-        let ox = r[0] * s * 0.098;
-        let oz = r[2] * s * 0.098;
-        m.with_glow(1.0, |m| {
-            m.boxat(
-                [pos[0] + f[0] * face_z + ox, head_y + 0.035, pos[2] + f[2] * face_z + oz],
-                yaw,
-                ew * 0.5,
-                eh * 0.5,
-                0.008,
-                eye_col,
-            )
-        });
-        // 눈동자 — 감정 색으로 작게 빛난다.
-        if eh > 0.02 {
+
+    // ---- 가슴 큰 어두운 LED 패널 + 감정별 9×7 도트 매트릭스
+    m.boxat(at(0.0, 0.50, 0.215), yaw, 0.19, 0.17, 0.010, shade(accent, 0.55));
+    m.boxat(at(0.0, 0.50, 0.222), yaw, 0.18, 0.16, 0.020, glass);
+    let id = (p.state_id as usize) % crate::states::STATE_COUNT;
+    let e = id / crate::states::VARIANT_COUNT;
+    let v = id % crate::states::VARIANT_COUNT;
+    let rate = crate::chest::fps(e, v) * (0.85 + 0.3 * p.confidence.clamp(0.0, 1.0));
+    let fr = ((clock * rate) as usize) % crate::chest::FRAMES;
+    let levels = &chest_levels()[id * crate::chest::FRAMES + fr];
+    let gw = 0.0332;
+    for y in 0..crate::chest::H {
+        for x in 0..crate::chest::W {
+            let lv = levels[y * crate::chest::W + x];
+            let ox = (x as f32 - 4.0) * gw;
+            let oy = (3.0 - y as f32) * gw;
+            if lv == 0 {
+                continue;
+            }
+            let b = 0.34 + 0.66 * (lv as f32 / 9.0);
+            let c = [
+                (emo[0] * 0.30 + led[0] * 0.70) * b,
+                (emo[1] * 0.30 + led[1] * 0.70) * b,
+                (emo[2] * 0.30 + led[2] * 0.70) * b,
+            ];
             m.with_glow(1.0, |m| {
-                m.boxat(
-                    [pos[0] + f[0] * (face_z + 0.004) + ox, head_y + 0.035, pos[2] + f[2] * (face_z + 0.004) + oz],
-                    yaw,
-                    ew * 0.22,
-                    eh * 0.26,
-                    0.005,
-                    emo,
-                )
+                m.boxat(at(ox, 0.50 + oy, 0.2415), yaw, 0.0115, 0.0115, 0.005, c);
             });
         }
     }
-    // ---- 입 — 벌어짐·폭이 감정을 따른다.
-    let mw = (0.085 * face.mouth_width).clamp(0.03, 0.13);
-    let mh = (0.010 + 0.040 * face.mouth_open).clamp(0.008, 0.05);
-    let mouth_col = match face.mouth {
-        "smile" | "open_smile" | "grin" | "cat" => [0.28, 0.12, 0.16],
-        "frown" | "pout" | "wavy" => [0.22, 0.10, 0.14],
-        "tongue" | "munch" => [0.55, 0.20, 0.24],
-        _ => [0.20, 0.12, 0.18],
-    };
-    m.boxat(
-        [pos[0] + f[0] * face_z, head_y - 0.075, pos[2] + f[2] * face_z],
-        yaw,
-        mw * 0.5,
-        mh * 0.5,
-        0.006,
-        mouth_col,
-    );
-    // 볼 — 부끄러움·사랑은 발그레하게 빛난다.
-    if matches!(face.cheek, "blush" | "tear") {
-        for s in [-1.0f32, 1.0] {
-            m.with_glow(0.85, |m| {
-                m.boxat(
-                    [
-                        pos[0] + f[0] * (face_z - 0.006) + r[0] * s * 0.165,
-                        head_y - 0.045,
-                        pos[2] + f[2] * (face_z - 0.006) + r[2] * s * 0.165,
-                    ],
-                    yaw,
-                    0.030,
-                    0.017,
-                    0.005,
-                    [1.0, 0.60, 0.70],
-                )
+
+    // ---- 입 표시창 — 작은 7×3 점으로 감정별 입 모양
+    let mouth = mouth_pattern(face.mouth);
+    for (row, line) in mouth.iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            if ch != '#' {
+                continue;
+            }
+            let c = if face.mouth == "tongue" || face.mouth == "munch" {
+                [0.95, 0.42, 0.44]
+            } else {
+                emo
+            };
+            m.with_glow(1.0, |m| {
+                m.boxat(at((col as f32 - 3.0) * 0.030, 0.322 - row as f32 * 0.021, 0.244), yaw, 0.011, 0.009, 0.005, c);
             });
         }
     }
-    // 귀 — 로봇마다 모양이 다르다(감정이 강하면 더 쫑긋).
-    let ear_h = match p.base_ear {
-        "perk" => 0.24,
-        "droop" => 0.10,
-        "flat" => 0.12,
-        _ => 0.18,
-    } * (0.85 + 0.25 * (face.ear_angle / 60.0));
+
+    // ---- 2관절 집게 팔 2개
     for s in [-1.0f32, 1.0] {
-        let ox = r[0] * s * 0.14;
-        let oz = r[2] * s * 0.14;
-        let ey = base_y + 0.80 + ear_h * 0.2;
-        m.boxat([pos[0] + ox, ey, pos[2] + oz], yaw, 0.055, ear_h * 0.5, 0.05, shade(accent, 1.05));
-        // 귀 끝 광 — 감정 색.
-        m.with_glow(0.75, |m| {
-            m.boxat(
-                [pos[0] + ox, ey + ear_h * 0.45, pos[2] + oz],
-                yaw,
-                0.034,
-                0.022,
-                0.030,
-                emo_soft,
-            )
+        let swing = (clock * 1.6 + s).sin() * 0.018 * (0.4 + st.motion.bounce);
+        let sx = s * 0.375;
+        // 어깨 관절
+        m.tube(at(sx - s * 0.05, 0.60, 0.0), at(sx + s * 0.045, 0.60, 0.0), 0.052, 0.052, 10, dark);
+        // 위팔
+        m.boxat(at(sx, 0.49 + swing, 0.0), yaw, 0.050, 0.105, 0.058, body);
+        // 팔꿈치
+        m.sphere(at(sx, 0.37 + swing, 0.0), 0.047, 0.047, 0.047, 6, 4, dark);
+        // 아래팔
+        m.boxat(at(sx, 0.27 + swing, 0.0), yaw, 0.044, 0.095, 0.048, body);
+        // 집게 두 손가락
+        for t in [-1.0f32, 1.0] {
+            m.tube(
+                at(sx + t * 0.018, 0.19 + swing, 0.0),
+                at(sx + t * 0.062, 0.105 + swing, 0.0),
+                0.014,
+                0.011,
+                6,
+                dark,
+            );
+        }
+        // 손목 광
+        m.with_glow(0.9, |m| {
+            m.sphere(at(sx, 0.20 + swing, 0.0), 0.020, 0.020, 0.020, 5, 3, led);
         });
     }
-    // 안테나 — 얇은 기둥과 발광 머리. 대화 중이면 빠르게 깜빡인다.
-    let antenna_y = head_y + 0.19;
-    m.boxat([pos[0], antenna_y + 0.055, pos[2]], yaw, 0.014, 0.055, 0.014, shade(accent, 0.7));
+
+    // ---- 목 + 쌍안경 카메라 헤드
+    m.tube(at(0.0, 0.775, 0.0), at(0.0, 0.865, 0.0), 0.065, 0.055, 10, dark);
+    let hy = 0.93;
+    m.boxat(at(0.0, hy, 0.0), yaw, 0.28, 0.14, 0.14, shade(body, 1.04));
+    // 이마 악센트 띠
+    m.boxat(at(0.0, hy + 0.138, 0.0), yaw, 0.24, 0.012, 0.13, shade(accent, 0.95));
+    m.boxat(at(0.0, hy + 0.15, 0.10), yaw, 0.25, 0.026, 0.026, accent);
+    // 헤드 옆 볼트
+    for s in [-1.0f32, 1.0] {
+        m.sphere(at(s * 0.285, hy, 0.02), 0.022, 0.022, 0.022, 5, 3, steel);
+    }
+    // 눈 — 둥근 테두리 안의 빛나는 LED 점판
+    let pat = eye_pattern(face.eye);
+    let cell = 0.031;
+    let eye_col = [
+        led[0] * 0.68 + emo[0] * 0.32,
+        led[1] * 0.68 + emo[1] * 0.32,
+        led[2] * 0.68 + emo[2] * 0.32,
+    ];
+    for s in [-1.0f32, 1.0] {
+        let ex = s * 0.115;
+        m.tube(at(ex, hy, 0.10), at(ex, hy, 0.185), 0.092, 0.086, 12, dark);
+        m.torus(at(ex, hy, 0.196), f, 0.088, 0.014, 14, 5, accent);
+        m.disc_n(at(ex, hy, 0.190), f, 0.080, 14, glass);
+        for (row, line) in pat.iter().enumerate() {
+            for (col, ch) in line.chars().enumerate() {
+                if ch != '#' {
+                    continue;
+                }
+                let ox = (col as f32 - 2.0) * cell;
+                let oy = (2.0 - row as f32) * cell;
+                m.with_glow(1.0, |m| {
+                    m.boxat(at(ex + ox, hy + oy, 0.196), yaw, cell * 0.44, cell * 0.44, 0.006, eye_col);
+                });
+            }
+        }
+        // 유리 반짝임
+        m.with_glow(1.0, |m| {
+            m.sphere(at(ex - 0.028, hy + 0.030, 0.202), 0.011, 0.011, 0.011, 4, 3, [1.0, 1.0, 1.0]);
+        });
+    }
+
+    // ---- 개성 안테나 4종 (대화 중이면 빠르게 깜빡)
     let blink = if talking {
         if pulse > 0.45 {
             1.0
         } else {
-            0.25
+            0.2
         }
     } else {
-        0.55 + 0.4 * pulse
+        0.45 + 0.45 * pulse
     };
-    m.with_glow(blink, |m| {
-        m.boxat(
-            [pos[0], antenna_y + 0.125, pos[2]],
-            yaw,
-            0.030,
-            0.030,
-            0.030,
-            if talking { [0.55, 1.0, 0.85] } else { emo },
-        )
-    });
-    // 꼬리
-    let tail = match p.base_tail {
-        "wag" => 0.28,
-        "curl" => 0.20,
-        "tuck" => 0.06,
-        _ => 0.14,
-    };
-    m.boxat([pos[0] - f[0] * 0.2, base_y + 0.34, pos[2] - f[2] * 0.2], yaw, 0.05, 0.05, tail, shade(body, 0.85));
+    let tip_col = if talking { [0.55, 1.0, 0.85] } else { led };
+    let top = hy + 0.14;
+    match p.id % 4 {
+        0 => {
+            m.tube(at(0.0, top, -0.02), at(0.0, top + 0.24, -0.02), 0.011, 0.009, 6, dark);
+            m.with_glow(blink, |m| m.sphere(at(0.0, top + 0.26, -0.02), 0.028, 0.028, 0.028, 6, 4, tip_col));
+        }
+        1 => {
+            for s in [-1.0f32, 1.0] {
+                m.tube(at(s * 0.09, top - 0.02, 0.0), at(s * 0.13, top + 0.16, 0.0), 0.009, 0.007, 6, dark);
+                m.with_glow(blink, |m| m.sphere(at(s * 0.135, top + 0.18, 0.0), 0.024, 0.024, 0.024, 5, 3, tip_col));
+            }
+        }
+        2 => {
+            m.tube(at(0.0, top, -0.03), at(0.0, top + 0.18, -0.03), 0.011, 0.009, 6, dark);
+            m.disc_n(at(0.0, top + 0.21, -0.02), [f[0] * 0.5, 0.86, f[2] * 0.5], 0.095, 12, shade(accent, 1.1));
+            m.with_glow(blink, |m| m.sphere(at(0.0, top + 0.20, 0.06), 0.026, 0.026, 0.026, 5, 3, tip_col));
+        }
+        _ => {
+            m.tube(at(0.0, top, -0.02), at(0.0, top + 0.13, -0.02), 0.012, 0.012, 6, dark);
+            m.with_glow(blink, |m| m.sphere(at(0.0, top + 0.18, -0.02), 0.046, 0.046, 0.046, 6, 4, tip_col));
+        }
+    }
+
     m.glow = pen;
 }
 
@@ -1200,9 +2308,11 @@ impl Camera {
         let right = [self.yaw.cos(), 0.0, -self.yaw.sin()];
         let fwd = [-self.yaw.sin(), 0.0, -self.yaw.cos()];
         let k = units_per_px.max(0.0005);
-        self.target[0] = (self.target[0] - right[0] * dx * k + fwd[0] * dy * k)
+        // 땅을 비스듬히 내려다보므로 앞뒤 이동은 1/sin(pitch) 만큼 늘려야 지도처럼 1:1 로 붙는다.
+        let kd = k / self.pitch.sin().max(0.30);
+        self.target[0] = (self.target[0] - right[0] * dx * k + fwd[0] * dy * kd)
             .clamp(PAN_X.0, PAN_X.1);
-        self.target[2] = (self.target[2] - right[2] * dx * k + fwd[2] * dy * k)
+        self.target[2] = (self.target[2] - right[2] * dx * k + fwd[2] * dy * kd)
             .clamp(PAN_Z.0, PAN_Z.1);
     }
 
@@ -1373,6 +2483,26 @@ mod tests {
             assert!(layout::amuse_inside(p[0], p[2]) || (p[0] - layout::AMUSE_CX).abs() < 22.0);
         }
         assert!(hi - lo > 5.0, "레일 높낮이 {lo}~{hi}");
+    }
+
+    #[test]
+    fn a_gable_roof_faces_upward() {
+        let mut m = Mesh::new();
+        gable_roof(&mut m, 0.0, 0.0, 0.0, 1.2, 1.1, 2.0, 1.15, [0.9, 0.8, 0.7], [1.0, 1.0, 1.0]);
+        let mut down = 0usize;
+        for (i, v) in m.v.chunks(FLOATS_PER_VERTEX).enumerate() {
+            if v[3] * v[3] + v[4] * v[4] + v[5] * v[5] < 0.5 {
+                continue;
+            }
+            if v[4] < -0.20 {
+                down += 1;
+                if i < 30 {
+                    eprintln!("아래를 보는 면: 법선 {:?}", &v[3..6]);
+                }
+            }
+        }
+        // 아래를 보는 면은 처마 단면뿐이어야 한다(전체 정점의 1/3 미만).
+        assert!(down * 3 < m.len(), "지붕 법선이 아래를 본다: {down}/{}", m.len());
     }
 
     #[test]

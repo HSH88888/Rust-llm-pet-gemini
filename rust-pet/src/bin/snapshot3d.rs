@@ -10,7 +10,7 @@ use rust_pet::gles::{fog_mix, light_view_proj, shade_color, sun_dir};
 use rust_pet::scene::{self, Camera, FLOATS_PER_VERTEX};
 use rust_pet::world::World;
 
-const SHADOW: usize = 512;
+const SHADOW: usize = 1024;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -38,7 +38,21 @@ fn main() {
     }
 
     let mut mesh = scene::static_mesh();
+    let house_shot = std::env::var("HOUSE_SHOT").is_ok();
     let robot_shot = std::env::var("ROBOT_SHOT").is_ok();
+    if house_shot {
+        let tier: u8 = std::env::var("HOUSE_TIER")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        let mut r = scene::Mesh::new();
+        // 정면(yawf = -angle)이 +x 를 보게 — 카메라가 +x 쪽에서 본다.
+        scene::house(&mut r, 0.0, 0.0, -std::f32::consts::FRAC_PI_2, tier);
+        mesh = r;
+        cam.target = [0.0, 1.25, 0.0];
+        cam.dist = 5.5;
+        cam.pitch = 0.22;
+    }
     if robot_shot {
         // 로봇 한 마리만 크게 — 표정·가슴 LED·안테나를 눈으로 확인한다.
         let state_id: u16 = std::env::var("ROBOT_STATE")
@@ -234,7 +248,11 @@ fn shadow_at(buf: &[f32], light_vp: &[f32; 16], p: [f32; 3], n: [f32; 3], sun: &
     }
     let bias = 0.0004;
     let mut sum = 0.0;
-    for (dx, dy) in [(-0.5f32, -0.5f32), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
+    for (dx, dy) in [
+        (-1.0f32, -1.0f32), (0.0, -1.0), (1.0, -1.0),
+        (-1.0, 0.0), (0.0, 0.0), (1.0, 0.0),
+        (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0),
+    ] {
         // 그림자 맵은 화면처럼 위가 0행 — 샘플 좌표(v)는 아래가 0 이라 뒤집는다.
         let sx = ((x + dx * texel) * SHADOW as f32) as isize;
         let sy = ((1.0 - y - dy * texel) * SHADOW as f32) as isize;
@@ -247,7 +265,7 @@ fn shadow_at(buf: &[f32], light_vp: &[f32; 16], p: [f32; 3], n: [f32; 3], sun: &
             sum += 1.0;
         }
     }
-    sum * 0.25
+    sum / 9.0
 }
 
 /// 삼각형 하나를 화면 좌표로 — 실패하면 false.

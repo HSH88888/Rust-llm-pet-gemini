@@ -1,10 +1,10 @@
-//! 안드로이드 OpenGL ES 3.0 렌더러 `v2.1.0` — **외부 크레이트 0개**로 `libGLESv2.so` 의 C 함수를
+//! 안드로이드 OpenGL ES 3.0 렌더러 `v2.2.0` — **외부 크레이트 0개**로 `libGLESv2.so` 의 C 함수를
 //! 직접 선언해 쓴다. 화면(`GLSurfaceView`)의 GL 스레드에서 매 프레임 [`frame`] 이 불린다.
 //!
 //! * 정적 매시(마을·트랙·놀이공원)는 처음 한 번 GPU 에 올리고,
 //! * 동적 매시(로봇·자동차·집·놀이기구)는 매 프레임 새로 만들어 `glBufferSubData` 로 갈아 끼운다.
-//! * **두 패스**: 태양 시점의 깊이 텍스처(그림자 맵 1536²)를 먼저 채운 뒤, 메인 패스에서
-//!   태양광 + 하늘/땅 반구광 + 반사광 하이라이트 + 그림자(PCF 2×2)로 그린다.
+//! * **두 패스**: 태양 시점의 깊이 텍스처(그림자 맵 2048²)를 먼저 채운 뒤, 메인 패스에서
+//!   태양광 + 하늘/땅 반구광 + 반사광 하이라이트 + 그림자(PCF 3×3)로 그린다.
 //! * 색은 저자 색(sRGB) → 제곱(선형화) → 조명 → 제곱근(파스텔 톤) — 화사하고 부드럽다.
 //!
 //! PC 에서는 GL 호출이 빈 함수로 바뀌어 카메라·투영·조명 수학만 시험할 수 있다.
@@ -66,7 +66,7 @@ pub const SKY_AMBIENT: [f32; 3] = [0.42, 0.50, 0.62];
 /// 땅 반사광(아래에서 올라오는 빛) — 따뜻하다
 pub const GROUND_AMBIENT: [f32; 3] = [0.38, 0.34, 0.28];
 /// 반구광의 전체 세기
-pub const AMBIENT: f32 = 0.55;
+pub const AMBIENT: f32 = 0.50;
 /// 반사광 하이라이트 세기
 pub const SPECULAR: f32 = 0.16;
 /// 밝기 보정 — 0.5 면 제곱근(파스텔), 1.0 이면 보정 없음.
@@ -75,11 +75,12 @@ pub const GAMMA_POW: f32 = 0.5;
 pub const FOG_START: f32 = 240.0;
 pub const FOG_K: f32 = 0.0022;
 
-/// 그림자 맵 한 변(픽셀).
-pub const SHADOW_SIZE: i32 = 1536;
+/// 그림자 맵 한 변(픽셀) — 2048 이면 마을이 가까울 때 텍셀 3cm 대로 또렷하다.
+pub const SHADOW_SIZE: i32 = 2048;
 /// 태양 시점으로 장면을 담는 거리 — 그림자 맵의 절반 폭(월드 단위)을 카메라 거리에 맞춘다.
+/// 너무 넓으면 텍셀이 커져 그림자 가장자리가 계단처럼 뭉개지므로 화면에 보이는 만큼만 담는다.
 pub fn shadow_half_extent(dist: f32) -> f32 {
-    (34.0 + dist * 0.55).clamp(40.0, 170.0)
+    (16.0 + dist * 0.30).clamp(24.0, 110.0)
 }
 
 fn v3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -119,7 +120,7 @@ pub fn shade_color(albedo: [f32; 3], normal: [f32; 3], shadow: f32) -> [f32; 3] 
     // 반구광 — 위를 보면 하늘색, 아래를 보면 땅색
     let hemi = mix3(GROUND_AMBIENT, SKY_AMBIENT, 0.5 + 0.5 * n[1]);
     let ambient = v3m(hemi, AMBIENT);
-    let sun_light = v3m(SUN_COLOR, SUN_STRENGTH * (0.30 + 0.70 * ndl));
+    let sun_light = v3m(SUN_COLOR, SUN_STRENGTH * (0.16 + 0.84 * ndl));
     let light = v3(ambient, sun_light);
     let lin = v3mul(v3mul(albedo, albedo), light);
     [
@@ -382,13 +383,19 @@ float sunlight(vec3 wp, vec3 n) {{
     vec4 lp = uLightVp * vec4(p, 1.0);
     vec3 q = lp.xyz / max(lp.w, 1e-4) * 0.5 + 0.5;
     if (q.x < 0.001 || q.x > 0.999 || q.y < 0.001 || q.y > 0.999 || q.z > 1.0) return 1.0;
-    float bias = 0.0004;
+    float bias = 0.00035;
     float sum = 0.0;
-    sum += step(q.z - bias, texture(uShadow, q.xy + vec2(-0.5, -0.5) * uShadowTexel).r);
-    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 0.5, -0.5) * uShadowTexel).r);
-    sum += step(q.z - bias, texture(uShadow, q.xy + vec2(-0.5,  0.5) * uShadowTexel).r);
-    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 0.5,  0.5) * uShadowTexel).r);
-    return sum * 0.25;
+    // 3×3 PCF — 계단처럼 뭉개지지 않고 가장자리가 부드럽다.
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2(-1.0, -1.0) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 0.0, -1.0) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 1.0, -1.0) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2(-1.0,  0.0) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 0.0,  0.0) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 1.0,  0.0) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2(-1.0,  1.0) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 0.0,  1.0) * uShadowTexel).r);
+    sum += step(q.z - bias, texture(uShadow, q.xy + vec2( 1.0,  1.0) * uShadowTexel).r);
+    return sum / 9.0;
 }}
 
 void main() {{
@@ -397,7 +404,7 @@ void main() {{
     float sh = sunlight(vWorld, n);
     float ndl = max(dot(n, sun), 0.0) * sh;
     vec3 hemi = mix(uGroundAmb, uSkyAmb, 0.5 + 0.5 * n.y);
-    vec3 light = hemi * {ambient:.6} + uSun * {strength:.6} * (0.30 + 0.70 * ndl);
+    vec3 light = hemi * {ambient:.6} + uSun * {strength:.6} * (0.16 + 0.84 * ndl);
     // 저자 색을 제곱해 선형으로 — 마지막에 제곱근으로 되돌린다.
     vec3 albedo = vColor * vColor;
     vec3 c = albedo * light;
@@ -488,6 +495,12 @@ struct Renderer {
     dyn_capacity: usize,
     /// 매 프레임 비워 다시 채우는 동적 매시 — 힙 할당을 되풀이하지 않는다.
     dyn_mesh: Mesh,
+    /// 집·차고 차처럼 **가끔만** 바뀌는 매시 — 서명이 달라질 때만 다시 올린다.
+    slow_vbo: u32,
+    slow_capacity: usize,
+    slow_mesh: Mesh,
+    slow_count: i32,
+    slow_key: u64,
     shadow_fbo: u32,
     shadow_tex: u32,
     shadow_size: i32,
@@ -610,36 +623,46 @@ fn bind_attribs() {
 }
 
 /// 그림자 맵(깊이 텍스처 + FBO)을 만든다. 실패하면 `shadow_ok=false` — 그림자 없이 그린다.
+///
+/// 2048² 가 메모리·드라이버 한계로 FBO 를 못 만들면 1536², 1024² 로 낮춰 다시 시도한다
+/// (예전 기기에서도 그림자는 남는다).
 fn make_shadow_map(r: &mut Renderer) {
-    r.shadow_size = SHADOW_SIZE;
-    r.shadow_ok = false;
-    unsafe {
-        sys::glGenTextures(1, &mut r.shadow_tex);
-        sys::glActiveTexture(GL_TEXTURE0);
-        sys::glBindTexture(GL_TEXTURE_2D, r.shadow_tex);
-        sys::glTexImage2D(
-            GL_TEXTURE_2D,
-            0,
-            GL_DEPTH_COMPONENT24,
-            r.shadow_size,
-            r.shadow_size,
-            0,
-            GL_DEPTH_COMPONENT,
-            GL_UNSIGNED_INT,
-            std::ptr::null(),
-        );
-        sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
-        sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
-        sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE as i32);
-        sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE as i32);
-        sys::glGenFramebuffers(1, &mut r.shadow_fbo);
-        sys::glBindFramebuffer(GL_FRAMEBUFFER, r.shadow_fbo);
-        sys::glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, r.shadow_tex, 0);
-        let none = [GL_NONE];
-        sys::glDrawBuffers(1, none.as_ptr());
-        let status = sys::glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        sys::glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        r.shadow_ok = status == GL_FRAMEBUFFER_COMPLETE;
+    for size in [SHADOW_SIZE, 1536, 1024] {
+        r.shadow_size = size;
+        r.shadow_ok = false;
+        unsafe {
+            sys::glGenTextures(1, &mut r.shadow_tex);
+            sys::glActiveTexture(GL_TEXTURE0);
+            sys::glBindTexture(GL_TEXTURE_2D, r.shadow_tex);
+            sys::glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_DEPTH_COMPONENT24,
+                r.shadow_size,
+                r.shadow_size,
+                0,
+                GL_DEPTH_COMPONENT,
+                GL_UNSIGNED_INT,
+                std::ptr::null(),
+            );
+            sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
+            sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
+            sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE as i32);
+            sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE as i32);
+            if r.shadow_fbo == 0 {
+                sys::glGenFramebuffers(1, &mut r.shadow_fbo);
+            }
+            sys::glBindFramebuffer(GL_FRAMEBUFFER, r.shadow_fbo);
+            sys::glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, r.shadow_tex, 0);
+            let none = [GL_NONE];
+            sys::glDrawBuffers(1, none.as_ptr());
+            let status = sys::glCheckFramebufferStatus(GL_FRAMEBUFFER);
+            sys::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            r.shadow_ok = status == GL_FRAMEBUFFER_COMPLETE;
+        }
+        if r.shadow_ok {
+            return;
+        }
     }
 }
 
@@ -722,6 +745,11 @@ pub fn frame(w: &World, width: i32, height: i32) {
                 dyn_vbo: 0,
                 dyn_capacity: 0,
                 dyn_mesh: Mesh::new(),
+                slow_vbo: 0,
+                slow_capacity: 0,
+                slow_mesh: Mesh::new(),
+                slow_count: 0,
+                slow_key: 0,
                 shadow_fbo: 0,
                 shadow_tex: 0,
                 shadow_size: 0,
@@ -747,6 +775,11 @@ pub fn frame(w: &World, width: i32, height: i32) {
             dyn_vbo: 0,
             dyn_capacity: 0,
             dyn_mesh: Mesh::new(),
+            slow_vbo: 0,
+            slow_capacity: 0,
+            slow_mesh: Mesh::new(),
+            slow_count: 0,
+            slow_key: 0,
             shadow_fbo: 0,
             shadow_tex: 0,
             shadow_size: 0,
@@ -789,6 +822,16 @@ pub fn frame(w: &World, width: i32, height: i32) {
     let dyn_count = r.dyn_mesh.len() as i32;
     upload_dynamic(&mut r.dyn_vbo, &mut r.dyn_capacity, &r.dyn_mesh);
 
+    // 집·차고 차 — 단계가 바뀔 때만 다시 만들어 올린다(매 프레임 업로드 절약).
+    let key = scene::scenery_signature(w);
+    if key != r.slow_key || r.slow_count == 0 {
+        scene::scenery_mesh_into(w, &mut r.slow_mesh);
+        upload_dynamic(&mut r.slow_vbo, &mut r.slow_capacity, &r.slow_mesh);
+        r.slow_count = r.slow_mesh.len() as i32;
+        r.slow_key = key;
+    }
+    let slow_count = r.slow_count;
+
     unsafe {
         // ---- 1) 그림자 패스 — 태양 시점에서 깊이만 채운다.
         if r.shadow_ok {
@@ -805,6 +848,11 @@ pub fn frame(w: &World, width: i32, height: i32) {
                 sys::glBindBuffer(GL_ARRAY_BUFFER, r.static_vbo);
                 bind_attribs();
                 sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
+                if slow_count > 0 {
+                    sys::glBindBuffer(GL_ARRAY_BUFFER, r.slow_vbo);
+                    bind_attribs();
+                    sys::glDrawArrays(GL_TRIANGLES, 0, slow_count);
+                }
                 sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
                 bind_attribs();
                 sys::glDrawArrays(GL_TRIANGLES, 0, dyn_count);
@@ -879,6 +927,12 @@ pub fn frame(w: &World, width: i32, height: i32) {
         sys::glBindBuffer(GL_ARRAY_BUFFER, r.static_vbo);
         bind_attribs();
         sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
+
+        if slow_count > 0 {
+            sys::glBindBuffer(GL_ARRAY_BUFFER, r.slow_vbo);
+            bind_attribs();
+            sys::glDrawArrays(GL_TRIANGLES, 0, slow_count);
+        }
 
         sys::glBindBuffer(GL_ARRAY_BUFFER, r.dyn_vbo);
         bind_attribs();

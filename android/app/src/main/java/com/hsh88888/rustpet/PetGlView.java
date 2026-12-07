@@ -4,7 +4,6 @@ import android.content.Context;
 import android.opengl.GLSurfaceView;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
@@ -16,14 +15,16 @@ import javax.microedition.khronos.opengles.GL10;
  * 러스트 렌더러를 부르고(세계 틱도 그 안에서 실제 경과 시간으로 돈다), 손짓은 이렇게 넘긴다.</p>
  *
  * <ul>
- *   <li>한 손가락 끌기 = 마을 돌리기(회전·기울기)</li>
- *   <li>두 손가락 끌기 = 지도 위를 평행 이동(팬) — 두 손가락 중점의 움직임</li>
- *   <li>두 손가락 벌리기/오므리기 = 확대·축소(핀치, 6~260)</li>
+ *   <li><b>한 손가락 끌기</b> = 마을 돌리기(회전·기울기) — {@code nativeGlesOrbit(dx, dy)}</li>
+ *   <li><b>두 손가락 끌기</b> = 지도 위를 1:1 로 평행 이동 — 중점 이동 {@code nativeGlesPan(dx, dy)}</li>
+ *   <li><b>두 손가락 벌리기/오므리기</b> = 확대·축소(6~260) — 거리 비율 {@code nativeGlesZoom(scale)}</li>
+ *   <li><b>두 손가락 비틀기</b> = 지도 회전 — 각도 변화 {@code nativeGlesOrbit(twist, 0)}</li>
  *   <li>한 번 탭 = 로봇 고르기(레이캐스트)</li>
  * </ul>
  *
- * <p>화면 위 UI 는 {@link PetHud} 가 안드로이드 View 로 얹고, 이름표·말풍선은 매 프레임
- * 러스트가 돌려주는 좌표로 따라간다.</p>
+ * <p>두 손가락은 (p0, p1) 두 포인터를 직접 추적한다 — 중점·거리·각도를 각각 재서
+ * 지도 앱처럼 이동·확대·회전을 동시에 한다. 손가락이 떨어질 때는 남은 손가락 위치로
+ * 기준을 다시 잡아 화면이 튀거나 잠기지 않게 한다.</p>
  */
 public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
@@ -35,21 +36,30 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
         void onScreenTap();
     }
 
+    private static final float TWIST_PX_PER_RAD = 143f;
+    private static final double HALF_PI = Math.PI * 0.5;
+
     private long handle;
     private Listener listener;
     private final GestureDetector tapDetector;
-    private final ScaleGestureDetector scaleDetector;
+
     private float lastX;
     private float lastY;
-    private float focusX;
-    private float focusY;
-    private boolean focusReady;
     private boolean dragging;
     private boolean multiTouch;
     private float downX;
     private float downY;
     private long downAt;
     private static final float DRAG_SLOP = 8f;
+
+    // ---- 두 손가락 추적
+    private int id0 = -1;
+    private int id1 = -1;
+    private boolean tracking;
+    private float lastMx;
+    private float lastMy;
+    private float lastDist;
+    private float lastAngle;
 
     public PetGlView(Context context) {
         super(context);
@@ -68,19 +78,6 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
                     int id = NativePet.nativeGlesPick(handle, e.getX(), e.getY());
                     listener.onPick(id);
                 }
-                return true;
-            }
-        });
-        scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            @Override
-            public boolean onScale(ScaleGestureDetector d) {
-                if (NativePet.isLoaded()) NativePet.nativeGlesZoom(d.getScaleFactor());
-                return true;
-            }
-
-            @Override
-            public boolean onScaleBegin(ScaleGestureDetector d) {
-                multiTouch = true;
                 return true;
             }
         });
@@ -112,29 +109,87 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
         NativePet.nativeGlesFrame(handle, getWidth(), getHeight());
     }
 
-    // ------------------------------------------------------------ 손짓
+    // ------------------------------------------------------------ 두 손가락
 
-    /** 두 손가락(또는 그 이상)의 중점 — 팬은 이 점의 움직임을 따른다. */
-    private void readFocus(MotionEvent e) {
+    private static int indexOf(MotionEvent e, int pointerId) {
+        for (int i = 0; i < e.getPointerCount(); i++) {
+            if (e.getPointerId(i) == pointerId) return i;
+        }
+        return -1;
+    }
+
+    /** 지금 화면에 있는 첫 두 손가락으로 기준(중점·거리·각도)을 다시 잡는다. */
+    private void beginTwo(MotionEvent e) {
         int n = e.getPointerCount();
-        if (n <= 0) {
-            focusReady = false;
+        if (n < 2) {
+            tracking = false;
             return;
         }
-        float sx = 0f;
-        float sy = 0f;
-        for (int i = 0; i < n; i++) {
-            sx += e.getX(i);
-            sy += e.getY(i);
+        id0 = e.getPointerId(0);
+        id1 = e.getPointerId(1);
+        float x0 = e.getX(0);
+        float y0 = e.getY(0);
+        float x1 = e.getX(1);
+        float y1 = e.getY(1);
+        lastMx = (x0 + x1) * 0.5f;
+        lastMy = (y0 + y1) * 0.5f;
+        lastDist = (float) Math.hypot(x1 - x0, y1 - y0);
+        lastAngle = (float) Math.atan2(y1 - y0, x1 - x0);
+        tracking = true;
+    }
+
+    /**
+     * 두 손가락의 중점 이동(지도 이동)·거리 비율(확대)·각도 변화(지도 회전)를 한 번에 넘긴다.
+     * 추적하던 손가락이 떨어졌으면 남은 손가락으로 다시 잡는다.
+     */
+    private void moveTwo(MotionEvent e) {
+        int i0 = indexOf(e, id0);
+        int i1 = indexOf(e, id1);
+        if (i0 < 0 || i1 < 0) {
+            beginTwo(e);
+            return;
         }
-        focusX = sx / n;
-        focusY = sy / n;
-        focusReady = true;
+        float x0 = e.getX(i0);
+        float y0 = e.getY(i0);
+        float x1 = e.getX(i1);
+        float y1 = e.getY(i1);
+        float mx = (x0 + x1) * 0.5f;
+        float my = (y0 + y1) * 0.5f;
+        float dist = (float) Math.hypot(x1 - x0, y1 - y0);
+        float angle = (float) Math.atan2(y1 - y0, x1 - x0);
+        float dx = mx - lastMx;
+        float dy = my - lastMy;
+        if (!NativePet.isLoaded()) {
+            lastMx = mx;
+            lastMy = my;
+            lastDist = dist;
+            lastAngle = angle;
+            return;
+        }
+        // 1) 중점 이동 → 지도가 손가락을 따라 1:1 로 흐른다.
+        if (Math.abs(dx) > 0.01f || Math.abs(dy) > 0.01f) {
+            NativePet.nativeGlesPan(dx, dy);
+        }
+        // 2) 거리 비율 → 확대/축소
+        if (lastDist > 1f && dist > 1f) {
+            float scale = dist / lastDist;
+            if (Math.abs(scale - 1f) > 0.0015f) NativePet.nativeGlesZoom(scale);
+        }
+        // 3) 각도 변화 → 지도 회전(비틀기). 라디안을 화면 px 로 환산해 넘긴다.
+        float da = angle - lastAngle;
+        while (da > HALF_PI * 2) da -= (float) (Math.PI * 2);
+        while (da < -HALF_PI * 2) da += (float) (Math.PI * 2);
+        if (Math.abs(da) > 0.0015f && Math.abs(da) < 0.7f) {
+            NativePet.nativeGlesOrbit(da * TWIST_PX_PER_RAD, 0);
+        }
+        lastMx = mx;
+        lastMy = my;
+        lastDist = dist;
+        lastAngle = angle;
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        scaleDetector.onTouchEvent(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = lastX = e.getX();
@@ -142,41 +197,63 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
                 downAt = System.currentTimeMillis();
                 dragging = false;
                 multiTouch = false;
-                focusReady = false;
+                tracking = false;
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 multiTouch = true;
                 dragging = false;
-                readFocus(e);
+                beginTwo(e);
                 break;
-            case MotionEvent.ACTION_POINTER_UP:
-                // 손가락 하나가 떨어지면 중점이 튀지 않게 다시 잡는다.
-                multiTouch = e.getPointerCount() > 2;
-                readFocus(e);
+            case MotionEvent.ACTION_POINTER_UP: {
+                // 떨어진 손가락을 뺀 나머지로 기준을 다시 잡는다 — 좌표가 튀지 않게.
+                int gone = e.getActionIndex();
+                int remain = -1;
+                for (int i = 0; i < e.getPointerCount(); i++) {
+                    if (i != gone) {
+                        remain = i;
+                        break;
+                    }
+                }
+                if (remain >= 0) {
+                    lastX = e.getX(remain);
+                    lastY = e.getY(remain);
+                    downX = lastX;
+                    downY = lastY;
+                }
+                dragging = false;
+                if (e.getPointerCount() - 1 >= 2) {
+                    beginTwo(e);
+                    multiTouch = true;
+                } else {
+                    tracking = false;
+                    multiTouch = false;
+                }
                 break;
+            }
             case MotionEvent.ACTION_MOVE:
                 if (e.getPointerCount() > 1) {
                     multiTouch = true;
-                    if (focusReady && NativePet.isLoaded()) {
-                        float px = focusX;
-                        float py = focusY;
-                        readFocus(e);
-                        // 두 손가락 중점이 움직인 만큼 지도가 따라온다.
-                        NativePet.nativeGlesPan(focusX - px, focusY - py);
+                    if (!tracking) {
+                        beginTwo(e);
                     } else {
-                        readFocus(e);
+                        moveTwo(e);
                     }
                     break;
                 }
                 if (multiTouch) break;
-                float dx = e.getX() - lastX;
-                float dy = e.getY() - lastY;
-                lastX = e.getX();
-                lastY = e.getY();
-                if (Math.abs(e.getX() - downX) > DRAG_SLOP || Math.abs(e.getY() - downY) > DRAG_SLOP) {
-                    dragging = true;
+                if (e.getPointerCount() == 1) {
+                    float cxp = e.getX();
+                    float cyp = e.getY();
+                    float dx = cxp - lastX;
+                    float dy = cyp - lastY;
+                    lastX = cxp;
+                    lastY = cyp;
+                    if (!dragging
+                            && (Math.abs(cxp - downX) > DRAG_SLOP || Math.abs(cyp - downY) > DRAG_SLOP)) {
+                        dragging = true;
+                    }
+                    if (dragging && NativePet.isLoaded()) NativePet.nativeGlesOrbit(dx, dy);
                 }
-                if (dragging && NativePet.isLoaded()) NativePet.nativeGlesOrbit(dx, dy);
                 break;
             case MotionEvent.ACTION_UP:
                 long held = System.currentTimeMillis() - downAt;
@@ -186,12 +263,12 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
                 }
                 dragging = false;
                 multiTouch = false;
-                focusReady = false;
+                tracking = false;
                 break;
             case MotionEvent.ACTION_CANCEL:
                 dragging = false;
                 multiTouch = false;
-                focusReady = false;
+                tracking = false;
                 break;
             default:
                 break;

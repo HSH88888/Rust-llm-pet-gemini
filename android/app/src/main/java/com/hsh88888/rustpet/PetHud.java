@@ -132,25 +132,39 @@ public class PetHud {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(dp(10), dp(10), dp(10), 0);
 
+        // 상단 왼쪽 칩은 **한 줄 콤팩트 알약** — 폭을 제한하고 넘치면 말줄임표.
+        // 그래야 오른쪽 아이콘 6개가 화면 밖으로 밀리지 않는다.
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int iconSize = Math.min(dp(32), Math.round(screenW * 0.077f));
+        int iconGap = Math.max(dp(3), Math.round(screenW * 0.008f));
+        int iconsW = iconSize * 6 + iconGap * 5;
+        int chipMax = Math.max(dp(74), screenW - iconsW - dp(34));
+
         chip = new LinearLayout(ctx);
-        chip.setOrientation(LinearLayout.VERTICAL);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
         chip.setGravity(Gravity.CENTER_VERTICAL);
-        chip.setPadding(dp(14), dp(7), dp(16), dp(7));
-        chip.setBackground(pill(0xF2FFFFFF, dp(18)));
+        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        chip.setBackground(pill(0xF2FFFFFF, dp(16)));
         chipText = new TextView(ctx);
         chipText.setTextColor(0xFF2C2733);
-        chipText.setTextSize(13f);
+        chipText.setTextSize(12f);
         chipText.setTypeface(Typeface.DEFAULT_BOLD);
-        chipText.setText("러스트 펫 Gemini");
+        chipText.setSingleLine(true);
+        chipText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        chipText.setMaxWidth(chipMax - dp(24));
+        chipText.setText("러스트 펫 · 마을");
         chip.addView(chipText);
         chromeText = new TextView(ctx);
         chromeText.setTextColor(0xFF6C6577);
-        chromeText.setTextSize(10.5f);
+        chromeText.setTextSize(9.5f);
+        chromeText.setSingleLine(true);
         chromeText.setVisibility(View.GONE);
         chip.addView(chromeText);
         chip.setOnClickListener(v -> host.onToggleService());
-        top.addView(chip, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.rightMargin = dp(6);
+        top.addView(chip, clp);
 
         View spacer = new View(ctx);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
@@ -158,12 +172,12 @@ public class PetHud {
         LinearLayout icons = new LinearLayout(ctx);
         icons.setOrientation(LinearLayout.HORIZONTAL);
         icons.setGravity(Gravity.CENTER_VERTICAL);
-        addIcon(icons, "💰", "자산", v -> togglePanel(panelAsset));
-        addIcon(icons, "📒", "장부", v -> togglePanel(panelLedger));
-        addIcon(icons, "👁", "로봇 뷰", v -> toggleEyeView());
-        addIcon(icons, "🏘", "마을 전체", v -> villageView());
-        addIcon(icons, "🚗", "차고·수리소", v -> togglePanel(panelGarage));
-        addIcon(icons, "🫥", "관찰자 모드", v -> setObserver(true));
+        addIcon(icons, "💰", "자산", iconSize, iconGap, v -> togglePanel(panelAsset));
+        addIcon(icons, "📒", "장부", iconSize, iconGap, v -> togglePanel(panelLedger));
+        addIcon(icons, "👁", "로봇 뷰", iconSize, iconGap, v -> toggleEyeView());
+        addIcon(icons, "🏘", "마을 전체", iconSize, iconGap, v -> villageView());
+        addIcon(icons, "🚗", "차고·수리소", iconSize, iconGap, v -> togglePanel(panelGarage));
+        addIcon(icons, "🫥", "관찰자 모드", iconSize, iconGap, v -> setObserver(true));
         top.addView(icons, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         topBar = top;
@@ -178,30 +192,38 @@ public class PetHud {
         bottom.setPadding(dp(8), dp(6), dp(8), dp(8));
         bottom.setBackground(pill(0xE6FFFFFF, dp(20)));
 
+        // 왼쪽 상태 라벨은 **폭을 고정**하고 한 줄로 줄인다 — 입력창이 찌그러지지 않게.
+        int whoW = Math.min(dp(96), Math.round(screenW * 0.235f));
         LinearLayout who = new LinearLayout(ctx);
         who.setOrientation(LinearLayout.VERTICAL);
-        who.setPadding(dp(8), dp(2), dp(8), dp(2));
+        who.setPadding(dp(6), dp(2), dp(6), dp(2));
         TextView whoName = new TextView(ctx);
         whoName.setTextColor(0xFF2C2733);
-        whoName.setTextSize(11.5f);
+        whoName.setTextSize(11f);
         whoName.setTypeface(Typeface.DEFAULT_BOLD);
+        whoName.setSingleLine(true);
+        whoName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        whoName.setMaxWidth(whoW - dp(12));
         whoName.setText("로봇");
         who.setTag(whoName);
         TextView whoSub = new TextView(ctx);
         whoSub.setTextColor(0xFF7B7387);
-        whoSub.setTextSize(9.5f);
+        whoSub.setTextSize(9f);
+        whoSub.setSingleLine(true);
+        whoSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        whoSub.setMaxWidth(whoW - dp(12));
         who.addView(whoName);
         who.addView(whoSub);
         who.setOnClickListener(v -> {
             hidePanels();
             showInfo();
         });
-        bottom.addView(who, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams whoLp = new LinearLayout.LayoutParams(whoW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bottom.addView(who, whoLp);
 
         input = new EditText(ctx);
         input.setHint("로봇들에게 말해 보세요...");
-        input.setTextSize(12.5f);
+        input.setTextSize(12f);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND);
@@ -263,20 +285,21 @@ public class PetHud {
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(fg);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setPadding(dp(11), dp(8), dp(11), dp(8));
+        b.setSingleLine(true);
         b.setBackground(pill(bg, dp(14)));
         return b;
     }
 
-    private void addIcon(LinearLayout row, String glyph, String desc, View.OnClickListener click) {
+    private void addIcon(LinearLayout row, String glyph, String desc, int size, int gap, View.OnClickListener click) {
         TextView b = new TextView(ctx);
         b.setText(glyph);
-        b.setTextSize(15f);
+        b.setTextSize(size <= dp(30) ? 13.5f : 15f);
         b.setGravity(Gravity.CENTER);
         b.setContentDescription(desc);
-        b.setBackground(pill(0xE6FFFFFF, dp(40)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
-        lp.leftMargin = dp(5);
+        b.setBackground(pill(0xE6FFFFFF, size));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        lp.leftMargin = gap;
         row.addView(b, lp);
         b.setOnClickListener(click);
     }
@@ -426,7 +449,7 @@ public class PetHud {
         }
         refreshBubbleText();
         startFrameSync();
-        chipText.setText("러스트 펫 Gemini · " + snapshot.pets.size() + "마리 · 24h " + (serviceOn ? "ON" : "OFF"));
+        chipText.setText("러스트 펫 · " + snapshot.pets.size() + "마리" + (serviceOn ? " · 24h" : ""));
         if (panelAsset.getVisibility() == View.VISIBLE) refreshAsset();
         if (panelLedger.getVisibility() == View.VISIBLE) refreshLedger();
         if (panelInfo.getVisibility() == View.VISIBLE) refreshInfo();
@@ -586,9 +609,9 @@ public class PetHud {
     public void setServiceOn(boolean on) {
         serviceOn = on;
         if (world != null) {
-            chipText.setText("러스트 펫 Gemini · " + world.pets.size() + "마리 · 24h " + (on ? "ON" : "OFF"));
+            chipText.setText("러스트 펫 · " + world.pets.size() + "마리" + (on ? " · 24h" : ""));
         } else {
-            chipText.setText("러스트 펫 Gemini · 24h " + (on ? "ON" : "OFF"));
+            chipText.setText("러스트 펫 · 마을" + (on ? " · 24h" : ""));
         }
     }
 

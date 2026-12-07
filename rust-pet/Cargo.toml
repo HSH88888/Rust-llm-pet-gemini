@@ -1,9 +1,9 @@
 [package]
 name = "rust-pet"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 rust-version = "1.70"
-description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 (실시간 그림자 맵 GLES 3.0·두 손가락 지도 이동·로봇 표정 LED v2.1.0, 외부 크레이트 0개)"
+description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 (월-E 로봇·클로드판 마을 디테일·2048 그림자 맵·지도식 멀티터치 GLES 3.0 v2.2.0, 외부 크레이트 0개)"
 license = "MIT"
 
 [lib]
