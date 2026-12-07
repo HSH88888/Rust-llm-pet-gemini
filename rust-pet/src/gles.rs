@@ -397,23 +397,26 @@ void main() {{
     float sh = sunlight(vWorld, n);
     float ndl = max(dot(n, sun), 0.0) * sh;
     vec3 hemi = mix(uGroundAmb, uSkyAmb, 0.5 + 0.5 * n.y);
-    vec3 light = hemi * {ambient} + uSun * {strength} * (0.30 + 0.70 * ndl);
+    vec3 light = hemi * {ambient:.6} + uSun * {strength:.6} * (0.30 + 0.70 * ndl);
     // 저자 색을 제곱해 선형으로 — 마지막에 제곱근으로 되돌린다.
     vec3 albedo = vColor * vColor;
     vec3 c = albedo * light;
     // 반사광 하이라이트
     vec3 view = normalize(uEye - vWorld);
     vec3 halfV = normalize(view + sun);
-    float spec = pow(max(dot(n, halfV), 0.0), 28.0) * sh * {specular};
+    float spec = pow(max(dot(n, halfV), 0.0), 28.0) * sh * {specular:.6};
     c += vec3(spec);
     // 발광(눈·LED·헤드라이트)은 빛을 받지 않고 스스로 빛난다.
     c = mix(c, vColor * vColor * 1.35, clamp(vGlow, 0.0, 1.0));
-    c = pow(max(c, vec3(0.0)), vec3({gamma}));
+    c = pow(max(c, vec3(0.0)), vec3({gamma:.6}));
     float d = length(vWorld - uEye);
-    float f = clamp((d - {fog_start}) * {fog_k}, 0.0, 1.0);
+    float f = clamp((d - {fog_start:.6}) * {fog_k:.6}, 0.0, 1.0);
     outColor = vec4(mix(c, uFog, f), 1.0);
 }}
 ",
+        // 반드시 `{:.6}` — `{}` 는 240.0 을 ``240``(정수 리터럴)로 찍어
+        // `float - int` 가 되고, GLSL ES 3.00(Qualcomm Adreno)은 암묵 형변환을 거부해
+        // 셰이더 컴파일이 통째로 실패한다(화면 전체가 검게 나오던 원인).
         ambient = AMBIENT,
         strength = SUN_STRENGTH,
         specular = SPECULAR,
@@ -668,6 +671,21 @@ pub fn ortho(half_w: f32, half_h: f32, near: f32, far: f32) -> [f32; 16] {
     m
 }
 
+/// 셰이더를 만들지 못했을 때의 화면 — 검은색 대신 하늘색으로 지운다.
+///
+/// 컴파일 실패로 `failed` 가 서도 사용자에게는 "하늘만 보이는 화면"이 남아,
+/// 앱이 살아 있는지·렌더러만 죽었는지 구분할 수 있다.
+fn clear_sky_fallback(width: i32, height: i32) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    unsafe {
+        sys::glViewport(0, 0, width, height);
+        sys::glClearColor(0.74, 0.88, 0.97, 1.0);
+        sys::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
+}
+
 /// 한 프레임 그리기 — GL 스레드에서만 부른다.
 pub fn frame(w: &World, width: i32, height: i32) {
     if width <= 0 || height <= 0 {
@@ -712,6 +730,8 @@ pub fn frame(w: &World, width: i32, height: i32) {
                 height,
                 failed: true,
             });
+            // 셰이더를 못 만들었어도 검은 화면으로 죽이지 않는다 — 하늘색으로 지운다.
+            clear_sky_fallback(width, height);
             return;
         };
         let depth = program(VS_DEPTH, FS_DEPTH, &["uMvp"])
@@ -743,6 +763,8 @@ pub fn frame(w: &World, width: i32, height: i32) {
     }
     let r = guard.as_mut().unwrap();
     if r.failed {
+        // 셰이더를 못 만들었어도 검은 화면으로 죽이지 않는다 — 하늘색으로 지운다.
+        clear_sky_fallback(width, height);
         return;
     }
     r.width = width;
@@ -803,6 +825,9 @@ pub fn frame(w: &World, width: i32, height: i32) {
             for a in 0..4 {
                 sys::glDisableVertexAttribArray(a);
             }
+            // 정점 버퍼 없이 gl_VertexID 로만 그린다 — Adreno 는 배열 버퍼를 묶어 두지
+            // 않으면 그리기를 거부할 수 있어 0 을 명시적으로 묶는다.
+            sys::glBindBuffer(GL_ARRAY_BUFFER, 0);
             sys::glUseProgram(r.sky.id);
             sys::glUniform3f(r.sky.loc(0), sky_top[0], sky_top[1], sky_top[2]);
             sys::glUniform3f(r.sky.loc(1), sky_horizon[0], sky_horizon[1], sky_horizon[2]);
@@ -810,6 +835,7 @@ pub fn frame(w: &World, width: i32, height: i32) {
             sys::glDrawArrays(GL_TRIANGLES, 0, 3);
             sys::glDepthMask(1);
             sys::glEnable(GL_DEPTH_TEST);
+            sys::glBindBuffer(GL_ARRAY_BUFFER, 0);
         }
 
         sys::glUseProgram(r.main.id);
@@ -1045,6 +1071,92 @@ mod tests {
             assert!(!src.contains("{{"), "format! 이스케이프가 남았다:\n{src}");
         }
         std::fs::write("/workspace/scratch/frag_dump.glsl", fragment_source()).ok();
+    }
+
+    #[test]
+    fn the_fragment_shader_keeps_its_floats_floating() {
+        // S25(Adreno) 검은 화면의 원인 — `format!` 가 240.0 을 `240` 으로 찍어
+        // `float - int` 가 되면 GLSL ES 3.00 이 컴파일을 거부한다.
+        // 셰이더 본문에 소수점 없는 단독 숫자 리터럴이 하나도 없어야 한다.
+        let src = fragment_source();
+        let body: String = src
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("#version"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let bare = bare_integer_literals(&body);
+        assert!(
+            bare.is_empty(),
+            "GLSL ES 3.00 은 float-int 암묵 변환을 보장하지 않는다 — 소수점 없는 리터럴 {bare:?}\n{src}"
+        );
+        // 본문을 되짚어 확인 — `d - 240` 같은 형태가 실제로 잡힌다.
+        assert_eq!(bare_integer_literals("float f = clamp((d - 240) * 0.0022, 0.0, 1.0);"), vec!["240".to_string()]);
+        assert!(bare_integer_literals("float a = pow(0.5, 2.0) * 1e-4; vec2 b = vec2(-0.5, 0.5);").is_empty());
+    }
+
+    #[test]
+    fn the_lighting_constants_reach_the_shader_with_a_decimal_point() {
+        let src = fragment_source();
+        // 셰이더가 쓰는 값은 이 상수들뿐 — 전부 `x.xxxxxx` 로 찍혀야 한다.
+        for v in [AMBIENT, SUN_STRENGTH, SPECULAR, GAMMA_POW, FOG_START, FOG_K] {
+            let want = format!("{v:.6}");
+            assert!(want.contains('.'), "{want} 에 소수점이 없다");
+            assert!(src.contains(&want), "{want} 가 셰이더에 그대로 없다:\n{src}");
+        }
+        // 안개 시작은 월드 단위 240 — 정수로 찍히면 Adreno 에서 컴파일이 깨진다.
+        assert_eq!(format!("{FOG_START:.6}"), "240.000000");
+        assert!(src.contains("(d - 240.000000) * 0.002200"));
+        assert!(!src.contains("(d - 240)"), "정수 리터럴이 남았다:\n{src}");
+    }
+
+    /// 셰이더 본문의 소수점 없는 숫자 리터럴(주석·`#version` 은 뺀다).
+    fn bare_integer_literals(src: &str) -> Vec<String> {
+        let c: Vec<char> = src.chars().collect();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < c.len() {
+            // 주석은 리터럴이 아니다 — 건너뛴다(2×2 같은 설명 속 숫자).
+            if c[i] == '/' && i + 1 < c.len() && c[i + 1] == '/' {
+                while i < c.len() && c[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if c[i] == '/' && i + 1 < c.len() && c[i + 1] == '*' {
+                i += 2;
+                while i + 1 < c.len() && !(c[i] == '*' && c[i + 1] == '/') {
+                    i += 1;
+                }
+                i = (i + 2).min(c.len());
+                continue;
+            }
+            if !c[i].is_ascii_digit() {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < c.len() && (c[i].is_ascii_alphanumeric() || c[i] == '.') {
+                i += 1;
+            }
+            // 지수 표기의 부호(1e-4)는 같은 수의 일부로 본다.
+            if i < c.len() && (c[i] == '+' || c[i] == '-') && (c[i - 1] == 'e' || c[i - 1] == 'E') {
+                i += 1;
+                while i < c.len() && (c[i].is_ascii_alphanumeric() || c[i] == '.') {
+                    i += 1;
+                }
+            }
+            let tok: String = c[start..i].iter().collect();
+            // 식별자(u2·gl_1 등)나 주석 속 숫자는 리터럴이 아니다.
+            let prev = if start > 0 { c[start - 1] } else { ' ' };
+            if prev.is_ascii_alphanumeric() || prev == '_' || prev == '.' {
+                continue;
+            }
+            let is_float = tok.contains('.') || tok.contains('e') || tok.contains('E');
+            if !is_float {
+                out.push(tok);
+            }
+        }
+        out
     }
 
     #[test]
