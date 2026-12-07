@@ -60,12 +60,13 @@ fn main() {
             .and_then(|v| v.parse().ok())
             .unwrap_or(41);
         let talking = std::env::var("ROBOT_TALK").is_ok();
+        let seated = std::env::var("ROBOT_SEATED").is_ok();
         let mut r = scene::Mesh::new();
         let mut p = w.pets[0].clone();
         p.state_id = state_id;
         p.pos = [0.0, 0.0, 0.0];
         p.yaw = 1.57;
-        scene::robot(&mut r, [0.0, 0.0, 0.0], 1.57, &p, false, 1.1, talking);
+        scene::robot(&mut r, [0.0, 0.0, 0.0], 1.57, &p, seated, 1.1, talking);
         mesh = r;
         cam.target = [0.0, 0.55, 0.0];
         cam.dist = 3.0;

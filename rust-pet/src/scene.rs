@@ -1983,7 +1983,8 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
     let led = [1.0, 0.82, 0.48];
     let f = [yaw.sin(), 0.0, -yaw.cos()];
     let r = [yaw.cos(), 0.0, yaw.sin()];
-    let lift = if seated { -0.22 } else { 0.0 };
+    // 차에 타면 궤도를 숨기고 몸을 좌석 높이까지 내린다.
+    let lift = if seated { -0.34 } else { 0.0 };
     let y0 = pos[1];
     let pulse = (clock * (2.2 + st.motion.bounce * 4.0)).sin() * 0.5 + 0.5;
     let px = |a: f32, b: f32| -> f32 { pos[0] + r[0] * a + f[0] * b };
