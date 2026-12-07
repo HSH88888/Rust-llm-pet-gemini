@@ -1270,6 +1270,8 @@ impl World {
 
         self.end_talks();
         for i in 0..self.pets.len() {
+            // 차를 타는 중인지는 이번 틱의 이동이 정한다(서 있으면 내린다).
+            self.pets[i].driving = false;
             if !self.talking(i) {
                 self.walk(i, dt);
             }
