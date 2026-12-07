@@ -1,6 +1,6 @@
 package com.hsh88888.rustpet;
 
-/** 순수 러스트 두뇌(librust_pet.so)와의 JNI 경계. */
+/** 순수 러스트 엔진(librust_pet.so)과의 JNI 경계 — 두뇌·마을·OpenGL ES 3.0 렌더러. */
 public final class NativePet {
     private static boolean loaded;
     private static String loadError = "";
@@ -30,7 +30,7 @@ public final class NativePet {
 
     public static native String nativeVersion();
 
-    /** 마을 배치(집·상가·트랙·나무…)와 가슴 LED 120상태 프레임 — 러스트가 정한다. */
+    /** 마을 배치(집·상가·서킷·놀이공원…) — 러스트가 정한다. */
     public static native String nativeScene();
 
     public static native long nativeOpen(String dir);
@@ -59,7 +59,7 @@ public final class NativePet {
 
     public static native void nativeClose(long handle);
 
-    // ---- 3D 월드(10마리) ----
+    // ---- 3D 월드
     public static native long nativeWorldOpen(String dir);
 
     public static native String nativeWorld(long handle);
@@ -78,4 +78,33 @@ public final class NativePet {
     public static native String nativeWorldReset(long handle);
 
     public static native boolean nativeWorldSave(long handle);
+
+    /** 디스크의 world_state.bin 을 다시 읽는다 — 앱·서비스가 번갈아 굴릴 때. */
+    public static native String nativeWorldReload(long handle);
+
+    // ---- OpenGL ES 3.0 렌더러(러스트가 직접 그린다)
+    /** GL 스레드에서 매 프레임. */
+    public static native void nativeGlesFrame(long handle, int width, int height);
+
+    /** GL 컨텍스트가 새로 잡혔다 — GPU 자원 재사용. */
+    public static native void nativeGlesReset();
+
+    public static native void nativeGlesSize(int width, int height);
+
+    public static native void nativeGlesOrbit(float dx, float dy);
+
+    public static native void nativeGlesZoom(float scale);
+
+    public static native void nativeGlesHome();
+
+    /** 로봇 눈높이(1인칭) — -1 이면 마을 시점. */
+    public static native void nativeGlesEye(int petIndex);
+
+    public static native int nativeGlesEyePet();
+
+    /** 화면 좌표 → 로봇 id(없으면 -1). */
+    public static native int nativeGlesPick(long handle, float x, float y);
+
+    /** 월드 좌표 → 화면 px — "x,y" 또는 "". */
+    public static native String nativeGlesProject(long handle, float x, float y, float z);
 }

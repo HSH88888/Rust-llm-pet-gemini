@@ -1,6 +1,7 @@
-//! 마을 경제 `v1.4.2` — 지갑(보유 금액·예금·대출·집 10단계·장비·가구·전적), 1:1 트랙 내기와
-//! 응원 배당 정산, 상가 6곳의 구매 판단, 협동조합 공장의 순환 정산·배당, 마을 은행의 예금·대출,
-//! 알바, 거래 장부.
+//! 마을 경제 `v2.0.0` — 지갑(보유 금액·예금·대출·집 10단계·로봇 부품·자동차·장비·가구·전적),
+//! **맨몸 달리기(타원)** 와 **자동차 1:1 레이싱(S자 서킷)** 두 종류의 내기와 응원 배당 정산,
+//! 상가 6곳의 구매 판단, 차고의 자동차 구매·수리소의 부품/차량 튜닝, 놀이공원 입장,
+//! 협동조합 공장의 순환 정산·배당, 마을 은행의 예금·대출, 알바, 거래 장부.
 //!
 //! 이 모듈은 **순수 계산만** 한다(좌표 이동·생활 틱은 `world.rs`, 좌표는 `layout.rs`).
 //! 그래야 돈이 새거나 사라지지 않는지를 단위 테스트로 바로 확인할 수 있다.
@@ -15,7 +16,11 @@
 //!   준다. 모두 바닥일 때만 마을 지원금이 나온다(장부에 따로 남는다).
 //! * 경주 속도는 출발 순간 고정되지 않는다 — **체력**이 떨어지고 **막판 스퍼트**가 터져 역전이 난다.
 
-pub use crate::layout::{start_point, track_point, track_yaw, LAP_LENGTH};
+pub use crate::layout::{
+    car_lap_length, car_referee_post, car_stand_point, car_start_point, car_track_point, car_yaw,
+    circuit_curvature, referee_post, stand_point, start_point, track_point, track_yaw, CAR_LAPS,
+    CAR_LAP_LENGTH, LAP_LENGTH,
+};
 
 /// 마을 로봇 한 마리의 시작 자본 — 1,000만 원.
 pub const START_MONEY: i64 = 10_000_000;
@@ -58,13 +63,13 @@ pub const LOAN_MAX: i64 = 8_000_000;
 pub const HOUSE_NAMES: [&str; 10] = [
     "텐트",
     "오두막",
-    "원룸",
-    "단층집",
-    "2층집",
-    "테라스집",
-    "정원집",
-    "복층빌라",
-    "저택",
+    "연립주택",
+    "타운하우스",
+    "단독주택",
+    "2층 주택",
+    "테라스 하우스",
+    "정원 저택",
+    "별장",
     "스마트 타워",
 ];
 /// 집을 다음 단계로 올리는 값 — `HOUSE_COST[i]` 는 i단계 집을 가진 로봇이 다음 단계로 가는 값.
@@ -80,6 +85,50 @@ pub const HOUSE_COST: [i64; 10] = [
     14_000_000,
     22_000_000,
 ];
+
+// ---------------------------------------------------------------- 로봇 부품 · 자동차
+
+/// 로봇 몸 부품(달리기용 발·관절·모터) 등급 이름 — 0 기본, 4 레이싱 다리.
+pub const PART_NAMES: [&str; 5] = ["기본 관절", "강화 발", "스프링 다리", "터보 관절", "레이싱 다리"];
+/// 부품 값 — 다음 등급으로 가는 값.
+pub const PART_COST: [i64; 5] = [0, 350_000, 900_000, 1_800_000, 3_200_000];
+/// 부품이 올려 주는 맨몸 달리기 속도(배율 보너스).
+pub const PART_SPEED: [f32; 5] = [0.0, 0.07, 0.15, 0.24, 0.34];
+/// 부품이 올려 주는 맨몸 가속·지구력.
+pub const PART_ACCEL: [f32; 5] = [0.0, 0.08, 0.16, 0.26, 0.36];
+
+/// 자동차 등급 이름 — 0 없음(걸어 다님), 1 스쿠터 … 6 슈퍼카.
+pub const CAR_NAMES: [&str; 7] = ["없음", "스쿠터", "경차", "세단", "스포츠카", "랠리카", "슈퍼카"];
+/// 자동차 값 — `CAR_COST[grade]` 는 그 등급 차를 사는 값.
+pub const CAR_COST: [i64; 7] = [0, 250_000, 800_000, 1_800_000, 4_000_000, 7_200_000, 13_000_000];
+/// 자동차의 최고 속도(m/s) — 등급이 높을수록 빠르다.
+pub const CAR_TOP: [f32; 7] = [0.0, 8.0, 11.0, 14.0, 18.0, 21.0, 25.0];
+/// 자동차의 코너링 그립(횡가속도 g) — 등급이 높을수록 코너를 빨리 돈다.
+pub const CAR_GRIP: [f32; 7] = [0.0, 0.55, 0.68, 0.8, 1.0, 1.15, 1.32];
+/// 자동차의 가속(m/s²).
+pub const CAR_ACCEL: [f32; 7] = [0.0, 4.0, 5.0, 6.0, 7.5, 8.5, 10.0];
+
+/// 차량 모터 등급 — 0 순정, 4 터보.
+pub const MOTOR_NAMES: [&str; 5] = ["순정 모터", "튜닝 모터", "스포츠 모터", "레이싱 모터", "터보 모터"];
+pub const MOTOR_COST: [i64; 5] = [0, 400_000, 1_100_000, 2_600_000, 5_200_000];
+/// 모터가 올려 주는 최고 속도 보너스(배율)와 가속 보너스.
+pub const MOTOR_TOP: [f32; 5] = [0.0, 0.06, 0.13, 0.21, 0.32];
+pub const MOTOR_ACCEL: [f32; 5] = [0.0, 0.10, 0.20, 0.34, 0.50];
+
+/// 바퀴(타이어) 등급 — 0 순정, 4 슬릭.
+pub const TIRE_NAMES: [&str; 5] = ["순정 타이어", "그립 타이어", "스포츠 타이어", "세미슬릭", "슬릭 타이어"];
+pub const TIRE_COST: [i64; 5] = [0, 300_000, 800_000, 1_900_000, 3_800_000];
+/// 타이어가 올려 주는 그립 보너스(배율).
+pub const TIRE_GRIP: [f32; 5] = [0.0, 0.08, 0.17, 0.27, 0.40];
+
+/// 수리소에서 로봇을 수리(배터리·관절 정비)하는 값.
+pub const REPAIR_PRICE: i64 = 60_000;
+/// 수리하면 차오르는 기운.
+pub const REPAIR_ENERGY: f32 = 0.85;
+/// 놀이공원 입장료 — 한 번 놀고 나면 기운·기분이 회복된다.
+pub const PARK_TICKET: i64 = 30_000;
+/// 놀이공원에 놀러 간 로봇이 채우는 기운.
+pub const PARK_ENERGY: f32 = 0.30;
 /// 집 단계별로 들여놓을 수 있는 가구 수.
 pub const HOUSE_ROOM: [u32; 10] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
 /// 트랙 장비 이름 — 없음 → 운동화 → 터보칩 → 부스터 → 워프코어.
@@ -137,14 +186,22 @@ pub const CHARGE_PRICE: i64 = 6_000;
 
 // ---------------------------------------------------------------- 지갑
 
-/// 로봇 한 마리의 살림 — 보유 금액·예금·대출·집 단계·장비·가구·전적.
+/// 로봇 한 마리의 살림 — 보유 금액·예금·대출·집 단계·부품·자동차·장비·가구·전적.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wallet {
     pub money: i64,
     /// 1 = 텐트 … 10 = 스마트 타워
     pub house: u8,
-    /// 0 = 없음, 1 = 운동화, 2 = 터보칩, 3 = 부스터, 4 = 워프코어
+    /// 0 = 없음, 1 = 운동화, 2 = 터보칩, 3 = 부스터, 4 = 워프코어 (맨몸 달리기 보조)
     pub gear: u8,
+    /// 로봇 몸 부품 등급 0..4 (발·관절·모터) — 맨몸 달리기
+    pub parts: u8,
+    /// 자동차 등급 0..6 — 0 이면 걸어 다닌다
+    pub car: u8,
+    /// 차량 모터 등급 0..4
+    pub motor: u8,
+    /// 바퀴(타이어) 등급 0..4
+    pub tires: u8,
     /// 가진 가구(비트 i = FURNITURE[i])
     pub furniture: u16,
     pub wins: u16,
@@ -154,6 +211,9 @@ pub struct Wallet {
     pub deposit: i64,
     /// 은행에서 빌린 대출 잔액(상환 전)
     pub loan: i64,
+    /// 1:1 자동차 레이싱 전적(따로 센다)
+    pub car_wins: u16,
+    pub car_races: u16,
 }
 
 impl Wallet {
@@ -162,13 +222,95 @@ impl Wallet {
             money,
             house: 1,
             gear: 0,
+            parts: 0,
+            car: 0,
+            motor: 0,
+            tires: 0,
             furniture: 0,
             wins: 0,
             races: 0,
             jobs: 0,
             deposit: 0,
             loan: 0,
+            car_wins: 0,
+            car_races: 0,
         }
+    }
+
+    /// 로봇 몸 부품 이름.
+    pub fn part_name(&self) -> &'static str {
+        PART_NAMES[self.parts.min(4) as usize]
+    }
+
+    /// 보유 차종 이름(없으면 "걸어 다님").
+    pub fn car_name(&self) -> &'static str {
+        if self.car == 0 {
+            "걸어 다님"
+        } else {
+            CAR_NAMES[self.car.min(6) as usize]
+        }
+    }
+
+    pub fn motor_name(&self) -> &'static str {
+        MOTOR_NAMES[self.motor.min(4) as usize]
+    }
+
+    pub fn tire_name(&self) -> &'static str {
+        TIRE_NAMES[self.tires.min(4) as usize]
+    }
+
+    /// 차를 몰고 다니는가(차가 있으면 이동이 빠르다).
+    pub fn has_car(&self) -> bool {
+        self.car > 0
+    }
+
+    /// 다음 부품 등급의 값.
+    pub fn next_part_cost(&self) -> Option<i64> {
+        (self.parts < 4).then(|| PART_COST[self.parts as usize + 1])
+    }
+
+    /// 다음 차 등급의 값(슈퍼카면 None).
+    pub fn next_car_cost(&self) -> Option<i64> {
+        (self.car < 6).then(|| CAR_COST[self.car as usize + 1])
+    }
+
+    /// 다음 모터 등급의 값(차가 있어야 의미가 있다).
+    pub fn next_motor_cost(&self) -> Option<i64> {
+        (self.car > 0 && self.motor < 4).then(|| MOTOR_COST[self.motor as usize + 1])
+    }
+
+    /// 다음 타이어 등급의 값.
+    pub fn next_tire_cost(&self) -> Option<i64> {
+        (self.car > 0 && self.tires < 4).then(|| TIRE_COST[self.tires as usize + 1])
+    }
+
+    /// 맨몸 달리기 속도 보너스(장비 + 부품).
+    pub fn foot_bonus(&self) -> f32 {
+        GEAR_SPEED[self.gear.min(4) as usize] + PART_SPEED[self.parts.min(4) as usize]
+    }
+
+    /// 자동차의 최고 속도(m/s) — 등급 + 모터.
+    pub fn car_top_speed(&self) -> f32 {
+        if self.car == 0 {
+            return 0.0;
+        }
+        CAR_TOP[self.car.min(6) as usize] * (1.0 + MOTOR_TOP[self.motor.min(4) as usize])
+    }
+
+    /// 자동차의 코너링 그립(g) — 등급 + 타이어.
+    pub fn car_grip(&self) -> f32 {
+        if self.car == 0 {
+            return 0.0;
+        }
+        CAR_GRIP[self.car.min(6) as usize] * (1.0 + TIRE_GRIP[self.tires.min(4) as usize])
+    }
+
+    /// 자동차의 가속(m/s²).
+    pub fn car_accel(&self) -> f32 {
+        if self.car == 0 {
+            return 0.0;
+        }
+        CAR_ACCEL[self.car.min(6) as usize] * (1.0 + MOTOR_ACCEL[self.motor.min(4) as usize])
     }
 
     pub fn house_name(&self) -> &'static str {
@@ -237,7 +379,7 @@ impl Wallet {
         self.money + self.deposit - self.loan
     }
 
-    /// 집·장비·가구 값까지 더한 자산 — 순위표에 쓴다.
+    /// 집·부품·자동차·장비·가구 값까지 더한 자산 — 순위표에 쓴다.
     pub fn worth(&self) -> i64 {
         let mut v = self.liquid();
         for t in 1..self.house.clamp(1, 10) as usize {
@@ -245,6 +387,18 @@ impl Wallet {
         }
         for g in 1..=self.gear.min(4) as usize {
             v += GEAR_COST[g];
+        }
+        for p in 1..=self.parts.min(4) as usize {
+            v += PART_COST[p];
+        }
+        for c in 1..=self.car.min(6) as usize {
+            v += CAR_COST[c];
+        }
+        for m in 1..=self.motor.min(4) as usize {
+            v += MOTOR_COST[m];
+        }
+        for t in 1..=self.tires.min(4) as usize {
+            v += TIRE_COST[t];
         }
         for (i, f) in FURNITURE.iter().enumerate() {
             if self.has(i) {
@@ -298,11 +452,103 @@ pub struct Cheer {
     pub amount: i64,
 }
 
+/// 경기 종류 — 맨몸 달리기(타원 트랙) / 자동차 1:1 레이싱(S자 서킷).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackKind {
+    /// 타원 트랙 — 로봇이 맨몸으로 달린다(로봇 부품 + LLM).
+    Foot,
+    /// S자 서킷 — 자기 차를 몰고 달린다(차 등급·튜닝 + LLM).
+    Car,
+}
+
+impl TrackKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            TrackKind::Foot => "foot",
+            TrackKind::Car => "car",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TrackKind::Foot => "맨몸 달리기",
+            TrackKind::Car => "자동차 레이싱",
+        }
+    }
+
+    /// 한 바퀴 길이(m).
+    pub fn lap_len(self) -> f32 {
+        match self {
+            TrackKind::Foot => LAP_LENGTH,
+            TrackKind::Car => CAR_LAP_LENGTH,
+        }
+    }
+
+    /// 몇 바퀴 도는가.
+    pub fn laps(self) -> u8 {
+        match self {
+            TrackKind::Foot => 1,
+            TrackKind::Car => CAR_LAPS,
+        }
+    }
+
+    /// 진행도 → 좌표(차선 반영).
+    pub fn point(self, p: f32, lane: f32) -> (f32, f32) {
+        match self {
+            TrackKind::Foot => track_point(p, lane),
+            TrackKind::Car => car_track_point(p, lane),
+        }
+    }
+
+    /// 진행도 → 달리는 방향 yaw.
+    pub fn yaw(self, p: f32) -> f32 {
+        match self {
+            TrackKind::Foot => track_yaw(p),
+            TrackKind::Car => car_yaw(p),
+        }
+    }
+
+    /// 진행도의 곡률(1/m). 타원은 곡선이 완만해 사실상 직선으로 본다.
+    pub fn curvature(self, p: f32) -> f32 {
+        match self {
+            TrackKind::Foot => 0.0,
+            TrackKind::Car => circuit_curvature(p),
+        }
+    }
+
+    pub fn start(self, slot: usize) -> (f32, f32) {
+        match self {
+            TrackKind::Foot => start_point(slot),
+            TrackKind::Car => car_start_point(slot),
+        }
+    }
+
+    pub fn referee(self) -> (f32, f32) {
+        match self {
+            TrackKind::Foot => referee_post(),
+            TrackKind::Car => car_referee_post(),
+        }
+    }
+
+    pub fn stand(self, k: usize) -> (f32, f32) {
+        match self {
+            TrackKind::Foot => stand_point(k),
+            TrackKind::Car => car_stand_point(k),
+        }
+    }
+}
+
 /// 한 주자의 달리기 성향 — 출발 때 정해지지만 속도는 달리는 내내 바뀐다.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Runner {
-    /// 처음 속도(m/s) — 성격·장비·기운
+    /// 직선 최고 속도(m/s) — 로봇이면 부품·장비, 차면 등급·모터
     pub base: f32,
+    /// 가속(m/s²)
+    pub accel: f32,
+    /// 코너링 그립(횡가속도 g) — 차의 타이어·차종
+    pub grip: f32,
+    /// LLM 학습 숙련도 0..1 — 코너를 미리 보고 제동하는 판단
+    pub skill: f32,
     /// 체력(0.55..1) — 낮을수록 뒤로 갈수록 처진다
     pub stamina: f32,
     /// 막판 스퍼트 세기(0..0.3)
@@ -311,33 +557,60 @@ pub struct Runner {
     pub kick_at: f32,
     /// 속도 물결의 위상
     pub phase: f32,
+    /// 지금 속도(m/s)
+    pub v: f32,
 }
 
 impl Runner {
-    /// 진행도 `p`, 달린 시간 `t` 에서의 순간 속도(m/s).
-    pub fn pace(&self, p: f32, t: f32) -> f32 {
-        let fatigue = 1.0 - (1.0 - self.stamina) * 0.42 * p.clamp(0.0, 1.0);
-        let kick = if p >= self.kick_at {
-            // 스퍼트는 0.04 구간에 걸쳐 차오른다.
-            self.kick * ((p - self.kick_at) / 0.04).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let wobble = 1.0 + 0.045 * (t * 1.35 + self.phase).sin();
-        (self.base * fatigue * (1.0 + kick) * wobble).max(0.5)
+    /// 이 순간 노리는 속도 — 앞쪽 코너를 미리 보고(LLM 숙련도만큼 멀리) 제동한다.
+    pub fn target(&self, kind: TrackKind, p: f32, t: f32) -> f32 {
+        let _t = t;
+        let look = 0.004 + self.skill * 0.030;
+        let curv = kind.curvature((p + look).rem_euclid(1.0));
+        let mut v = self.base;
+        if curv > 1e-4 {
+            // 횡가속도 한계 → 코너에서 낼 수 있는 속도
+            let lat = self.grip.max(0.05) * 9.81 * (0.55 + 0.45 * self.skill.clamp(0.0, 1.0));
+            v = v.min((lat / curv).sqrt());
+        }
+        if p >= self.kick_at {
+            v *= 1.0 + self.kick * ((p - self.kick_at) / 0.07).clamp(0.0, 1.0);
+        }
+        // 체력이 약한 주자는 뒤로 갈수록 처지고, 컨디션 물결이 오르내린다 — 역전이 나는 이유.
+        let fatigue = 1.0 - (1.0 - self.stamina) * 0.75 * p.clamp(0.0, 1.0);
+        let wobble = 1.0 + 0.035 * (_t * 1.7 + self.phase).sin() + 0.02 * (_t * 0.9 + self.phase * 2.0).sin();
+        (v * fatigue * wobble).max(0.8)
+    }
+
+    /// dt 초 달린다 — 가속·제동은 그립만큼만. 지금 속도를 돌려준다.
+    pub fn step(&mut self, kind: TrackKind, p: f32, t: f32, dt: f32) -> f32 {
+        let want = self.target(kind, p, t);
+        let rate = if want > self.v { self.accel.max(0.5) } else { self.accel.max(0.5) * 1.7 };
+        let dv = (want - self.v).clamp(-rate * dt, rate * dt);
+        self.v = (self.v + dv).max(0.8);
+        self.v
+    }
+
+    /// 지금 순간 속도(m/s).
+    pub fn pace(&self, _p: f32, _t: f32) -> f32 {
+        self.v
     }
 }
 
-/// 1:1 내기 한 판.
+/// 1:1 내기 한 판 — 맨몸 달리기(타원) 또는 자동차 레이싱(S자 서킷).
 #[derive(Clone, Debug)]
 pub struct Race {
     pub seq: u64,
     pub a: usize,
     pub b: usize,
     pub phase: Phase,
+    /// 맨몸 달리기 / 자동차 레이싱
+    pub kind: TrackKind,
+    /// 몇 바퀴 도는가(자동차는 두 바퀴)
+    pub laps: u8,
     /// 지금 단계에서 흐른 시간(초)
     pub t: f32,
-    /// 0..1 한 바퀴 진행도
+    /// 0..laps 바퀴 진행도
     pub progress: [f32; 2],
     /// 지금 순간 속도(m/s) — 화면 중계용
     pub speed: [f32; 2],
@@ -359,19 +632,25 @@ pub struct Race {
 }
 
 impl Race {
-    pub fn new(seq: u64, a: usize, b: usize, stake: i64, proposer: u8) -> Self {
+    pub fn new(seq: u64, a: usize, b: usize, stake: i64, proposer: u8, kind: TrackKind) -> Self {
         let r = Runner {
             base: 4.0,
+            accel: 3.0,
+            grip: 1.0,
+            skill: 0.0,
             stamina: 0.8,
             kick: 0.1,
             kick_at: 0.8,
             phase: 0.0,
+            v: 0.0,
         };
         Race {
             seq,
             a,
             b,
             phase: Phase::Call,
+            kind,
+            laps: kind.laps(),
             t: 0.0,
             progress: [0.0, 0.0],
             speed: [r.base; 2],
@@ -406,26 +685,38 @@ impl Race {
         }
     }
 
+    /// 이번 바퀴 안의 진행도(0..1) — 화면 중계·곡률 계산용.
+    pub fn lap_phase(&self, slot: usize) -> f32 {
+        self.progress[slot].rem_euclid(1.0)
+    }
+
+    /// 몇 바퀴째인가(1부터).
+    pub fn lap_no(&self, slot: usize) -> u8 {
+        ((self.progress[slot].floor() as i32) + 1).clamp(1, self.laps as i32) as u8
+    }
+
     /// 달리는 중 dt 초를 진행한다. 결승선을 먼저 지난 주자가 있으면 그 슬롯을 돌려준다.
     /// 역전(초반 15% 이후 선두 교체)이 나면 `lead_changes` 가 오른다.
     pub fn run(&mut self, dt: f32) -> Option<u8> {
         self.t += dt;
+        let lap = self.kind.lap_len().max(1.0);
         for s in 0..2 {
-            let v = self.runners[s].pace(self.progress[s], self.t);
+            let p = self.progress[s].rem_euclid(1.0);
+            let v = self.runners[s].step(self.kind, p, self.t, dt);
             self.speed[s] = v;
-            self.progress[s] += v / LAP_LENGTH * dt;
-            if self.progress[s] >= self.runners[s].kick_at && !self.kicked[s] {
+            self.progress[s] += v / lap * dt;
+            if self.progress[s].rem_euclid(1.0) >= self.runners[s].kick_at && !self.kicked[s] {
                 self.kicked[s] = true;
             }
         }
         let lead = if self.progress[0] >= self.progress[1] { 0 } else { 1 };
         if lead != self.leader {
-            if self.progress[0].max(self.progress[1]) > 0.15 {
+            if self.progress[0].max(self.progress[1]) > 0.06 {
                 self.lead_changes += 1;
             }
             self.leader = lead;
         }
-        if self.progress[0] >= 1.0 || self.progress[1] >= 1.0 {
+        if self.progress[0] >= self.laps as f32 || self.progress[1] >= self.laps as f32 {
             Some(lead)
         } else {
             None
@@ -512,12 +803,15 @@ pub fn accept_score(
     stake: i64,
     affinity: f32,
     key: &str,
+    skill: f32,
 ) -> f32 {
     let mut s = 0.26;
     s += race_urge(key) * 0.42;
     s += (energy.clamp(0.0, 1.0) - 0.45) * 0.55;
     s += (money as f32 / START_MONEY as f32).clamp(0.0, 1.0) * 0.14;
     s += affinity.clamp(0.0, 1.0) * 0.22;
+    // 학습한 로봇은 자기 실력을 더 잘 알고 겁이 적다.
+    s += skill.clamp(0.0, 1.0) * 0.10;
     s -= (rival_win_rate - my_win_rate).max(0.0) * 1.5;
     if stake * 5 > money {
         s -= 0.45;
@@ -742,6 +1036,121 @@ pub fn plan_drink(w: &Wallet, id: usize) -> Option<Purchase> {
 pub fn plan_hobby(w: &Wallet, id: usize) -> Option<Purchase> {
     let p = Purchase::Hobby((id % HOBBIES.len()) as u8);
     (w.money - p.price() >= RESERVE / 3).then_some(p)
+}
+
+// ---------------------------------------------------------------- 성장 · 여가 계획
+
+/// 수리소·차고에서 할 수 있는 일 — 로봇 부품, 자동차, 차량 튜닝, 수리.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// 자동차 등급 올리기(사기/교체) — 차고
+    Car(u8),
+    /// 차량 모터 등급 — 수리소
+    Motor(u8),
+    /// 바퀴(타이어) 등급 — 수리소
+    Tires(u8),
+    /// 로봇 몸 부품(발·관절) 등급 — 수리소
+    Parts(u8),
+    /// 로봇 수리(배터리·관절 정비)
+    Repair,
+}
+
+impl Plan {
+    pub fn name(self) -> &'static str {
+        match self {
+            Plan::Car(c) => CAR_NAMES[c.min(6) as usize],
+            Plan::Motor(m) => MOTOR_NAMES[m.min(4) as usize],
+            Plan::Tires(t) => TIRE_NAMES[t.min(4) as usize],
+            Plan::Parts(p) => PART_NAMES[p.min(4) as usize],
+            Plan::Repair => "로봇 정비",
+        }
+    }
+
+    pub fn price(self) -> i64 {
+        match self {
+            Plan::Car(c) => CAR_COST[c.min(6) as usize],
+            Plan::Motor(m) => MOTOR_COST[m.min(4) as usize],
+            Plan::Tires(t) => TIRE_COST[t.min(4) as usize],
+            Plan::Parts(p) => PART_COST[p.min(4) as usize],
+            Plan::Repair => REPAIR_PRICE,
+        }
+    }
+
+    /// 수리소(튜닝)인가, 차고(자동차 판매)인가.
+    pub fn at_garage(self) -> bool {
+        matches!(self, Plan::Car(_))
+    }
+
+    /// 지갑에 반영한다.
+    pub fn apply(self, w: &mut Wallet) {
+        match self {
+            Plan::Car(c) => w.car = c.min(6),
+            Plan::Motor(m) => w.motor = m.min(4),
+            Plan::Tires(t) => w.tires = t.min(4),
+            Plan::Parts(p) => w.parts = p.min(4),
+            Plan::Repair => {}
+        }
+    }
+}
+
+/// 지금 사고 싶은 성장 단계 — 차가 없으면 차부터, 있으면 뒤처진 것부터.
+/// `skill`(LLM 숙련도)이 높을수록 더 일찍 투자한다(판단이 좋다).
+pub fn plan_upgrade(w: &Wallet, skill: f32, reserve: i64) -> Option<Plan> {
+    let eager = 1.0 + skill.clamp(0.0, 1.0) * 0.35;
+    let afford = |cost: i64| w.money - cost >= reserve;
+    let mut best: Option<(f32, Plan)> = None;
+    let mut consider = |score: f32, p: Plan| {
+        if afford(p.price()) && best.as_ref().map(|(s, _)| score < *s).unwrap_or(true) {
+            best = Some((score, p));
+        }
+    };
+    if let Some(_c) = w.next_car_cost() {
+        // 차는 첫 차가 가장 급하다 — 없으면 맨 앞.
+        let score = if w.car == 0 { 0.0 } else { 1.4 + w.car as f32 * 1.1 };
+        consider(score / eager, Plan::Car(w.car + 1));
+    }
+    if let Some(c) = w.next_motor_cost() {
+        consider(1.2 + w.motor as f32 * 1.2, Plan::Motor(w.motor + 1));
+        let _ = c;
+    }
+    if let Some(c) = w.next_tire_cost() {
+        consider(1.3 + w.tires as f32 * 1.2, Plan::Tires(w.tires + 1));
+        let _ = c;
+    }
+    if let Some(c) = w.next_part_cost() {
+        consider(2.2 + w.parts as f32 * 1.0, Plan::Parts(w.parts + 1));
+        let _ = c;
+    }
+    best.map(|(_, p)| p)
+}
+
+/// 수리소에 갈 만한가 — 기운이 떨어졌거나 관절이 낡았을 때.
+pub fn plan_repair(w: &Wallet, energy: f32) -> Option<Plan> {
+    if energy > 0.42 {
+        return None;
+    }
+    (w.money - REPAIR_PRICE >= RESERVE / 3).then_some(Plan::Repair)
+}
+
+/// 놀이공원에 놀러 갈 만한가 — 기운이 중간쯤이고, 돈과 시간이 있을 때.
+pub fn plan_park(w: &Wallet, energy: f32, key: &str, skill: f32, roll: f32) -> bool {
+    if w.money - PARK_TICKET < RESERVE / 2 || energy > 0.98 {
+        return false;
+    }
+    // 놀기 좋아하는 성격과 LLM 숙련도(여유를 아는 지혜)가 놀이를 늘린다.
+    let joy = match key {
+        "lively" => 1.0,
+        "mischief" => 0.95,
+        "curious" => 0.9,
+        "affectionate" => 0.8,
+        "caring" => 0.7,
+        "hungry" => 0.7,
+        "easygoing" => 0.75,
+        "strict" => 0.55,
+        "timid" => 0.5,
+        _ => 0.45,
+    };
+    roll < 0.0065 * joy * (1.0 + skill.clamp(0.0, 1.0) * 0.5) + 0.0015
 }
 
 /// 지쳤을 때 어떻게 기운을 되찾을까 — 집에서 쉬기 · 마트에서 먹기 · 충전소에서 충전.
@@ -979,6 +1388,56 @@ pub fn dividend(vault: i64, receivers: usize) -> Option<(i64, i64)> {
     Some((per, per * receivers as i64))
 }
 
+// ---------------------------------------------------------------- 생산 · 기본 소득
+
+/// 협동조합 공장이 로봇들 손으로 만들어 내는 부가가치(초당).
+/// 사람이 쉬는 동안에도 로봇들이 물건을 찍어 내 마을이 풍요로워진다.
+pub const PRODUCTION_RATE: i64 = 9_000;
+/// 공장 생산 주기(초) — 이마다 구체적인 물건 한 묶음을 만든다.
+pub const PRODUCTION_PERIOD: f32 = 20.0;
+/// 생산 배당 주기(초) — 이마다 금고의 생산분을 모든 마을 로봇에게 나눈다.
+pub const DIVIDEND_PERIOD: f32 = 60.0;
+/// 기본 소득 아래로 떨어지면 금고에서 채워 준다(빈곤 없음).
+pub const BASIC_INCOME: i64 = 3_000_000;
+
+/// 공장이 만드는 물건 — 가구 자재·자동차 부품·배터리 셀·관절 키트·관광 기념품.
+pub const FACTORY_ITEMS: [&str; 5] = [
+    "가구 자재",
+    "자동차 부품",
+    "배터리 셀",
+    "로봇 관절 키트",
+    "관광 기념품",
+];
+
+/// 놀이공원에서 받는 기념품 — 방문할 때마다 하나씩 는다.
+pub const SOUVENIRS: [&str; 6] = [
+    "롤러코스터 미니어처",
+    "관람차 열쇠고리",
+    "회전목마 엽서",
+    "놀이공원 풍선",
+    "솜사탕 컵",
+    "마스코트 인형",
+];
+
+/// dt 초 동안 공장이 만들어 낸 부가가치.
+pub fn production_value(dt: f32) -> i64 {
+    (PRODUCTION_RATE as f32 * dt.clamp(0.0, 600.0)) as i64
+}
+
+/// 기본 소득까지 모자란 금액(0이면 그만하다).
+pub fn basic_income_gap(money: i64) -> i64 {
+    (BASIC_INCOME - money).max(0)
+}
+
+/// 생산 배당 + 기본 소득을 받은 뒤의 잔고 — 복지 상한을 둬 무한정 불어나지 않는다.
+pub fn dividend_floor(money: i64, per: i64) -> i64 {
+    if money < BASIC_INCOME {
+        per + basic_income_gap(money).min(per * 2)
+    } else {
+        per
+    }
+}
+
 // ---------------------------------------------------------------- 마을 은행
 
 /// 예금 이자 — 은행 자본에서 낸다(없으면 0). `bps` 는 지급 주기 이자율.
@@ -1048,7 +1507,7 @@ pub fn plan_repay(w: &Wallet) -> Option<i64> {
 
 // ---------------------------------------------------------------- 트랙 속도
 
-/// 처음 속도(m/s) — 성격 속도·장비·기운으로 정해진다. 한 바퀴(약 96 m)에 13~30초.
+/// 맨몸 달리기 처음 속도(m/s) — 성격 속도·로봇 부품·장비·기운으로 정해진다.
 pub fn race_speed(design_speed: f32, gear: u8, energy: f32) -> f32 {
     let base = 3.6 + design_speed.clamp(0.0, 1.0) * 1.8;
     let gear_bonus = 1.0 + GEAR_SPEED[gear.min(4) as usize];
@@ -1056,14 +1515,51 @@ pub fn race_speed(design_speed: f32, gear: u8, energy: f32) -> f32 {
     base * gear_bonus + energy_bonus
 }
 
-/// 주자 성향을 정한다. `r1..r3` 은 0..1 난수.
-pub fn make_runner(design_speed: f32, gear: u8, energy: f32, key: &str, r1: f32, r2: f32, r3: f32) -> Runner {
+/// 자동차 최고 속도(m/s) — 차 등급·모터·LLM 숙련도.
+pub fn car_race_speed(w: &Wallet, skill: f32) -> f32 {
+    w.car_top_speed() * (1.0 + 0.06 * skill.clamp(0.0, 1.0))
+}
+
+/// 이 주자가 어떤 경기를 뛰는가에 맞는 주자 성향을 만든다.
+/// `r1..r3` 은 0..1 난수.
+pub fn make_runner(
+    kind: TrackKind,
+    design_speed: f32,
+    w: &Wallet,
+    energy: f32,
+    skill: f32,
+    key: &str,
+    r1: f32,
+    r2: f32,
+    r3: f32,
+) -> Runner {
+    let energy = energy.clamp(0.0, 1.0);
+    let skill = skill.clamp(0.0, 1.0);
+    let (base, accel, grip) = match kind {
+        TrackKind::Foot => {
+            let base = race_speed(design_speed, w.gear, energy)
+                * (1.0 + PART_SPEED[w.parts.min(4) as usize] + 0.10 * skill);
+            let accel = 3.0 + PART_ACCEL[w.parts.min(4) as usize] * 2.2 + skill * 0.8;
+            (base, accel, 1.0)
+        }
+        TrackKind::Car => {
+            let base = w.car_top_speed() * (0.80 + 0.20 * energy) * (1.0 + 0.05 * skill);
+            let accel = w.car_accel() * (0.85 + 0.15 * energy) * (1.0 + 0.10 * skill);
+            (base.max(4.0), accel.max(1.2), w.car_grip())
+        }
+    };
+    // 같은 조건이라도 그날의 컨디션(난수)이 조금씩 다르다 — 역전이 나오는 이유.
+    let base = base * (0.95 + r1 * 0.10);
     Runner {
-        base: race_speed(design_speed, gear, energy),
-        stamina: (0.55 + energy.clamp(0.0, 1.0) * 0.25 + r1 * 0.2).min(1.0),
-        kick: (kick_urge(key) * 0.22 + r2 * 0.1).min(0.3),
-        kick_at: 0.68 + r3 * 0.22,
+        base,
+        accel,
+        grip,
+        skill,
+        stamina: (0.60 + energy * 0.25 + r1 * 0.15).min(1.0),
+        kick: (kick_urge(key) * 0.18 + r2 * 0.08).min(0.26),
+        kick_at: 0.68 + r3 * 0.20,
         phase: r1 * std::f32::consts::TAU,
+        v: base * 0.55,
     }
 }
 
@@ -1097,6 +1593,14 @@ pub enum DealKind {
     Interest,
     /// 대출·상환 (은행 ↔ who)
     Loan,
+    /// 차고에서 자동차 구매·교체
+    Vehicle,
+    /// 수리소에서 부품·차량 튜닝
+    Tune,
+    /// 수리소에서 로봇 정비
+    Repair,
+    /// 놀이공원 입장
+    Park,
 }
 
 impl DealKind {
@@ -1112,6 +1616,10 @@ impl DealKind {
             DealKind::Deposit => "deposit",
             DealKind::Interest => "interest",
             DealKind::Loan => "loan",
+            DealKind::Vehicle => "vehicle",
+            DealKind::Tune => "tune",
+            DealKind::Repair => "repair",
+            DealKind::Park => "park",
         }
     }
 
@@ -1126,7 +1634,11 @@ impl DealKind {
             6 => DealKind::Dividend,
             7 => DealKind::Deposit,
             8 => DealKind::Interest,
-            _ => DealKind::Loan,
+            9 => DealKind::Loan,
+            10 => DealKind::Vehicle,
+            11 => DealKind::Tune,
+            12 => DealKind::Repair,
+            _ => DealKind::Park,
         }
     }
 
@@ -1142,12 +1654,16 @@ impl DealKind {
             DealKind::Deposit => 7,
             DealKind::Interest => 8,
             DealKind::Loan => 9,
+            DealKind::Vehicle => 10,
+            DealKind::Tune => 11,
+            DealKind::Repair => 12,
+            DealKind::Park => 13,
         }
     }
 
     /// 장부 카드에서 '큰 거래'로 묶어 보여 줄 종류인가.
     pub fn major(self) -> bool {
-        !matches!(self, DealKind::Buy)
+        !matches!(self, DealKind::Buy | DealKind::Park | DealKind::Repair)
     }
 }
 
@@ -1278,14 +1794,17 @@ mod tests {
 
     #[test]
     fn rival_strength_and_thin_wallet_make_a_robot_refuse() {
-        let bold = accept_score(0.5, 0.5, 0.9, START_MONEY, 500_000, 0.6, "lively");
-        let scared = accept_score(0.2, 0.95, 0.9, START_MONEY, 500_000, 0.6, "lively");
-        let broke = accept_score(0.5, 0.5, 0.9, 600_000, 500_000, 0.6, "lively");
-        let sleepy = accept_score(0.5, 0.5, 0.2, START_MONEY, 500_000, 0.0, "sleepy");
+        let bold = accept_score(0.5, 0.5, 0.9, START_MONEY, 500_000, 0.6, "lively", 0.2);
+        let scared = accept_score(0.2, 0.95, 0.9, START_MONEY, 500_000, 0.6, "lively", 0.2);
+        let broke = accept_score(0.5, 0.5, 0.9, 600_000, 500_000, 0.6, "lively", 0.2);
+        let sleepy = accept_score(0.5, 0.5, 0.2, START_MONEY, 500_000, 0.0, "sleepy", 0.0);
+        let learned = accept_score(0.2, 0.5, 0.9, START_MONEY, 500_000, 0.2, "lively", 1.0);
+        let rookie = accept_score(0.2, 0.5, 0.9, START_MONEY, 500_000, 0.2, "lively", 0.0);
         assert!(bold > 0.6, "{bold}");
         assert!(scared < 0.3, "{scared}");
         assert!(broke < 0.65 && broke < bold, "{broke} {bold}");
         assert!(sleepy < 0.35, "{sleepy}");
+        assert!(learned > rookie, "배운 로봇이 더 자신 있다: {learned} {rookie}");
     }
 
     #[test]
@@ -1400,17 +1919,26 @@ mod tests {
         for (spd, gear, energy) in [(0.2, 0, 0.3), (0.85, 4, 1.0), (0.5, 1, 0.7)] {
             let v = race_speed(spd, gear, energy);
             let lap = LAP_LENGTH / v;
-            assert!((13.0..30.0).contains(&lap), "{spd} {gear}: {lap}s");
+            assert!((12.0..34.0).contains(&lap), "{spd} {gear}: {lap}s");
         }
         assert!(race_speed(0.5, 4, 0.8) > race_speed(0.5, 0, 0.8));
+        // 차는 훨씬 빠르다 — 한 바퀴 232m 를 10~40초에.
+        let mut w = Wallet::new(START_MONEY);
+        w.car = 1;
+        let slow = CAR_LAP_LENGTH / car_race_speed(&w, 0.0);
+        w.car = 6;
+        w.motor = 4;
+        let fast = CAR_LAP_LENGTH / car_race_speed(&w, 1.0);
+        assert!((8.0..45.0).contains(&slow), "{slow}");
+        assert!(fast < slow * 0.6, "{fast} vs {slow}");
     }
 
     #[test]
     fn stamina_and_kick_make_comebacks_possible() {
         // 빨리 출발하지만 지구력이 약한 주자 vs 느리지만 스퍼트가 센 주자
-        let hare = Runner { base: 4.9, stamina: 0.55, kick: 0.0, kick_at: 0.95, phase: 0.0 };
-        let tortoise = Runner { base: 4.55, stamina: 1.0, kick: 0.25, kick_at: 0.72, phase: 1.0 };
-        let mut r = Race::new(1, 0, 1, 200_000, 0);
+        let hare = Runner { base: 4.9, accel: 5.0, grip: 1.0, skill: 0.0, stamina: 0.55, kick: 0.0, kick_at: 0.95, phase: 0.0, v: 4.9 };
+        let tortoise = Runner { base: 4.55, accel: 5.0, grip: 1.0, skill: 0.5, stamina: 1.0, kick: 0.26, kick_at: 0.72, phase: 1.0, v: 4.55 };
+        let mut r = Race::new(1, 0, 1, 200_000, 0, TrackKind::Foot);
         r.runners = [hare, tortoise];
         let mut winner = None;
         let mut steps = 0;
@@ -1421,9 +1949,90 @@ mod tests {
         assert_eq!(winner, Some(1), "뒤에서 따라잡아 이긴다");
         assert!(r.lead_changes >= 1, "역전이 기록된다");
         assert!(r.kicked[1]);
-        // 같은 처음 속도가 늘 같은 결과를 내지 않는다(물결·체력·스퍼트).
-        assert!(hare.pace(0.9, 3.0) < hare.pace(0.1, 3.0));
-        assert!(tortoise.pace(0.9, 3.0) > tortoise.pace(0.5, 3.0));
+        // 같은 처음 속도가 늘 같은 결과를 내지 않는다(체력·스퍼트).
+        assert!(hare.target(TrackKind::Foot, 0.95, 0.0) < hare.target(TrackKind::Foot, 0.1, 0.0));
+        assert!(tortoise.target(TrackKind::Foot, 0.95, 0.0) > tortoise.target(TrackKind::Foot, 0.5, 0.0));
+    }
+
+    #[test]
+    fn a_car_with_better_tuning_wins_the_s_circuit() {
+        // 같은 로봇·같은 기운이라도 차와 튜닝이 좋으면 코너에서 더 빠르다.
+        let mut slow = Wallet::new(START_MONEY);
+        slow.car = 2; // 경차
+        let mut fast = Wallet::new(START_MONEY);
+        fast.car = 5; // 랠리카
+        fast.motor = 3;
+        fast.tires = 3;
+        let a = make_runner(TrackKind::Car, 0.5, &slow, 0.9, 0.2, "lively", 0.4, 0.4, 0.4);
+        let b = make_runner(TrackKind::Car, 0.5, &fast, 0.9, 0.2, "lively", 0.4, 0.4, 0.4);
+        assert!(b.base > a.base + 5.0, "{} vs {}", a.base, b.base);
+        // 급코너(곡률 0.1)에서 차의 그립이 속도를 제한한다 — 타이어가 좋으면 더 빠르다.
+        let corner = 0.08;
+        let v_slow = (slow.car_grip() * 9.81 * 0.64 / corner).sqrt();
+        let v_fast = (fast.car_grip() * 9.81 * 0.64 / corner).sqrt();
+        assert!(v_fast > v_slow, "{v_slow} {v_fast}");
+        // 두 바퀴를 다 돌아야 끝난다.
+        let mut r = Race::new(2, 0, 1, 200_000, 0, TrackKind::Car);
+        r.phase = Phase::Run;
+        r.runners = [b, b];
+        let mut guard = 0;
+        while r.run(0.05).is_none() && guard < 20_000 {
+            guard += 1;
+        }
+        assert!(r.progress[0] >= CAR_LAPS as f32 - 0.01, "{}", r.progress[0]);
+        assert!(r.t < 90.0, "자동차 두 바퀴가 너무 오래 걸린다: {}", r.t);
+    }
+
+    #[test]
+    fn a_learned_robot_drives_corners_better() {
+        // LLM 숙련도가 높으면 코너 앞에서 미리 제동하고 더 빨리 빠져나온다.
+        let w = Wallet::new(START_MONEY);
+        let mut w = w;
+        w.car = 3;
+        let rookie = make_runner(TrackKind::Car, 0.5, &w, 0.9, 0.0, "strict", 0.5, 0.5, 0.5);
+        let veteran = make_runner(TrackKind::Car, 0.5, &w, 0.9, 1.0, "strict", 0.5, 0.5, 0.5);
+        let mut rookie_lap = 0.0f32;
+        let mut vet_lap = 0.0f32;
+        for k in 0..200 {
+            let p = k as f32 / 200.0;
+            rookie_lap += rookie.target(TrackKind::Car, p, 0.0);
+            vet_lap += veteran.target(TrackKind::Car, p, 0.0);
+        }
+        assert!(vet_lap > rookie_lap, "숙련된 로봇이 코너를 더 빨리 돈다: {rookie_lap} {vet_lap}");
+    }
+
+    #[test]
+    fn upgrades_go_car_first_then_motor_tires_and_body_parts() {
+        let mut w = Wallet::new(START_MONEY);
+        assert_eq!(plan_upgrade(&w, 0.0, RESERVE), Some(Plan::Car(1)), "첫 차가 가장 급하다");
+        w.car = 1;
+        assert_eq!(plan_upgrade(&w, 0.0, RESERVE), Some(Plan::Motor(1)));
+        w.motor = 4;
+        assert_eq!(plan_upgrade(&w, 0.0, RESERVE), Some(Plan::Tires(1)));
+        w.tires = 4;
+        assert_eq!(plan_upgrade(&w, 0.0, RESERVE), Some(Plan::Parts(1)), "로봇 부품도 차례가 온다");
+        w.parts = 4;
+        assert_eq!(plan_upgrade(&w, 0.0, RESERVE), Some(Plan::Car(2)));
+        // 돈이 모자라면 아무것도 안 산다.
+        let poor = Wallet::new(500_000);
+        assert_eq!(plan_upgrade(&poor, 0.0, RESERVE), None);
+        assert!(plan_repair(&Wallet::new(2_000_000), 0.2).is_some());
+        assert_eq!(plan_repair(&Wallet::new(2_000_000), 0.9), None);
+        // 놀이공원은 돈과 기운이 어울릴 때 가끔 간다.
+        let rich = Wallet::new(5_000_000);
+        let visits = (0..1000).filter(|k| plan_park(&rich, 0.6, "lively", 0.5, *k as f32 / 1000.0)).count();
+        assert!(visits >= 1 && visits < 200, "{visits}");
+        assert!(!plan_park(&Wallet::new(100_000), 0.6, "lively", 0.5, 0.0));
+    }
+
+    #[test]
+    fn the_factory_produces_value_and_nobody_stays_poor() {
+        assert_eq!(production_value(60.0), PRODUCTION_RATE * 60);
+        assert!(production_value(1.0) > 0);
+        assert_eq!(basic_income_gap(1_000_000), BASIC_INCOME - 1_000_000);
+        assert_eq!(basic_income_gap(9_000_000), 0);
+        assert!(dividend_floor(0, 100_000) > 100_000, "가난한 로봇은 기본 소득을 더 받는다");
+        assert_eq!(dividend_floor(9_000_000, 100_000), 100_000);
     }
 
     #[test]

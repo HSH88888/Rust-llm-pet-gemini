@@ -5,7 +5,9 @@
 //! * [`net`] — 656→64→120 초경량 신경망(64,248 파라미터)
 //! * [`brain`] — 즉각 반응, 기분 관성, Cross-Entropy 즉석 학습, 저장/복원
 //! * [`world`] — 3D 공간의 로봇 마을: 성향·이동·친밀도·감정 전염·생활 틱
-//! * [`econ`] — 마을 경제(v1.3.0): 지갑·트랙 내기·응원 배당·상점·알바
+//! * [`econ`] — 마을 경제: 지갑·두 종류 경주·상가·차고·수리소·놀이공원·공장 생산 배당
+//! * [`scene`] — 순수 러스트 3D 장면: 정적·동적 정점 매시, 카메라, 레이캐스트
+//! * [`gles`] — OpenGL ES 3.0 C FFI 렌더러(외부 크레이트 0개)
 //!
 //! 외부 크레이트는 0개다. `Cargo.toml` 의 `[dependencies]` 가 비어 있어야 한다.
 
@@ -18,7 +20,9 @@ pub mod json;
 pub mod layout;
 pub mod lexicon;
 pub mod net;
+pub mod gles;
 pub mod rng;
+pub mod scene;
 pub mod signals;
 pub mod states;
 pub mod store;

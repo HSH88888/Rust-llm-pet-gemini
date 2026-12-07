@@ -38,7 +38,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="companion pet life simulation that keeps ten virtual pets living while the screen is off" />
+                android:value="companion pet life simulation that keeps twelve robots living in a 3D village while the screen is off" />
         </service>
     </application>
 </manifest>

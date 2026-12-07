@@ -4,12 +4,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** 3D 월드에 사는 로봇 한 마리 — 위치·성향·지금 표정·살림(돈·집·장비·전적). */
+/**
+ * 3D 월드에 사는 로봇 한 마리 — 위치·성향·지금 표정·살림(돈·집·부품·자동차·튜닝·전적)과
+ * 인벤토리(가구·기념품), 최근 거래 장부.
+ */
 public final class WorldPet {
     public int id;
     public String name = "";
     public String personality = "";
-    /** villager | referee | merchant */
+    /** villager | referee | merchant | banker */
     public String role = "villager";
     public String key = "";
     public int[] color = {255, 196, 140};
@@ -24,30 +27,85 @@ public final class WorldPet {
     public float homeX;
     public float homeZ;
     public boolean atHome;
-    /** idle | shop | job */
+    /** idle | shop | job | bank | garage | tune | park */
     public String mode = "idle";
     public String friend = "";
     public float friendAffinity;
     public String hint = "";
     public PetState state = new PetState();
 
-    // ---- 살림 (v1.3.0 경제 순환)
+    // ---- 살림
     public long money;
     public long worth;
-    /** 1 오두막 … 4 저택 */
+    /** 1 텐트 … 10 스마트 타워 */
     public int house = 1;
-    public String houseName = "오두막";
-    /** 0 없음 / 1 운동화 / 2 터보칩 / 3 부스터 */
+    public String houseName = "텐트";
+    /** 0 없음 / 1 운동화 / 2 터보칩 / 3 부스터 / 4 워프코어 */
     public int gear;
     public String gearName = "없음";
     public int wins;
     public int races;
     public int jobs;
-    /** v1.4.2 — 은행 예금·대출 */
     public long deposit;
     public long loan;
 
-    // 화면 보간용(러스트 좌표로 부드럽게 따라간다)
+    // ---- 로봇 부품 · 자동차(v2.0)
+    public int parts;
+    public String partsName = "기본 관절";
+    public int car;
+    public String carName = "걸어 다님";
+    public int motor;
+    public String motorName = "순정 모터";
+    public int tires;
+    public String tireName = "순정 타이어";
+    /** LLM 학습 숙련도 0..1 과 표시용 등급(1..6) */
+    public float skill;
+    public int skillLevel = 1;
+    /** 놀이공원에서 받은 기념품 */
+    public final List<String> souvenirs = new ArrayList<>();
+    /** 최근 거래 장부 */
+    public final List<Deal> ledger = new ArrayList<>();
+    public long income;
+    public long spent;
+    /** 보유 가구 이름 */
+    public final List<String> furniture = new ArrayList<>();
+
+    /** 장부 한 줄. */
+    public static final class Deal {
+        public String kind = "";
+        public String item = "";
+        public long amount;
+        public long balance;
+        public float clock;
+
+        public String line() {
+            String sign = amount >= 0 ? "+" : "-";
+            return item + "  " + sign + WorldPet.won(Math.abs(amount))
+                    + (kind.isEmpty() ? "" : "  (" + kindLabel(kind) + ")");
+        }
+    }
+
+    public static String kindLabel(String kind) {
+        switch (kind) {
+            case "buy": return "상가";
+            case "race": return "경주";
+            case "cheer": return "응원";
+            case "job": return "알바";
+            case "support": return "지원금";
+            case "factory": return "공장 생산";
+            case "dividend": return "생산 배당";
+            case "deposit": return "예금";
+            case "interest": return "이자";
+            case "loan": return "대출";
+            case "vehicle": return "차 구매";
+            case "tune": return "튜닝";
+            case "repair": return "수리";
+            case "park": return "놀이공원";
+            default: return kind;
+        }
+    }
+
+    // 화면 보간용
     public float shownX;
     public float shownZ;
     public float shownYaw;
@@ -79,7 +137,7 @@ public final class WorldPet {
         p.money = MiniJson.l(m.get("money"), 0L);
         p.worth = MiniJson.l(m.get("worth"), p.money);
         p.house = MiniJson.i(m.get("house"), 1);
-        p.houseName = MiniJson.str(m.get("houseName"), "오두막");
+        p.houseName = MiniJson.str(m.get("houseName"), "텐트");
         p.gear = MiniJson.i(m.get("gear"), 0);
         p.gearName = MiniJson.str(m.get("gearName"), "없음");
         p.wins = MiniJson.i(m.get("wins"), 0);
@@ -87,6 +145,30 @@ public final class WorldPet {
         p.jobs = MiniJson.i(m.get("jobs"), 0);
         p.deposit = MiniJson.l(m.get("deposit"), 0L);
         p.loan = MiniJson.l(m.get("loan"), 0L);
+        p.parts = MiniJson.i(m.get("parts"), 0);
+        p.partsName = MiniJson.str(m.get("partsName"), "기본 관절");
+        p.car = MiniJson.i(m.get("car"), 0);
+        p.carName = MiniJson.str(m.get("carName"), "걸어 다님");
+        p.motor = MiniJson.i(m.get("motor"), 0);
+        p.motorName = MiniJson.str(m.get("motorName"), "순정 모터");
+        p.tires = MiniJson.i(m.get("tires"), 0);
+        p.tireName = MiniJson.str(m.get("tireName"), "순정 타이어");
+        p.skill = MiniJson.f(m.get("skill"), 0f);
+        p.skillLevel = MiniJson.i(m.get("skillLevel"), 1);
+        for (Object o : MiniJson.asArray(m.get("souvenirs"))) p.souvenirs.add(MiniJson.str(o, ""));
+        for (Object o : MiniJson.asArray(m.get("furniture"))) p.furniture.add(MiniJson.str(o, ""));
+        for (Object o : MiniJson.asArray(m.get("ledger"))) {
+            Map<String, Object> d = MiniJson.asObject(o);
+            Deal deal = new Deal();
+            deal.kind = MiniJson.str(d.get("kind"), "");
+            deal.item = MiniJson.str(d.get("item"), "");
+            deal.amount = MiniJson.l(d.get("amount"), 0L);
+            deal.balance = MiniJson.l(d.get("balance"), 0L);
+            deal.clock = MiniJson.f(d.get("clock"), 0f);
+            p.ledger.add(deal);
+        }
+        p.income = MiniJson.l(m.get("income"), 0L);
+        p.spent = MiniJson.l(m.get("spent"), 0L);
         p.shownX = p.x;
         p.shownZ = p.z;
         p.shownYaw = p.yaw;
@@ -103,7 +185,6 @@ public final class WorldPet {
         };
     }
 
-    /** 역할 이름 — 화면·자산표에 쓴다. */
     public String roleLabel() {
         if ("referee".equals(role)) return "심판";
         if ("merchant".equals(role)) return "상인";
@@ -121,46 +202,80 @@ public final class WorldPet {
         return String.format(java.util.Locale.KOREA, "%,d원", m);
     }
 
-    /** 전적 — "3승/5전" 또는 "—" */
     public String record() {
         return races > 0 ? (wins + "승/" + races + "전") : "—";
     }
 
-    /** 살림 한 줄: "💰 1,024만 · 저택 · 부스터 · 3승/5전" */
+    /** 살림 한 줄: "💰 1,024만 · 정원 저택 · 랠리카 · 3승/5전" */
     public String walletLine() {
-        String s = "💰 " + won(money) + " · " + houseName + " · " + gearName + " · " + record();
+        String s = "💰 " + won(money) + " · " + houseName + " · " + carName + " · " + record();
         if (deposit > 0) s += " · 예금 " + won(deposit);
         if (loan > 0) s += " · 빚 " + won(loan);
         return s;
     }
 
-    /** 선택 정보 한 줄: "모모 · 다정형 · 위로·조금 · 단짝 코코" */
+    /** 한 줄 요약: "모모 · 다정형 · 위로·조금 · 단짝 코코" */
     public String describe() {
         String s = name + " · " + personality + " · " + state.name;
-        if (atHome) {
-            s += " · 보금자리에서 쉬는 중";
-        }
-        if (friend != null && !friend.isEmpty() && !friend.equals("-")) {
-            s += " · 단짝 " + friend;
-        }
+        if (atHome) s += " · 보금자리에서 쉬는 중";
+        if (friend != null && !friend.isEmpty() && !friend.equals("-")) s += " · 단짝 " + friend;
         return s;
     }
 
-    /** 자산표 한 줄 — 목록 다이얼로그에서 쓴다. */
+    /** 상단 칩 아래 한 줄 — "모모 · 614만 · 정원 저택" */
+    public String chipLine() {
+        return name + " · " + won(money) + " · " + houseName;
+    }
+
+    /** 인벤토리 — 집·가구·차·튜닝·부품·기념품을 한눈에. */
+    public String inventoryText() {
+        StringBuilder b = new StringBuilder();
+        b.append("🏠 집  ").append(house).append("단계 · ").append(houseName).append('\n');
+        b.append("🪑 가구  ");
+        if (furniture.isEmpty()) b.append("없음");
+        else {
+            for (int i = 0; i < furniture.size(); i++) {
+                if (i > 0) b.append(", ");
+                b.append(furniture.get(i));
+            }
+        }
+        b.append('\n');
+        b.append("🦿 로봇 부품  ").append(parts).append("등급 · ").append(partsName).append('\n');
+        b.append("🚗 자동차  ").append(car == 0 ? "없음(걸어 다님)" : car + "등급 · " + carName).append('\n');
+        b.append("⚙ 모터  ").append(motor).append("등급 · ").append(motorName)
+                .append("   🛞 타이어 ").append(tires).append("등급 · ").append(tireName).append('\n');
+        b.append("🧠 LLM 숙련도  Lv.").append(skillLevel).append(" (").append(Math.round(skill * 100)).append("%)\n");
+        b.append("🏁 달리기 ").append(record()).append("   자동차 ").append(carRecord()).append('\n');
+        b.append("🎁 기념품  ");
+        if (souvenirs.isEmpty()) b.append("아직 없음");
+        else {
+            for (int i = 0; i < souvenirs.size(); i++) {
+                if (i > 0) b.append(", ");
+                b.append(souvenirs.get(i));
+            }
+        }
+        b.append('\n');
+        b.append("📈 누적 수입 ").append(won(income)).append(" · 지출 ").append(won(spent));
+        return b.toString();
+    }
+
+    public String carRecord() {
+        return races > 0 ? (wins + "승/" + races + "전") : "—";
+    }
+
+    /** 자산표 한 줄. */
     public String assetRow() {
         String badge = roleLabel();
         String who = badge.isEmpty() ? name : badge + " " + name;
-        return who + "   " + won(money) + "   " + houseName + " · " + gearName + " · " + record();
+        return who + "   " + won(money) + "   " + houseName + " · " + carName
+                + " · 부품" + parts + " · 지능" + skillLevel;
     }
 
-    /** 자산표 전체(정렬: 자산 많은 순). */
     public static List<String> assetTable(List<WorldPet> pets) {
         List<WorldPet> sorted = new ArrayList<>(pets);
         sorted.sort((a, b) -> Long.compare(b.worth, a.worth));
         List<String> out = new ArrayList<>();
-        for (WorldPet p : sorted) {
-            out.add(p.assetRow());
-        }
+        for (WorldPet p : sorted) out.add(p.assetRow());
         return out;
     }
 }

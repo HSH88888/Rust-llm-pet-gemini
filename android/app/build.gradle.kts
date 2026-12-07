@@ -7,13 +7,13 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        // Claude 버전은 원본 앱과 나란히 설치되도록 applicationId 만 다르게 둔다(JNI 패키지는 그대로).
-        applicationId = "com.hsh88888.rustpet.claude"
+        // Gemini 판은 Claude 판과 나란히 설치되도록 applicationId 를 따로 둔다(JNI 패키지는 그대로).
+        applicationId = "com.hsh88888.rustpet.gemini"
         minSdk = 26
         targetSdk = 36
         // CI 가 -PbuildNumber=<실행 번호> 를 넘기면 빌드마다 버전 코드가 올라가 덮어 설치된다.
-        versionCode = 142 + ((project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 0)
-        versionName = "1.4.2"
+        versionCode = 200 + ((project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 0)
+        versionName = "2.0.0"
         // 순수 러스트 두뇌는 arm64-v8a JNI .so 로 들어간다.
         ndk {
             abiFilters += listOf("arm64-v8a")

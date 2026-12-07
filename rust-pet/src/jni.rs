@@ -460,3 +460,122 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSave(
         None => 0,
     }
 }
+
+// ---------------------------------------------------------------- 3D 렌더러(OpenGL ES 3.0)
+
+/// GL 스레드에서 매 프레임 — 세계를 러스트 GLES 렌더러로 직접 그린다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesFrame(
+    _env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    width: i32,
+    height: i32,
+) {
+    if let Some(h) = handle_ref(handle) {
+        // 월드 틱이 같은 순간에 돌고 있으면 이 프레임은 건너뛴다(화면 멈춤 없음).
+        if let Ok(s) = h.session.try_lock() {
+            crate::gles::frame(&s.world, width, height);
+        }
+    }
+}
+
+/// GL 컨텍스트가 새로 만들어졌다 — GPU 자원을 다시 잡는다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesReset(_env: JniEnv, _class: JObject) {
+    crate::gles::reset();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesSize(
+    _env: JniEnv,
+    _class: JObject,
+    width: i32,
+    height: i32,
+) {
+    crate::gles::set_size(width, height);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesOrbit(
+    _env: JniEnv,
+    _class: JObject,
+    dx: f32,
+    dy: f32,
+) {
+    crate::gles::orbit(dx, dy);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesZoom(
+    _env: JniEnv,
+    _class: JObject,
+    scale: f32,
+) {
+    crate::gles::zoom(scale);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesHome(_env: JniEnv, _class: JObject) {
+    crate::gles::home_view();
+}
+
+/// 로봇 눈높이(1인칭) — -1 이면 마을 시점.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesEye(
+    _env: JniEnv,
+    _class: JObject,
+    pet_index: i32,
+) {
+    crate::gles::set_eye(if pet_index < 0 { None } else { Some(pet_index as usize) });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesEyePet(_env: JniEnv, _class: JObject) -> i32 {
+    crate::gles::eye_pet().map(|i| i as i32).unwrap_or(-1)
+}
+
+/// 화면 좌표에서 로봇 고르기 — 러스트가 광선을 쏴 판정한다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesPick(
+    _env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    x: f32,
+    y: f32,
+) -> i32 {
+    match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| crate::gles::pick(&s.world, x, y))) {
+        Some(i) => i,
+        None => -1,
+    }
+}
+
+/// 월드 좌표 → 화면 px — 말풍선·이름표를 띄울 자리. "x,y" 또는 빈 문자열.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesProject(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    x: f32,
+    y: f32,
+    z: f32,
+) -> JString {
+    let out = match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| crate::gles::project(&s.world, x, y, z))) {
+        Some(Some((px, py))) => format!("{px:.1},{py:.1}"),
+        _ => String::new(),
+    };
+    unsafe { new_string(env, &out) }
+}
+
+/// 디스크의 `world_state.bin` 을 다시 읽는다 — 백그라운드 진행을 덮어쓰지 않게.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldReload(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+) -> JString {
+    json_guard!(env, with_session(handle, |s| {
+        s.world.reload();
+        json::world_json(&s.world)
+    }))
+}

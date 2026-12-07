@@ -1,0 +1,736 @@
+package com.hsh88888.rustpet;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 화면 위 UI — 예전 pet3d.js 의 HTML HUD 를 **안드로이드 표준 View** 로 다시 만든 것.
+ *
+ * <p>상단 상태 칩·아이콘 단추, 하단 입력창/말하기/가르치기 바, 자산·장부·로봇 정보·차고 패널,
+ * 로봇 이름표와 말풍선을 얹는다. 3D 는 {@link PetGlView} 가 러스트로 그리고, 이 클래스는
+ * 러스트가 돌려준 월드 스냅샷을 글자로 보여 주기만 한다.</p>
+ *
+ * <p>관찰자 모드에서는 UI 를 모두 숨기고, 화면 아무 곳이나 한 번 탭하면 **조용히** 돌아온다
+ * (예전의 "화면을 탭하면 UI 가 돌아와요" 알약 안내는 없앴다).</p>
+ */
+public class PetHud {
+
+    public interface Host {
+        void onSay(String text);
+
+        void onTeach();
+
+        void onMic();
+
+        void onToggleService();
+
+        void onObserver(boolean on);
+
+        void onSelect(int petId);
+
+        void onExit();
+    }
+
+    private final Activity ctx;
+    private final FrameLayout root;
+    private final Host host;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private View topBar;
+    private LinearLayout bottomBar;
+    private LinearLayout chip;
+    private TextView chipText;
+    private TextView chromeText;
+    private EditText input;
+    private TextView micButton;
+
+    private FrameLayout labelsLayer;
+    private final List<TextView> labels = new ArrayList<>();
+    private TextView bubble;
+
+    private View panelAsset;
+    private View panelLedger;
+    private View panelInfo;
+    private View panelGarage;
+    private TextView assetBody;
+    private TextView ledgerBody;
+    private TextView infoBody;
+    private TextView garageBody;
+    private final List<TextView> ledgerTabs = new ArrayList<>();
+    private String ledgerTab = "sum";
+
+    private TextView toast;
+
+    private WorldSnapshot world;
+    private int selected = 0;
+    private boolean observer;
+    private boolean serviceOn;
+    private boolean listening;
+
+    private final Runnable labelTick = new Runnable() {
+        @Override
+        public void run() {
+            positionLabels();
+            ui.postDelayed(this, 120);
+        }
+    };
+
+    public PetHud(Activity activity, FrameLayout root, Host host) {
+        this.ctx = activity;
+        this.root = root;
+        this.host = host;
+        build();
+        ui.postDelayed(labelTick, 200);
+    }
+
+    private int dp(float v) {
+        return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    private static GradientDrawable pill(int color, float radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radius);
+        return d;
+    }
+
+    // ------------------------------------------------------------ 화면 만들기
+
+    private void build() {
+        labelsLayer = new FrameLayout(ctx);
+        labelsLayer.setClipChildren(false);
+        root.addView(labelsLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // ---- 상단 바
+        LinearLayout top = new LinearLayout(ctx);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(10), dp(10), dp(10), 0);
+
+        chip = new LinearLayout(ctx);
+        chip.setOrientation(LinearLayout.VERTICAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setPadding(dp(14), dp(7), dp(16), dp(7));
+        chip.setBackground(pill(0xF2FFFFFF, dp(18)));
+        chipText = new TextView(ctx);
+        chipText.setTextColor(0xFF2C2733);
+        chipText.setTextSize(13f);
+        chipText.setTypeface(Typeface.DEFAULT_BOLD);
+        chipText.setText("러스트 펫 Gemini");
+        chip.addView(chipText);
+        chromeText = new TextView(ctx);
+        chromeText.setTextColor(0xFF6C6577);
+        chromeText.setTextSize(10.5f);
+        chromeText.setVisibility(View.GONE);
+        chip.addView(chromeText);
+        chip.setOnClickListener(v -> host.onToggleService());
+        top.addView(chip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        View spacer = new View(ctx);
+        top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        LinearLayout icons = new LinearLayout(ctx);
+        icons.setOrientation(LinearLayout.HORIZONTAL);
+        icons.setGravity(Gravity.CENTER_VERTICAL);
+        addIcon(icons, "💰", "자산", v -> togglePanel(panelAsset));
+        addIcon(icons, "📒", "장부", v -> togglePanel(panelLedger));
+        addIcon(icons, "👁", "로봇 뷰", v -> toggleEyeView());
+        addIcon(icons, "🏘", "마을 전체", v -> villageView());
+        addIcon(icons, "🚗", "차고·수리소", v -> togglePanel(panelGarage));
+        addIcon(icons, "🫥", "관찰자 모드", v -> setObserver(true));
+        top.addView(icons, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        topBar = top;
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        root.addView(topBar, tlp);
+
+        // ---- 하단 바
+        LinearLayout bottom = new LinearLayout(ctx);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        bottom.setPadding(dp(8), dp(6), dp(8), dp(8));
+        bottom.setBackground(pill(0xE6FFFFFF, dp(20)));
+
+        LinearLayout who = new LinearLayout(ctx);
+        who.setOrientation(LinearLayout.VERTICAL);
+        who.setPadding(dp(8), dp(2), dp(8), dp(2));
+        TextView whoName = new TextView(ctx);
+        whoName.setTextColor(0xFF2C2733);
+        whoName.setTextSize(11.5f);
+        whoName.setTypeface(Typeface.DEFAULT_BOLD);
+        whoName.setText("로봇");
+        who.setTag(whoName);
+        TextView whoSub = new TextView(ctx);
+        whoSub.setTextColor(0xFF7B7387);
+        whoSub.setTextSize(9.5f);
+        who.addView(whoName);
+        who.addView(whoSub);
+        who.setOnClickListener(v -> {
+            hidePanels();
+            showInfo();
+        });
+        bottom.addView(who, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        input = new EditText(ctx);
+        input.setHint("로봇들에게 말해 보세요...");
+        input.setTextSize(12.5f);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        input.setBackground(pill(0xFFF1EEF6, dp(14)));
+        input.setPadding(dp(12), dp(6), dp(12), dp(6));
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                sendBar();
+                return true;
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ilp.leftMargin = dp(4);
+        ilp.rightMargin = dp(4);
+        bottom.addView(input, ilp);
+
+        micButton = barButton("말하기", 0xFF4E86E8, Color.WHITE);
+        micButton.setOnClickListener(v -> host.onMic());
+        bottom.addView(micButton);
+
+        TextView teach = barButton("가르치기", 0xFFF2B233, 0xFF4A3300);
+        teach.setOnClickListener(v -> host.onTeach());
+        LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp2.leftMargin = dp(4);
+        bottom.addView(teach, tlp2);
+
+        bottomBar = bottom;
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        blp.leftMargin = dp(6);
+        blp.rightMargin = dp(6);
+        blp.bottomMargin = dp(6);
+        root.addView(bottomBar, blp);
+
+        // ---- 패널들
+        panelAsset = buildPanel("💰 마을 자산", body -> assetBody = body);
+        panelLedger = buildLedgerPanel();
+        panelInfo = buildPanel("🤖 로봇 정보", body -> infoBody = body);
+        panelGarage = buildPanel("🚗 차고 · 수리소 · 공장", body -> garageBody = body);
+
+        toast = new TextView(ctx);
+        toast.setTextColor(Color.WHITE);
+        toast.setTextSize(12f);
+        toast.setBackground(pill(0xE6404A63, dp(16)));
+        toast.setPadding(dp(14), dp(8), dp(14), dp(8));
+        toast.setVisibility(View.GONE);
+        FrameLayout.LayoutParams tolp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        tolp.topMargin = dp(40);
+        root.addView(toast, tolp);
+    }
+
+    private TextView barButton(String text, int bg, int fg) {
+        TextView b = new TextView(ctx);
+        b.setText(text);
+        b.setTextSize(12f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(fg);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setBackground(pill(bg, dp(14)));
+        return b;
+    }
+
+    private void addIcon(LinearLayout row, String glyph, String desc, View.OnClickListener click) {
+        TextView b = new TextView(ctx);
+        b.setText(glyph);
+        b.setTextSize(15f);
+        b.setGravity(Gravity.CENTER);
+        b.setContentDescription(desc);
+        b.setBackground(pill(0xE6FFFFFF, dp(40)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        lp.leftMargin = dp(5);
+        row.addView(b, lp);
+        b.setOnClickListener(click);
+    }
+
+    private interface BodySetter {
+        void set(TextView body);
+    }
+
+    private View buildPanel(String title, BodySetter setter) {
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(pill(0xF7FFFFFF, dp(18)));
+        panel.setPadding(dp(14), dp(12), dp(14), dp(10));
+        panel.setVisibility(View.GONE);
+        panel.setElevation(dp(6));
+
+        LinearLayout head = new LinearLayout(ctx);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(ctx);
+        t.setText(title);
+        t.setTextSize(13.5f);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(0xFF2C2733);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = new TextView(ctx);
+        close.setText("닫기");
+        close.setTextSize(11f);
+        close.setTextColor(0xFF4E86E8);
+        close.setPadding(dp(8), dp(4), dp(4), dp(4));
+        close.setOnClickListener(v -> panel.setVisibility(View.GONE));
+        head.addView(close);
+        panel.addView(head);
+
+        ScrollView scroll = new ScrollView(ctx);
+        TextView body = new TextView(ctx);
+        body.setTextSize(11.5f);
+        body.setTextColor(0xFF39323F);
+        body.setLineSpacing(dp(3), 1f);
+        scroll.addView(body);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setter.set(body);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        lp.leftMargin = dp(10);
+        lp.rightMargin = dp(10);
+        lp.topMargin = dp(58);
+        lp.bottomMargin = dp(64);
+        root.addView(panel, lp);
+        return panel;
+    }
+
+    private View buildLedgerPanel() {
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(pill(0xF7FFFFFF, dp(18)));
+        panel.setPadding(dp(14), dp(12), dp(14), dp(10));
+        panel.setVisibility(View.GONE);
+        panel.setElevation(dp(6));
+
+        LinearLayout head = new LinearLayout(ctx);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(ctx);
+        t.setText("📒 마을 장부");
+        t.setTextSize(13.5f);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(0xFF2C2733);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = new TextView(ctx);
+        close.setText("닫기");
+        close.setTextSize(11f);
+        close.setTextColor(0xFF4E86E8);
+        close.setOnClickListener(v -> panel.setVisibility(View.GONE));
+        head.addView(close);
+        panel.addView(head);
+
+        LinearLayout tabs = new LinearLayout(ctx);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] defs = {{"sum", "요약"}, {"big", "큰 거래·경기"}, {"wallet", "로봇 지갑"}};
+        for (String[] d : defs) {
+            TextView b = barButton(d[1], 0xFFF0EDF6, 0xFF4A4457);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.rightMargin = dp(4);
+            tabs.addView(b, lp);
+            b.setOnClickListener(v -> {
+                ledgerTab = d[0];
+                refreshLedger();
+            });
+            ledgerTabs.add(b);
+        }
+        panel.addView(tabs);
+        for (TextView b : ledgerTabs) {
+            b.setPadding(dp(6), dp(6), dp(6), dp(6));
+            b.setTextSize(11f);
+        }
+
+        ScrollView scroll = new ScrollView(ctx);
+        ledgerBody = new TextView(ctx);
+        ledgerBody.setTextSize(11.5f);
+        ledgerBody.setLineSpacing(dp(3), 1f);
+        scroll.addView(ledgerBody);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        lp.leftMargin = dp(10);
+        lp.rightMargin = dp(10);
+        lp.topMargin = dp(58);
+        lp.bottomMargin = dp(64);
+        root.addView(panel, lp);
+        return panel;
+    }
+
+    // ------------------------------------------------------------ 상태 반영
+
+    /** 새 월드 스냅샷 — 글자·이름표·말풍선을 다시 그린다. */
+    public void update(WorldSnapshot snapshot) {
+        if (snapshot == null || !snapshot.ok) return;
+        world = snapshot;
+        selected = Math.max(0, Math.min(snapshot.selected, snapshot.pets.size() - 1));
+        WorldPet sel = snapshot.pet(selected);
+        if (sel != null) {
+            TextView name = (TextView) ((LinearLayout) bottomBar.getChildAt(0)).getChildAt(0);
+            TextView sub = (TextView) ((LinearLayout) bottomBar.getChildAt(0)).getChildAt(1);
+            name.setText(sel.chipLine());
+            sub.setText(sel.state.name + (sel.atHome ? " · 집에서 쉬는 중" : ""));
+            input.setHint(sel.name + "에게 말해 보세요...");
+        }
+        ensureLabels(snapshot.pets.size());
+        for (int i = 0; i < labels.size() && i < snapshot.pets.size(); i++) {
+            WorldPet p = snapshot.pets.get(i);
+            labels.get(i).setText(p.name);
+        }
+        chipText.setText("러스트 펫 Gemini · " + snapshot.pets.size() + "마리 · 24h " + (serviceOn ? "ON" : "OFF"));
+        if (panelAsset.getVisibility() == View.VISIBLE) refreshAsset();
+        if (panelLedger.getVisibility() == View.VISIBLE) refreshLedger();
+        if (panelInfo.getVisibility() == View.VISIBLE) refreshInfo();
+        if (panelGarage.getVisibility() == View.VISIBLE) refreshGarage();
+    }
+
+    private void ensureLabels(int count) {
+        while (labels.size() < count) {
+            TextView t = new TextView(ctx);
+            t.setTextSize(9.5f);
+            t.setTextColor(0xFF2C2733);
+            t.setBackground(pill(0xD9FFFFFF, dp(9)));
+            t.setPadding(dp(5), dp(1), dp(5), dp(1));
+            labelsLayer.addView(t, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            labels.add(t);
+        }
+        while (bubble == null) {
+            bubble = new TextView(ctx);
+            bubble.setTextSize(11f);
+            bubble.setTextColor(0xFF2C2733);
+            bubble.setBackground(pill(0xF2FFFFFF, dp(12)));
+            bubble.setPadding(dp(10), dp(6), dp(10), dp(6));
+            bubble.setMaxWidth(dp(230));
+            labelsLayer.addView(bubble, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    /** 이름표·말풍선을 러스트 투영으로 옮긴다. */
+    private void positionLabels() {
+        if (world == null || observer || labelsLayer.getVisibility() != View.VISIBLE) return;
+        int w = root.getWidth();
+        int h = root.getHeight();
+        if (w <= 0 || h <= 0) return;
+        for (int i = 0; i < labels.size(); i++) {
+            TextView t = labels.get(i);
+            if (i >= world.pets.size()) {
+                t.setVisibility(View.GONE);
+                continue;
+            }
+            WorldPet p = world.pets.get(i);
+            String xy = NativePet.nativeGlesProject(handleSafe(), p.x, p.y + 1.0f, p.z);
+            if (xy.isEmpty()) {
+                t.setVisibility(View.GONE);
+                continue;
+            }
+            String[] parts = xy.split(",");
+            if (parts.length != 2) {
+                t.setVisibility(View.GONE);
+                continue;
+            }
+            float px = Float.parseFloat(parts[0]);
+            float py = Float.parseFloat(parts[1]);
+            if (px < -40 || py < -40 || px > w + 40 || py > h + 40) {
+                t.setVisibility(View.GONE);
+                continue;
+            }
+            t.setVisibility(View.VISIBLE);
+            t.setX(px - t.getWidth() * 0.5f);
+            t.setY(py - dp(18));
+        }
+        WorldPet sel = world.pet(selected);
+        if (sel == null) {
+            if (bubble != null) bubble.setVisibility(View.GONE);
+            return;
+        }
+        String xy = NativePet.nativeGlesProject(handleSafe(), sel.x, sel.y + 1.5f, sel.z);
+        if (xy.isEmpty()) {
+            bubble.setVisibility(View.GONE);
+            return;
+        }
+        String[] parts = xy.split(",");
+        if (parts.length != 2) {
+            bubble.setVisibility(View.GONE);
+            return;
+        }
+        float px = Float.parseFloat(parts[0]);
+        float py = Float.parseFloat(parts[1]);
+        bubble.setText(sel.hint);
+        bubble.setVisibility(View.VISIBLE);
+        bubble.setX(Math.max(dp(6), Math.min(w - dp(200), px - bubble.getWidth() * 0.5f)));
+        bubble.setY(Math.max(dp(50), py - bubble.getHeight() - dp(8)));
+    }
+
+    private long handleSafe() {
+        return ctx instanceof MainActivity ? ((MainActivity) ctx).handleValue() : 0L;
+    }
+
+    public void setChrome(String line) {
+        if (line == null || line.isEmpty()) {
+            chromeText.setVisibility(View.GONE);
+            return;
+        }
+        chromeText.setText(line);
+        chromeText.setVisibility(View.VISIBLE);
+    }
+
+    public void setServiceOn(boolean on) {
+        serviceOn = on;
+        if (world != null) {
+            chipText.setText("러스트 펫 Gemini · " + world.pets.size() + "마리 · 24h " + (on ? "ON" : "OFF"));
+        } else {
+            chipText.setText("러스트 펫 Gemini · 24h " + (on ? "ON" : "OFF"));
+        }
+    }
+
+    public void toast(String text) {
+        if (text == null || text.isEmpty()) return;
+        toast.setText(text);
+        toast.setVisibility(View.VISIBLE);
+        toast.animate().cancel();
+        toast.setAlpha(1f);
+        ui.postDelayed(() -> toast.animate().alpha(0f).setDuration(400).withEndAction(() -> {
+            toast.setVisibility(View.GONE);
+            toast.setAlpha(1f);
+        }), 2200);
+    }
+
+    public void heardText(String text) {
+        if (text != null) input.setText(text);
+    }
+
+    public void partialText(String text) {
+        if (text != null) input.setHint(text + " …");
+    }
+
+    public void setMicState(boolean on) {
+        micButton.setText(on ? "듣는 중…" : "말하기");
+        micButton.setBackground(pill(on ? 0xFFE85C6A : 0xFF4E86E8, dp(14)));
+    }
+
+    public void setListening(boolean on) {
+        listening = on;
+        setMicState(on);
+    }
+
+    public boolean isListening() {
+        return listening;
+    }
+
+    /** 관찰자 모드 — UI 를 전부 숨긴다(안내 알약 없음). */
+    public void setObserver(boolean on) {
+        if (observer == on) return;
+        observer = on;
+        int vis = on ? View.GONE : View.VISIBLE;
+        topBar.setVisibility(vis);
+        bottomBar.setVisibility(vis);
+        labelsLayer.setVisibility(vis);
+        if (on) hidePanels();
+        host.onObserver(on);
+    }
+
+    public boolean isObserver() {
+        return observer;
+    }
+
+    public int selected() {
+        return selected;
+    }
+
+    public void select(int index) {
+        selected = Math.max(0, Math.min(index, world == null ? 0 : world.pets.size() - 1));
+    }
+
+    public void onPick(int petId) {
+        if (observer) {
+            // 관찰자 모드에서는 화면 아무 곳이나 탭하면 조용히 돌아온다.
+            setObserver(false);
+            return;
+        }
+        if (petId < 0) return;
+        selected = petId;
+        host.onSelect(petId);
+    }
+
+    /** 뒤로 가기 — 열린 패널/관찰자 모드를 먼저 닫는다. */
+    public boolean back() {
+        if (observer) {
+            setObserver(false);
+            return true;
+        }
+        if (panelAsset.getVisibility() == View.VISIBLE || panelLedger.getVisibility() == View.VISIBLE
+                || panelInfo.getVisibility() == View.VISIBLE || panelGarage.getVisibility() == View.VISIBLE) {
+            hidePanels();
+            return true;
+        }
+        if (NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0) {
+            NativePet.nativeGlesEye(-1);
+            toast("마을 시점으로 돌아왔어요");
+            return true;
+        }
+        return false;
+    }
+
+    private void sendBar() {
+        String text = input.getText() == null ? "" : input.getText().toString().trim();
+        if (text.isEmpty()) return;
+        input.setText("");
+        host.onSay(text);
+    }
+
+    private void hidePanels() {
+        panelAsset.setVisibility(View.GONE);
+        panelLedger.setVisibility(View.GONE);
+        panelInfo.setVisibility(View.GONE);
+        panelGarage.setVisibility(View.GONE);
+    }
+
+    private void togglePanel(View panel) {
+        boolean was = panel.getVisibility() == View.VISIBLE;
+        hidePanels();
+        if (was) return;
+        panel.setVisibility(View.VISIBLE);
+        if (panel == panelAsset) refreshAsset();
+        else if (panel == panelLedger) refreshLedger();
+        else if (panel == panelInfo) refreshInfo();
+        else if (panel == panelGarage) refreshGarage();
+    }
+
+    private void toggleEyeView() {
+        if (!NativePet.isLoaded()) return;
+        int now = NativePet.nativeGlesEyePet();
+        if (now >= 0) {
+            NativePet.nativeGlesEye(-1);
+            toast("마을 시점으로 돌아왔어요");
+        } else {
+            NativePet.nativeGlesEye(selected);
+            WorldPet p = world == null ? null : world.pet(selected);
+            toast((p == null ? "로봇" : p.name) + "의 눈으로 보는 중 — 끌어서 둘러보세요");
+        }
+    }
+
+    private void villageView() {
+        if (NativePet.isLoaded()) {
+            NativePet.nativeGlesEye(-1);
+            NativePet.nativeGlesHome();
+        }
+        setObserver(false);
+        hidePanels();
+        toast("마을 전체를 봅니다");
+    }
+
+    private void refreshAsset() {
+        if (world == null || assetBody == null) return;
+        StringBuilder b = new StringBuilder();
+        b.append(world.economyLine()).append("\n\n");
+        List<String> rows = world.assetTable();
+        for (String r : rows) b.append("· ").append(r).append('\n');
+        b.append('\n').append("행복도 ").append(Math.round(world.happiness * 100)).append("%")
+                .append(" · 일하는 중 ").append(world.workCount)
+                .append(" · 노는 중 ").append(world.playCount);
+        assetBody.setText(b.toString());
+    }
+
+    private void refreshLedger() {
+        if (world == null || ledgerBody == null) return;
+        for (TextView b : ledgerTabs) b.setBackground(pill(0xFFF0EDF6, dp(14)));
+        String[] names = {"요약", "큰 거래·경기", "로봇 지갑"};
+        for (int i = 0; i < ledgerTabs.size(); i++) {
+            String key = i == 0 ? "sum" : i == 1 ? "big" : "wallet";
+            if (key.equals(ledgerTab)) ledgerTabs.get(i).setBackground(pill(0xFFFFE3A6, dp(14)));
+            ledgerTabs.get(i).setText(names[i]);
+        }
+        StringBuilder b = new StringBuilder();
+        List<String> rows;
+        if ("big".equals(ledgerTab)) rows = world.bigRows();
+        else if ("wallet".equals(ledgerTab)) rows = world.walletRows();
+        else rows = world.summaryRows();
+        for (String r : rows) b.append(r).append('\n');
+        if (world.race != null) b.append('\n').append(world.race.line());
+        ledgerBody.setText(b.toString());
+    }
+
+    private void showInfo() {
+        panelInfo.setVisibility(View.VISIBLE);
+        refreshInfo();
+    }
+
+    private void refreshInfo() {
+        if (world == null || infoBody == null) return;
+        WorldPet p = world.pet(selected);
+        if (p == null) {
+            infoBody.setText("로봇이 아직 없어요");
+            return;
+        }
+        StringBuilder b = new StringBuilder();
+        b.append(p.name).append(" · ").append(p.personality)
+                .append(p.roleLabel().isEmpty() ? "" : " · " + p.roleLabel()).append('\n');
+        b.append(p.hint).append("\n\n");
+        b.append(p.inventoryText()).append("\n\n");
+        b.append("—— 최근 장부 ——\n");
+        if (p.ledger.isEmpty()) b.append("아직 거래가 없어요\n");
+        for (WorldPet.Deal d : p.ledger) {
+            String sign = d.amount >= 0 ? "+" : "-";
+            b.append("· ").append(d.item).append("  ").append(sign).append(WorldPet.won(Math.abs(d.amount)))
+                    .append("  (").append(WorldPet.kindLabel(d.kind)).append(")")
+                    .append("  잔고 ").append(WorldPet.won(d.balance)).append('\n');
+        }
+        infoBody.setText(b.toString());
+    }
+
+    private void refreshGarage() {
+        if (world == null || garageBody == null) return;
+        StringBuilder b = new StringBuilder();
+        b.append("🏭 협동조합 공장 — 로봇들이 만드는 물건\n");
+        for (WorldSnapshot.FactoryItem f : world.factoryItems) {
+            b.append("· ").append(f.name).append("  재고 ").append(f.stock)
+                    .append(" · 생산 ").append(f.made).append(" · 사용 ").append(f.used).append('\n');
+        }
+        b.append("· 공장 금고 ").append(WorldPet.won(world.factoryVault))
+                .append(" · 생산 누계 ").append(WorldPet.won(world.factoryProduction)).append("\n\n");
+        b.append("🚗 로봇별 차고 상태\n");
+        for (WorldPet p : world.pets) {
+            b.append("· ").append(p.name).append("  ").append(p.car == 0 ? "걸어 다님" : p.carName)
+                    .append("  모터 ").append(p.motor).append(" · 타이어 ").append(p.tires)
+                    .append("  로봇부품 ").append(p.parts).append("  지능 Lv.").append(p.skillLevel).append('\n');
+        }
+        b.append("\n🛠 수리소는 로봇 정비(🧰)와 부품·차량 튜닝(⚙)을 모두 맡습니다.");
+        garageBody.setText(b.toString());
+    }
+
+    public void destroy() {
+        ui.removeCallbacksAndMessages(null);
+    }
+}

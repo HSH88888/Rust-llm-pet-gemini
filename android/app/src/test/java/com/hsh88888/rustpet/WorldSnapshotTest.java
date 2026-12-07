@@ -136,7 +136,9 @@ public class WorldSnapshotTest {
         assertEquals(1, bori.jobs);
         assertEquals("shop", bori.mode);
         assertEquals("2승/5전", bori.record());
-        assertEquals("💰 490만 · 정원집 · 터보칩 · 2승/5전", bori.walletLine());
+        assertEquals("💰 490만 · 정원집 · 걸어 다님 · 2승/5전", bori.walletLine());
+        assertEquals(0, bori.car);
+        assertEquals("걸어 다님", bori.carName);
     }
 
     @Test
@@ -173,9 +175,9 @@ public class WorldSnapshotTest {
         assertEquals(1, w.race.bets);
         assertEquals(-1, w.race.winnerId);
         assertTrue(w.race.involves(3) && w.race.involves(5) && !w.race.involves(10));
-        assertEquals("🏁 보리 vs 토토 · 판돈 50만 · 응원 1명 · 28% / 24%", w.race.line());
+        assertEquals("🏁 🏃 보리 vs 토토 · 맨몸 달리기 · 판돈 50만 · 응원 1명 · 28% / 24%", w.race.line());
         assertTrue(w.economyLine().contains("경기 6회"));
-        assertTrue(w.economyLine().contains("상점 매출 2,710만"));
+        assertTrue(w.economyLine().contains("마을 자산"));
     }
 
     @Test
@@ -185,7 +187,7 @@ public class WorldSnapshotTest {
                 + "\"note\":\"보리 승! 상금 96만 · 수수료 4만\"},\"pets\":[]}");
         assertNotNull(w.race);
         assertTrue(w.race.finished());
-        assertEquals("🏁 보리 승! 상금 96만 · 수수료 4만", w.race.line());
+        assertEquals("🏁 🏃 보리 승! 상금 96만 · 수수료 4만", w.race.line());
         assertNull(WorldSnapshot.parse("{\"ok\":true,\"race\":null,\"pets\":[]}").race);
     }
 

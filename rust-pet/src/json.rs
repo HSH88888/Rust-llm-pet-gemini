@@ -238,8 +238,41 @@ pub fn world_json(w: &World) -> String {
             None => "null".to_string(),
         };
         let cheer = w.cheer_slot(i).map(|k| k as i64).unwrap_or(-1);
+        // 기념품 — 놀이공원에서 받은 것들
+        let mut gifts = String::new();
+        for (k, g) in crate::econ::SOUVENIRS.iter().enumerate() {
+            if p.souvenirs & (1 << k) != 0 {
+                if !gifts.is_empty() {
+                    gifts.push(',');
+                }
+                gifts.push_str(&format!("\"{}\"", g));
+            }
+        }
+        // 로봇별 상세 장부 — 최근 10줄과 누적 수입·지출
+        let mut ledger = String::new();
+        let (mut income, mut spent) = (0i64, 0i64);
+        for d in w.deals.iter().filter(|d| d.who == i) {
+            if d.amount >= 0 {
+                income += d.amount;
+            } else {
+                spent -= d.amount;
+            }
+        }
+        for (k, d) in w.deals.iter().filter(|d| d.who == i).rev().take(10).enumerate() {
+            if k > 0 {
+                ledger.push(',');
+            }
+            ledger.push_str(&format!(
+                "{{\"clock\":{},\"kind\":\"{}\",\"item\":\"{}\",\"amount\":{},\"balance\":{}}}",
+                num(d.clock),
+                d.kind.key(),
+                esc(&d.item),
+                d.amount,
+                d.balance
+            ));
+        }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             p.role,
@@ -280,6 +313,20 @@ pub fn world_json(w: &World) -> String {
             errand,
             cheer,
             crate::chest::chest_json(p, w.clock),
+            p.wallet.car,
+            esc(p.wallet.car_name()),
+            p.wallet.motor,
+            esc(p.wallet.motor_name()),
+            p.wallet.tires,
+            esc(p.wallet.tire_name()),
+            p.wallet.parts,
+            esc(p.wallet.part_name()),
+            num(p.skill),
+            (p.skill * 5.0).floor() as i64 + 1,
+            gifts,
+            ledger,
+            income,
+            spent,
             esc(&p.hint)
         ));
     }
@@ -348,23 +395,28 @@ pub fn world_json(w: &World) -> String {
                 ));
             }
             format!(
-                "{{\"seq\":{},\"phase\":\"{}\",\"aId\":{},\"bId\":{},\"aName\":\"{}\",\"bName\":\"{}\",\"stake\":{},\"progressA\":{},\"progressB\":{},\"speedA\":{},\"speedB\":{},\"leader\":{},\"leadChanges\":{},\"kickedA\":{},\"kickedB\":{},\"gap\":{},\"t\":{},\"proposer\":{},\"note\":\"{}\",\"winnerId\":{},\"bets\":[{}]}}",
+                "{{\"seq\":{},\"phase\":\"{}\",\"kind\":\"{}\",\"kindLabel\":\"{}\",\"laps\":{},\"aId\":{},\"bId\":{},\"aName\":\"{}\",\"bName\":\"{}\",\"stake\":{},\"progressA\":{},\"progressB\":{},\"lapA\":{},\"lapB\":{},\"speedA\":{},\"speedB\":{},\"leader\":{},\"leadChanges\":{},\"kickedA\":{},\"kickedB\":{},\"gap\":{},\"t\":{},\"proposer\":{},\"note\":\"{}\",\"winnerId\":{},\"bets\":[{}]}}",
                 r.seq,
                 r.phase.key(),
+                r.kind.key(),
+                r.kind.label(),
+                r.laps,
                 r.a,
                 r.b,
                 esc(w.pets[r.a].name),
                 esc(w.pets[r.b].name),
                 r.stake,
-                num(r.progress[0].min(1.0)),
-                num(r.progress[1].min(1.0)),
+                num(r.progress[0].min(r.laps as f32)),
+                num(r.progress[1].min(r.laps as f32)),
+                r.lap_no(0),
+                r.lap_no(1),
                 num(r.speed[0]),
                 num(r.speed[1]),
                 r.racer(r.leader as usize),
                 r.lead_changes,
                 r.kicked[0],
                 r.kicked[1],
-                num((r.progress[0] - r.progress[1]).abs() * crate::econ::LAP_LENGTH),
+                num((r.progress[0] - r.progress[1]).abs() * r.kind.lap_len()),
                 num(r.t),
                 r.proposer,
                 esc(&r.note),
@@ -470,8 +522,20 @@ pub fn world_json(w: &World) -> String {
         }
     };
     let hour = w.hour();
+    // 공장이 만든 물건별 재고·생산·사용량
+    let mut factory_items = String::new();
+    for (k, item) in crate::econ::FACTORY_ITEMS.iter().enumerate() {
+        if k > 0 {
+            factory_items.push(',');
+        }
+        factory_items.push_str(&format!(
+            "{{\"name\":\"{}\",\"stock\":{},\"made\":{},\"used\":{}}}",
+            item, w.factory_stock[k], w.factory_made[k], w.factory_used[k]
+        ));
+    }
+    let (work_count, play_count) = w.activity_split();
     format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":6,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":7,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{},\"production\":{},\"items\":[{}]}},\"park\":{{\"visits\":{},\"revenue\":{},\"ticket\":{}}},\"happiness\":{},\"activity\":{{\"work\":{},\"play\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
@@ -494,6 +558,14 @@ pub fn world_json(w: &World) -> String {
         crate::world::VILLAGER_COUNT,
         w.merchant_fees,
         w.factory_wages,
+        w.production_total,
+        factory_items,
+        w.park_visits,
+        w.park_revenue,
+        crate::econ::PARK_TICKET,
+        num(w.happiness()),
+        work_count,
+        play_count,
         w.bank_capital,
         w.pets.iter().map(|p| p.wallet.deposit).sum::<i64>(),
         w.pets.iter().map(|p| p.wallet.loan).sum::<i64>(),
@@ -707,8 +779,8 @@ mod tests {
         assert!(j.contains("\"money\":10000000"));
         assert!(j.contains("\"houseName\":\"텐트\""));
         // 가게 5곳·집 안·가슴 창
-        assert_eq!(j.matches("\"revenue\":").count(), 7, "상가 전체 1 + 가게 6");
-        for key in ["\"furniture\":[", "\"homeActivity\":", "\"chest\":{", "\"errand\":", "\"cheerSlot\":"] {
+        assert_eq!(j.matches("\"revenue\":").count(), 8, "상가 전체 1 + 가게 6 + 놀이공원 1");
+        for key in ["\"furniture\":[", "\"homeActivity\":", "\"chest\":{", "\"errand\":", "\"cheerSlot\":", "\"carName\":", "\"partsName\":", "\"skill\":", "\"ledger\":[", "\"souvenirs\":["] {
             assert_eq!(j.matches(key).count(), 15, "{key}");
         }
     }
@@ -724,7 +796,7 @@ mod tests {
         // v1.2.0 마을 — 집 좌표와 '집에서 쉬는 중' 상태가 함께 내려간다.
         assert_eq!(j.matches("\"homeX\":").count(), 15);
         assert_eq!(j.matches("\"atHome\":").count(), 15);
-        assert!(j.contains("\"radius\":48"), "{}", &j[..120]);
+        assert!(j.contains("\"radius\":100"), "{}", &j[..120]);
         assert!(j.contains("\"heard\":{\"text\":\"안녕\""), "들은 말과 이유가 실린다");
         for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {
             assert!(j.contains(name), "missing {name}");

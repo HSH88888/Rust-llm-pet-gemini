@@ -22,26 +22,25 @@ import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
- * 펫 화면 — 3D 마을이 화면 100%를 차지한다.
+ * 펫 화면 — 순수 러스트 OpenGL ES 3.0 마을이 화면 전체를 채운다.
  *
- * <p>아래쪽 반화면 컨트롤 패널은 없앴다. 화면 위 UI(상단 칩·아이콘·하단 슬림 바·관찰자 모드)는
- * 3D 화면(assets/pet3d.js)이 직접 그리고, 이 액티비티는 그 요청을 받아 처리한다 —
- * 말하기(음성 인식), 가르치기(감정 고르기), 24시간 백그라운드, 시스템 바 숨김.</p>
+ * <p>3D 와 카메라·레이캐스트는 러스트({@link PetGlView} → `gles.rs`), 화면 위 UI 는
+ * 안드로이드 View({@link PetHud})가 맡는다. 이 액티비티는 말하기(음성 인식)·가르치기·
+ * 24시간 백그라운드·시스템 바 숨김만 이어 붙인다.</p>
  */
-public class MainActivity extends android.app.Activity implements RecognitionListener {
+public class MainActivity extends android.app.Activity implements RecognitionListener, PetHud.Host {
     private static final int REQ_AUDIO = 401;
     private static final int REQ_NOTIFY = 402;
     private static final long TICK_MS = 500L;
 
     private long handle;
-    private Pet3DView petView;
+    private PetGlView petView;
+    private PetHud hud;
     private FrameLayout root;
 
     private final List<PetState> states = new ArrayList<>();
@@ -51,7 +50,6 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private SpeechRecognizer recognizer;
     private boolean listening = false;
     private long lastPartialAt = 0L;
-    private int pad;
     private boolean immersive = true;
 
     private static final String PREFS = "rust_pet_world";
@@ -67,28 +65,34 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         }
     };
 
+    /** 화면 HUD 가 렌더러 핸들을 볼 수 있게. */
+    long handleValue() {
+        return handle;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        pad = dp(12);
         setContentView(buildUi());
         applyImmersive(true);
         applyInsets();
 
         if (!NativePet.load()) {
-            petView.toast("엔진을 불러오지 못했어요: " + NativePet.loadError());
+            hud.toast("엔진을 불러오지 못했어요: " + NativePet.loadError());
             return;
         }
         handle = NativePet.nativeOpen(getFilesDir().getAbsolutePath());
         if (handle == 0) {
-            petView.toast("펫을 열지 못했어요.");
+            hud.toast("펫을 열지 못했어요.");
             return;
         }
+        petView.setHandle(handle);
         loadStates();
         String firstJson = NativePet.nativeWorld(handle);
         world = WorldSnapshot.parse(firstJson);
-        petView.setWorld(firstJson, world, false);
-        petView.setServiceOn(PetWorldService.isEnabled(this));
+        hud.update(world);
+        hud.setServiceOn(PetWorldService.isEnabled(this));
+        if (world != null) hud.setChrome(world.summary);
     }
 
     // ------------------------------------------------------------ 화면 구성
@@ -97,36 +101,26 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    /** 3D 뷰 하나가 화면 전체 — UI 는 그 안(HTML)에서 그린다. */
     private View buildUi() {
         root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF0E1018);
+        root.setBackgroundColor(0xFF8FC3EA);
 
-        petView = new Pet3DView(this);
-        petView.setOnPetTap(index -> {
-            if (handle != 0) {
-                String json = NativePet.nativeWorldSelect(handle, index);
-                world = WorldSnapshot.parse(json);
-                petView.setWorld(json, world, true);
+        petView = new PetGlView(this);
+        petView.setListener(new PetGlView.Listener() {
+            @Override
+            public void onPick(int petIndex) {
+                if (hud != null) hud.onPick(petIndex);
+            }
+
+            @Override
+            public void onScreenTap() {
+                // 관찰자 모드에서만 의미가 있다 — HUD 가 알아서 UI 를 되살린다.
             }
         });
-        petView.setOnVisit(index -> {
-            if (handle != 0) {
-                String json = NativePet.nativeWorldVisit(handle, index);
-                world = WorldSnapshot.parse(json);
-                petView.setWorld(json, world, true);
-            }
-        });
-        petView.setOnSay(text -> react(text));
-        petView.setOnTeach(() -> showTeachDialog());
-        petView.setOnMic(this::startListening);
-        petView.setOnToggleService(this::toggleBackground);
-        // 관찰자 모드에서도 시스템 바는 이미 숨겨져 있다 — 다시 보이지 않게 유지한다.
-        petView.setOnObserver(on -> applyImmersive(true));
-        petView.setOnBack(this::onBackPressed);
-        petView.setOnExit(this::finish);
         root.addView(petView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        hud = new PetHud(this, root, this);
         return root;
     }
 
@@ -148,7 +142,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         root.requestApplyInsets();
     }
 
-    /** 시스템 바까지 숨기는 진짜 전체 화면(관찰자 모드에서도 쓴다). */
+    /** 시스템 바까지 숨기는 진짜 전체 화면. */
     private void applyImmersive(boolean on) {
         immersive = on;
         if (Build.VERSION.SDK_INT >= 30) {
@@ -172,8 +166,18 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
 
     @Override
     public void onBackPressed() {
-        // 관찰자 모드면 먼저 UI 를 되살린다.
-        petView.back();
+        // 화면이 아직 만들어지지 않았거나 HUD 가 없어도 안전하게.
+        boolean handled = false;
+        try {
+            handled = hud != null && hud.back();
+        } catch (RuntimeException ignored) {
+        }
+        if (handled) return;
+        try {
+            super.onBackPressed();
+        } catch (RuntimeException e) {
+            finish();
+        }
     }
 
     private void loadStates() {
@@ -183,7 +187,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 states.add(PetState.parse(o));
             }
         } catch (RuntimeException e) {
-            petView.toast("상태 목록을 읽지 못했어요");
+            hud.toast("상태 목록을 읽지 못했어요");
         }
     }
 
@@ -198,12 +202,10 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             String json = NativePet.nativeWorldTick(handle, dt);
             world = WorldSnapshot.parse(json);
             rememberTick(now);
-            petView.setWorld(json, world, true);
-            if (world != null) {
-                petView.setChrome(world.summary);
-            }
+            hud.update(world);
+            if (world != null) hud.setChrome(world.summary);
         } catch (RuntimeException e) {
-            petView.toast("생활 틱 오류: " + e.getMessage());
+            hud.toast("생활 틱 오류: " + e.getMessage());
         }
     }
 
@@ -212,7 +214,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     }
 
     /** 로봇들에게 말을 건다 — 12마리가 각자 성격대로 반응한다. */
-    private void react(String text) {
+    @Override
+    public void onSay(String text) {
         if (handle == 0 || text == null) return;
         String trimmed = text.trim();
         if (trimmed.isEmpty()) return;
@@ -221,33 +224,65 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             String json = NativePet.nativeWorldSay(handle, trimmed);
             world = WorldSnapshot.parse(json);
             if (world != null && !world.ok) {
-                petView.toast("반응을 읽지 못했어요: " + world.error);
+                hud.toast("반응을 읽지 못했어요: " + world.error);
                 return;
             }
-            petView.setWorld(json, world, true);
-            petView.glance();
-            WorldPet p = petView.pet(petView.selected());
+            hud.update(world);
+            WorldPet p = hud != null && world != null ? world.pet(hud.selected()) : null;
             if (p != null) {
                 lastSay = "“" + trimmed + "” → " + p.name + "는 " + p.state.name;
-                petView.setChrome(lastSay);
+                hud.setChrome(lastSay);
             }
         } catch (RuntimeException e) {
-            petView.toast("반응 중 오류: " + e.getMessage());
+            hud.toast("반응 중 오류: " + e.getMessage());
         }
+    }
+
+    @Override
+    public void onSelect(int petId) {
+        if (handle == 0) return;
+        String json = NativePet.nativeWorldSelect(handle, petId);
+        world = WorldSnapshot.parse(json);
+        hud.update(world);
+    }
+
+    @Override
+    public void onTeach() {
+        showTeachDialog();
+    }
+
+    @Override
+    public void onMic() {
+        startListening();
+    }
+
+    @Override
+    public void onToggleService() {
+        toggleBackground();
+    }
+
+    @Override
+    public void onObserver(boolean on) {
+        applyImmersive(true);
+    }
+
+    @Override
+    public void onExit() {
+        finish();
     }
 
     // ------------------------------------------------------------ 가르치기
 
     private void showTeachDialog() {
         if (states.isEmpty()) {
-            petView.toast("상태 목록이 아직 없어요.");
+            hud.toast("상태 목록이 아직 없어요.");
             return;
         }
         if (lastText == null) {
-            petView.toast("먼저 로봇에게 말을 걸어 주세요.");
+            hud.toast("먼저 로봇에게 말을 걸어 주세요.");
             return;
         }
-        final int[] picked = {11 * 4 + 1}; // 평온·조금
+        final int[] picked = {11 * 4 + 1};
         final boolean[] all = {false};
 
         ScrollView scroll = new ScrollView(this);
@@ -268,7 +303,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         trp.topMargin = dp(8);
         box.addView(targetRow, trp);
 
-        WorldPet sel = petView.pet(petView.selected());
+        WorldPet sel = world == null ? null : world.pet(hud.selected());
         String selName = sel == null ? "선택한 로봇" : sel.name;
         Button toOne = new Button(this);
         toOne.setText(selName + "에게");
@@ -289,9 +324,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         box.addView(preview);
 
         PetView mini = new PetView(this);
-        LinearLayout.LayoutParams miniLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(132));
-        box.addView(mini, miniLp);
+        box.addView(mini, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(132)));
 
         TextView emotionLabel = new TextView(this);
         emotionLabel.setText("감정 (30)");
@@ -383,6 +416,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 .setPositiveButton("가르치기", null)
                 .setNegativeButton("취소", null)
                 .create();
+        final String taught = lastText;
         dialog.setOnShowListener(d -> {
             toOne.setBackgroundColor(0xFFFFE3A6);
             toOne.setOnClickListener(v -> {
@@ -397,15 +431,15 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             });
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 int id = Math.max(0, Math.min(states.size() - 1, picked[0]));
-                int target = all[0] ? -1 : petView.selected();
-                String json = NativePet.nativeWorldTeach(handle, lastText, target, id);
+                int target = all[0] ? -1 : hud.selected();
+                String json = NativePet.nativeWorldTeach(handle, taught, target, id);
                 world = WorldSnapshot.parse(json);
-                petView.setWorld(json, world, true);
-                WorldPet p = petView.pet(all[0] ? 0 : target);
-                lastSay = "가르쳤어요: \"" + lastText + "\" → " + states.get(id).name
+                hud.update(world);
+                WorldPet p = world.pet(all[0] ? 0 : target);
+                lastSay = "가르쳤어요: \"" + taught + "\" → " + states.get(id).name
                         + (all[0] ? " (모두에게)" : " (" + (p == null ? "" : p.name) + "에게)");
-                petView.setChrome(lastSay);
-                petView.toast(lastSay);
+                hud.setChrome(lastSay);
+                hud.toast(lastSay);
                 dialog.dismiss();
             });
         });
@@ -419,7 +453,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private void toggleBackground() {
         boolean on = !PetWorldService.isEnabled(this);
         setBackground(on);
-        petView.setServiceOn(on);
+        hud.setServiceOn(on);
     }
 
     private void setBackground(boolean on) {
@@ -430,11 +464,11 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             }
             PetWorldService.setEnabled(this, true);
             startWorldService(PetWorldService.ACTION_START);
-            petView.toast("24시간 생활을 켰어요. 알림에서도 볼 수 있어요.");
+            hud.toast("24시간 생활을 켰어요. 알림에서도 볼 수 있어요.");
         } else {
             PetWorldService.setEnabled(this, false);
             stopService(new Intent(this, PetWorldService.class));
-            petView.toast("24시간 생활을 껐어요.");
+            hud.toast("24시간 생활을 껐어요.");
         }
     }
 
@@ -442,13 +476,14 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         Intent i = new Intent(this, PetWorldService.class);
         i.setAction(action);
         try {
-            if (action.equals(PetWorldService.ACTION_START)) {
+            if (PetWorldService.ACTION_START.equals(action) || PetWorldService.ACTION_RESUME.equals(action)) {
+                // 서비스가 startForeground 를 부르므로 언제나 포그라운드로 띄운다.
                 startForegroundService(i);
             } else {
                 startService(i);
             }
         } catch (RuntimeException e) {
-            petView.toast("백그라운드 시작 실패: " + e.getMessage());
+            hud.toast("백그라운드 시작 실패: " + e.getMessage());
         }
     }
 
@@ -464,7 +499,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             return;
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            petView.toast("이 기기에서는 음성 인식을 쓸 수 없어요. 텍스트로 말해 주세요.");
+            hud.toast("이 기기에서는 음성 인식을 쓸 수 없어요. 텍스트로 말해 주세요.");
             return;
         }
         if (recognizer == null) {
@@ -481,13 +516,12 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         try {
             recognizer.startListening(intent);
             listening = true;
-            petView.setListening(true);
-            petView.setMicState(true);
-            petView.toast("듣고 있어요. 편하게 말해 주세요.");
+            hud.setListening(true);
+            hud.toast("듣고 있어요. 편하게 말해 주세요.");
         } catch (RuntimeException e) {
             listening = false;
-            petView.setListening(false);
-            petView.toast("음성 인식을 시작하지 못했어요: " + e.getMessage());
+            hud.setListening(false);
+            hud.toast("음성 인식을 시작하지 못했어요: " + e.getMessage());
         }
     }
 
@@ -503,8 +537,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
 
     private void finishListening() {
         listening = false;
-        petView.setListening(false);
-        petView.setMicState(false);
+        hud.setListening(false);
     }
 
     @Override
@@ -514,18 +547,18 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 startListening();
             } else {
-                petView.toast("마이크 권한이 없어 음성으로는 들을 수 없어요.");
+                hud.toast("마이크 권한이 없어 음성으로는 들을 수 없어요.");
             }
         } else if (requestCode == REQ_NOTIFY) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                petView.toast("알림 권한을 받았어요.");
+                hud.toast("알림 권한을 받았어요.");
             }
         }
     }
 
     @Override
     public void onReadyForSpeech(Bundle params) {
-        petView.toast("듣고 있어요…");
+        hud.toast("듣고 있어요…");
     }
 
     @Override
@@ -548,7 +581,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     @Override
     public void onError(int error) {
         finishListening();
-        petView.toast(speechError(error));
+        hud.toast(speechError(error));
     }
 
     @Override
@@ -556,12 +589,11 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         finishListening();
         String text = best(results);
         if (text == null || text.trim().isEmpty()) {
-            petView.toast("잘 못 들었어요. 다시 말해 주세요.");
+            hud.toast("잘 못 들었어요. 다시 말해 주세요.");
             return;
         }
-        // 화면 쪽 입력창에도 채우고 바로 반응한다.
-        petView.heardText(text);
-        react(text);
+        hud.heardText(text);
+        onSay(text);
     }
 
     @Override
@@ -571,7 +603,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         long now = System.currentTimeMillis();
         if (now - lastPartialAt < 380) return;
         lastPartialAt = now;
-        petView.partialText(text);
+        hud.partialText(text);
     }
 
     @Override
@@ -608,22 +640,25 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     @Override
     protected void onResume() {
         super.onResume();
-        // 앱이 보이는 동안은 앱이 직접 생활을 굴린다(서비스 틱은 잠시 멈춤).
-        petView.setServiceOn(PetWorldService.isEnabled(this));
+        petView.onResume();
+        hud.setServiceOn(PetWorldService.isEnabled(this));
         if (PetWorldService.isEnabled(this)) startWorldService(PetWorldService.ACTION_PAUSE);
         if (handle != 0) {
             long last = getSharedPreferences(PREFS, MODE_PRIVATE).getLong(KEY_LAST_TICK, 0L);
             long gap = last == 0L ? 0L : (System.currentTimeMillis() - last) / 1000L;
             String json;
             if (gap >= 10L) {
-                // 앱을 나가 있던 동안의 생활을 한 번에 보정한다.
+                // 백그라운드 서비스가 저장해 둔 최신 상태를 먼저 읽어 온다 —
+                // 메모리 상태로 그 사이 진행을 덮어쓰지 않는다.
+                NativePet.nativeWorldReload(handle);
                 json = NativePet.nativeWorldTick(handle, Math.min((float) gap, 86_400f));
             } else {
                 json = NativePet.nativeWorld(handle);
             }
             world = WorldSnapshot.parse(json);
             rememberTick(System.currentTimeMillis());
-            petView.setWorld(json, world, true);
+            hud.update(world);
+            hud.setChrome(world == null ? "" : world.summary);
         }
         lastTickAt = 0L;
         ticker.removeCallbacks(tickTask);
@@ -636,6 +671,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         if (listening) stopListening();
         if (handle != 0) NativePet.nativeWorldSave(handle);
         if (PetWorldService.isEnabled(this)) startWorldService(PetWorldService.ACTION_RESUME);
+        petView.onPause();
         super.onPause();
     }
 
@@ -649,7 +685,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             }
             recognizer = null;
         }
-        petView.destroy();
+        if (hud != null) hud.destroy();
         if (handle != 0) {
             NativePet.nativeClose(handle);
             handle = 0;
