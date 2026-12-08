@@ -67,8 +67,10 @@ pub const SKY_AMBIENT: [f32; 3] = [0.42, 0.50, 0.62];
 pub const GROUND_AMBIENT: [f32; 3] = [0.38, 0.34, 0.28];
 /// 반구광의 전체 세기
 pub const AMBIENT: f32 = 0.50;
-/// 반사광 하이라이트 세기
-pub const SPECULAR: f32 = 0.16;
+/// 반사광 하이라이트 세기(매트한 면의 바탕값) — 재질이 금속·물일수록 셰이더가 더 세게 준다.
+pub const SPECULAR: f32 = 0.06;
+/// 금속·물의 반사광 최대 세기
+pub const SPECULAR_MAX: f32 = 0.95;
 /// 밝기 보정 — 0.5 면 제곱근(파스텔), 1.0 이면 보정 없음.
 pub const GAMMA_POW: f32 = 0.5;
 /// 거리 안개 시작(월드 단위)과 계수.
@@ -137,6 +139,106 @@ pub fn shade_color(albedo: [f32; 3], normal: [f32; 3], shadow: f32) -> [f32; 3] 
 pub fn fog_mix(c: [f32; 3], dist: f32, fog: [f32; 3]) -> [f32; 3] {
     let f = ((dist - FOG_START) * FOG_K).clamp(0.0, 1.0);
     mix3(c, fog, f)
+}
+
+/// 반사가 비추는 하늘 — 셰이더의 `sky_color` 와 같은 식(지평선 → 꼭대기, 태양 쪽은 밝게).
+pub fn sky_color(dir: [f32; 3], sky_top: [f32; 3], horizon: [f32; 3], sun_col: [f32; 3], sun: [f32; 3]) -> [f32; 3] {
+    let up = (dir[1] * 0.5 + 0.5).clamp(0.0, 1.0);
+    let t = smoothstep(0.48, 1.0, up);
+    let mut c = mix3(horizon, sky_top, t);
+    let sl = dot3(dir, sun).max(0.0);
+    let g = sl.powf(8.0) * 0.20;
+    c = v3(c, v3m(sun_col, g));
+    c
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a).abs().max(1e-6)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 한 프래그먼트의 색 — **셰이더의 main() 과 같은 식**을 러스트로 둔 것(v2.3.2 RT 느낌).
+///
+/// 소프트웨어 미리보기(`snapshot3d`)와 시험이 이 함수를 쓴다. GLSL 과 어긋나지 않게
+/// 재질·프레넬·스페큘러·대기 산란·발광·안개 순서를 똑같이 둔다.
+#[allow(clippy::too_many_arguments)]
+pub fn shade_surface(
+    albedo: [f32; 3],
+    normal: [f32; 3],
+    mat: f32,
+    world: [f32; 3],
+    eye: [f32; 3],
+    shadow: f32,
+    glow: f32,
+    sky_top: [f32; 3],
+    horizon: [f32; 3],
+    sun_col: [f32; 3],
+) -> [f32; 3] {
+    let sun = sun_dir();
+    let mut n = normalize3(normal);
+    let gloss = mat.clamp(0.0, 1.0);
+    let wet = smoothstep(0.86, 1.0, gloss);
+    if wet > 0.001 {
+        let p1 = world[0] * 0.85 + world[2] * 0.62;
+        let p2 = world[0] * 0.33 - world[2] * 0.51 + 1.7;
+        let dx = 0.85 * p1.cos() + 0.33 * p2.cos();
+        let dz = 0.62 * p1.cos() - 0.51 * p2.cos();
+        n = normalize3(v3(n, [dx * 0.030 * wet, 0.0, dz * 0.030 * wet]));
+    }
+    let view = normalize3([eye[0] - world[0], eye[1] - world[1], eye[2] - world[2]]);
+    let ndl = dot3(n, sun).max(0.0) * shadow;
+    let hemi = mix3(GROUND_AMBIENT, SKY_AMBIENT, 0.5 + 0.5 * n[1]);
+    let light = v3(
+        v3m(hemi, AMBIENT),
+        v3m(SUN_COLOR, SUN_STRENGTH * (0.16 + 0.84 * ndl)),
+    );
+    let lin = v3mul(v3mul(albedo, albedo), light);
+    let mut c = lin;
+
+    // 재질이 있는 면(물·금속·유리)만 — 셰이더의 `if (gloss > 0.01)` 과 같다.
+    if gloss > 0.01 {
+        // 프레넬 환경 반사
+        let ndv = dot3(n, view).clamp(0.0, 1.0);
+        let fres = (1.0 - ndv).powf(5.0);
+        let refl_k = ((0.03 + 0.97 * fres) * gloss).clamp(0.0, 0.72);
+        let rdir = [
+            -view[0] + 2.0 * ndv * n[0],
+            -view[1] + 2.0 * ndv * n[1],
+            -view[2] + 2.0 * ndv * n[2],
+        ];
+        // 셰이더와 같게 — 하늘 색을 제곱해 선형으로 만든 뒤 섞는다.
+        let env = sky_color(rdir, sky_top, horizon, sun_col, sun);
+        c = mix3(c, v3m(v3mul(env, env), 0.94), refl_k);
+
+        // 태양 스페큘러
+        let half_v = normalize3(v3(view, sun));
+        let ndh = dot3(n, half_v).max(0.0);
+        let expo = 12.0 + (160.0 - 12.0) * gloss;
+        let spec_k = SPECULAR + (SPECULAR_MAX - SPECULAR) * gloss;
+        c = v3(c, v3m(sun_col, ndh.powf(expo) * spec_k * shadow));
+        c = v3(c, v3m(sun_col, ndh.powf(9.0) * 0.06 * gloss * shadow));
+    }
+
+    // 지평선 대기 산란
+    let to_frag = normalize3([world[0] - eye[0], world[1] - eye[1], world[2] - eye[2]]);
+    let glare = dot3(to_frag, sun).max(0.0).powf(12.0);
+    c = v3(c, v3m(sun_col, glare * 0.16));
+
+    // 발광
+    c = mix3(c, v3m(v3mul(albedo, albedo), 1.40), glow.clamp(0.0, 1.0));
+
+    let d = ((world[0] - eye[0]).powi(2) + (world[1] - eye[1]).powi(2) + (world[2] - eye[2]).powi(2)).sqrt();
+    let c = [
+        c[0].max(0.0).powf(GAMMA_POW),
+        c[1].max(0.0).powf(GAMMA_POW),
+        c[2].max(0.0).powf(GAMMA_POW),
+    ];
+    fog_mix(c, d, horizon)
+}
+
+fn normalize3(a: [f32; 3]) -> [f32; 3] {
+    let n = dot3(a, a).sqrt().max(1e-6);
+    v3m(a, 1.0 / n)
 }
 
 // ---------------------------------------------------------------- C FFI
@@ -298,16 +400,19 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
 layout(location = 3) in float aGlow;
+layout(location = 4) in float aMat;
 uniform mat4 uMvp;
 out vec3 vNormal;
 out vec3 vColor;
 out vec3 vWorld;
 out float vGlow;
+out float vMat;
 void main() {
     vNormal = aNormal;
     vColor = aColor;
     vWorld = aPos;
     vGlow = aGlow;
+    vMat = aMat;
     gl_Position = uMvp * vec4(aPos, 1.0);
 }
 ";
@@ -355,7 +460,16 @@ void main() {
 }
 ";
 
-/// 메인 패스 — 태양광 + 반구광 + 그림자(PCF 2×2) + 반사광 + 파스텔 톤.
+/// 메인 패스 — 태양광 + 반구광 + 그림자(PCF 3×3) + **준-레이트레이싱 느낌의 반사**.
+///
+/// v2.3.2 의 RT 느낌 효과(추가 패스 없이 프래그먼트 셰이더 안에서):
+/// * **프레넬 환경 반사** — 시선이 표면을 스치는 각도일수록 하늘을 더 비춘다. 물(강·분수)은
+///   잔물결로 반사 방향이 흔들리고, 금속 로봇·자동차는 또렷하게, 유리창은 옅게 비친다.
+///   잔디·흙·천은 재질 0(매트)이라 거의 비추지 않는다 — `scene::MAT_*`.
+/// * **태양 스페큘러** — 재질이 강할수록 좁고 밝은 하이라이트(Blinn-Phong 지수 12 → 160).
+/// * **지평선 대기 산란** — 반사와 안개가 지평선에서 태양 쪽으로 밝게 번지고, 태양을 마주 보는
+///   방향에 옅은 빛무리가 생긴다.
+/// * **발광 글로우** — 로봇 눈·가슴 LED·가로등·헤드라이트는 빛을 받지 않고 스스로 밝게 빛난다.
 fn fragment_source() -> String {
     format!(
         "\
@@ -365,9 +479,12 @@ in vec3 vNormal;
 in vec3 vColor;
 in vec3 vWorld;
 in float vGlow;
+in float vMat;
 uniform vec3 uEye;
 uniform vec3 uFog;
 uniform vec3 uSun;
+uniform vec3 uSunCol;
+uniform vec3 uSkyTop;
 uniform vec3 uSkyAmb;
 uniform vec3 uGroundAmb;
 uniform float uShadowOn;
@@ -377,7 +494,7 @@ uniform mat4 uLightVp;
 uniform sampler2D uShadow;
 out vec4 outColor;
 
-// 광원 시점 깊이와 비교해 햇빛이 닿는지 본다 — 2×2 PCF 로 가장자리를 부드럽게.
+// 광원 시점 깊이와 비교해 햇빛이 닿는지 본다 — 3×3 PCF 로 가장자리를 부드럽게.
 float sunlight(vec3 wp, vec3 n) {{
     if (uShadowOn < 0.5) return 1.0;
     // 법선 방향으로 한 텍셀만큼 밀어 자기 그림자(아크네)를 없앤다.
@@ -401,9 +518,33 @@ float sunlight(vec3 wp, vec3 n) {{
     return sum / 9.0;
 }}
 
+// 반사가 비추는 하늘 — 지평선(uFog)에서 꼭대기(uSkyTop)로, 태양 쪽은 밝게 번진다.
+vec3 sky_color(vec3 d) {{
+    float up = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 c = mix(uFog, uSkyTop, smoothstep(0.48, 1.0, up));
+    // sl^8 — pow 대신 곱셈(mobile GPU 에서 훨씬 싸다).
+    float sl = max(dot(d, uSun), 0.0);
+    float s2 = sl * sl;
+    float s4 = s2 * s2;
+    float s8 = s4 * s4;
+    c += uSunCol * s8 * 0.20;
+    return c;
+}}
+
 void main() {{
     vec3 n = normalize(vNormal);
     vec3 sun = normalize(uSun);
+    vec3 view = normalize(uEye - vWorld);
+    float gloss = clamp(vMat, 0.0, 1.0);
+    float wet = smoothstep(0.86, 1.0, gloss);
+    // 물 — 바람에 잔물결. 법선을 조금 흔들어 반사·하이라이트가 살아 움직이게.
+    if (wet > 0.001) {{
+        float p1 = vWorld.x * 0.85 + vWorld.z * 0.62;
+        float p2 = vWorld.x * 0.33 - vWorld.z * 0.51 + 1.7;
+        float dx = 0.85 * cos(p1) + 0.33 * cos(p2);
+        float dz = 0.62 * cos(p1) - 0.51 * cos(p2);
+        n = normalize(n + vec3(dx, 0.0, dz) * 0.030 * wet);
+    }}
     float sh = sunlight(vWorld, n);
     float ndl = max(dot(n, sun), 0.0) * sh;
     vec3 hemi = mix(uGroundAmb, uSkyAmb, 0.5 + 0.5 * n.y);
@@ -411,15 +552,48 @@ void main() {{
     // 저자 색을 제곱해 선형으로 — 마지막에 제곱근으로 되돌린다.
     vec3 albedo = vColor * vColor;
     vec3 c = albedo * light;
-    // 반사광 하이라이트
-    vec3 view = normalize(uEye - vWorld);
-    vec3 halfV = normalize(view + sun);
-    float spec = pow(max(dot(n, halfV), 0.0), 28.0) * sh * {specular:.6};
-    c += vec3(spec);
-    // 발광(눈·LED·헤드라이트)은 빛을 받지 않고 스스로 빛난다.
-    c = mix(c, vColor * vColor * 1.35, clamp(vGlow, 0.0, 1.0));
-    c = pow(max(c, vec3(0.0)), vec3({gamma:.6}));
+
+    // ---- 재질이 있는 면(물·금속·유리)만 반사·스페큘러를 계산한다.
+    //      화면의 대부분인 잔디·흙은 이 갈래를 그냥 지나가 60fps 에 부담이 없다.
+    if (gloss > 0.01) {{
+        // 프레넬 — 시선이 스칠수록 강하다(f^5 을 곱셈으로).
+        float ndv = clamp(dot(n, view), 0.0, 1.0);
+        float f1 = 1.0 - ndv;
+        float f2 = f1 * f1;
+        float fres = f2 * f2 * f1;
+        float reflK = clamp((0.03 + 0.97 * fres) * gloss, 0.0, 0.72);
+        // 하늘 색은 저자 색(sRGB)이라 제곱해 선형으로 만든 뒤 섞는다 — 마지막 제곱근이 되돌린다.
+        vec3 env = sky_color(reflect(-view, n));
+        c = mix(c, env * env * 0.94, reflK);
+
+        // 태양 반짝임 — 재질이 강할수록 좁고 세다
+        vec3 halfV = normalize(view + sun);
+        float ndh = max(dot(n, halfV), 0.0);
+        float expo = mix(12.0, 160.0, gloss);
+        float specK = mix({specular:.6}, {specular_max:.6}, gloss);
+        c += uSunCol * pow(ndh, expo) * specK * sh;
+        // 유리·금속의 넓고 부드러운 두 번째 하이라이트(ndh^9 — 곱셈으로)
+        float n2 = ndh * ndh;
+        float n4 = n2 * n2;
+        float n8 = n4 * n4;
+        c += uSunCol * (n8 * ndh) * 0.06 * gloss * sh;
+    }}
+
     float d = length(vWorld - uEye);
+    // ---- 지평선 대기 산란 — 태양을 마주 보는 쪽에 옅은 빛무리(x^12 — 곱셈으로)
+    vec3 toFrag = normalize(vWorld - uEye);
+    float facing = dot(toFrag, sun);
+    if (facing > 0.0) {{
+        float g2 = facing * facing;
+        float g4 = g2 * g2;
+        c += uSunCol * (g4 * g4 * g4) * 0.16;
+    }}
+
+    // ---- 발광(로봇 눈·LED·가로등)은 빛을 받지 않고 스스로 빛난다
+    float glow = clamp(vGlow, 0.0, 1.0);
+    c = mix(c, vColor * vColor * 1.40, glow);
+
+    c = pow(max(c, vec3(0.0)), vec3({gamma:.6}));
     float f = clamp((d - {fog_start:.6}) * {fog_k:.6}, 0.0, 1.0);
     outColor = vec4(mix(c, uFog, f), 1.0);
 }}
@@ -430,6 +604,7 @@ void main() {{
         ambient = AMBIENT,
         strength = SUN_STRENGTH,
         specular = SPECULAR,
+        specular_max = SPECULAR_MAX,
         gamma = GAMMA_POW,
         fog_start = FOG_START,
         fog_k = FOG_K,
@@ -487,6 +662,8 @@ const U_SHADOWTEXEL: usize = 7;
 const U_LIGHTVP: usize = 8;
 const U_SHADOW: usize = 9;
 const U_SHADOWWORLD: usize = 10;
+const U_SUNCOL: usize = 11;
+const U_SKYTOP: usize = 12;
 
 struct Renderer {
     main: Program,
@@ -618,10 +795,13 @@ fn bind_attribs() {
         sys::glEnableVertexAttribArray(1);
         sys::glEnableVertexAttribArray(2);
         sys::glEnableVertexAttribArray(3);
+        sys::glEnableVertexAttribArray(4);
         sys::glVertexAttribPointer(0, 3, GL_FLOAT, 0, STRIDE, std::ptr::null());
         sys::glVertexAttribPointer(1, 3, GL_FLOAT, 0, STRIDE, (3 * 4) as *const std::ffi::c_void);
         sys::glVertexAttribPointer(2, 3, GL_FLOAT, 0, STRIDE, (6 * 4) as *const std::ffi::c_void);
         sys::glVertexAttribPointer(3, 1, GL_FLOAT, 0, STRIDE, (9 * 4) as *const std::ffi::c_void);
+        // 재질(0 매트 ~ 1 불) — 프레넬 반사·광택의 세기
+        sys::glVertexAttribPointer(4, 1, GL_FLOAT, 0, STRIDE, (10 * 4) as *const std::ffi::c_void);
     }
 }
 
@@ -737,6 +917,8 @@ pub fn frame(w: &World, width: i32, height: i32) {
                 "uLightVp",
                 "uShadow",
                 "uShadowWorld",
+                "uSunCol",
+                "uSkyTop",
             ],
         ) else {
             *guard = Some(Renderer {
@@ -873,7 +1055,7 @@ pub fn frame(w: &World, width: i32, height: i32) {
         if r.sky.id != 0 {
             sys::glDisable(GL_DEPTH_TEST);
             sys::glDepthMask(0);
-            for a in 0..4 {
+            for a in 0..5 {
                 sys::glDisableVertexAttribArray(a);
             }
             // 정점 버퍼 없이 gl_VertexID 로만 그린다 — Adreno 는 배열 버퍼를 묶어 두지
@@ -901,6 +1083,13 @@ pub fn frame(w: &World, width: i32, height: i32) {
         );
         let sun = sun_dir();
         sys::glUniform3f(r.main.loc(U_SUN), sun[0], sun[1], sun[2]);
+        let sun_col = [
+            SUN_COLOR[0] * (0.70 + 0.30 * daylight),
+            SUN_COLOR[1] * (0.70 + 0.30 * daylight),
+            SUN_COLOR[2] * (0.70 + 0.30 * daylight),
+        ];
+        sys::glUniform3f(r.main.loc(U_SUNCOL), sun_col[0], sun_col[1], sun_col[2]);
+        sys::glUniform3f(r.main.loc(U_SKYTOP), sky_top[0], sky_top[1], sky_top[2]);
         let amb = 0.86 + 0.14 * daylight;
         sys::glUniform3f(
             r.main.loc(U_SKYAMB),
@@ -1127,7 +1316,23 @@ mod tests {
             assert_eq!(open, close, "GLSL 중괄호 짝이 안 맞는다:\n{src}");
             assert!(!src.contains("{{"), "format! 이스케이프가 남았다:\n{src}");
         }
-        std::fs::write("/workspace/scratch/frag_dump.glsl", fragment_source()).ok();
+    }
+
+    /// 셰이더 원본을 파일로 내려 검사기(glslang·naga)로 돌릴 수 있게 한다.
+    /// 검사는 `tools/check-shaders.sh` 가 한다(테스트는 파일만 쓴다 — 네트워크·외부 도구 없음).
+    #[test]
+    fn shaders_can_be_dumped_for_an_external_compiler() {
+        let dir = "/workspace/scratch/shaders";
+        std::fs::create_dir_all(dir).ok();
+        std::fs::write(format!("{dir}/main.vert"), VS_MAIN).ok();
+        std::fs::write(format!("{dir}/main.frag"), fragment_source()).ok();
+        std::fs::write(format!("{dir}/depth.vert"), VS_DEPTH).ok();
+        std::fs::write(format!("{dir}/depth.frag"), FS_DEPTH).ok();
+        std::fs::write(format!("{dir}/sky.vert"), VS_SKY).ok();
+        std::fs::write(format!("{dir}/sky.frag"), FS_SKY).ok();
+        for src in [VS_MAIN, VS_DEPTH, FS_DEPTH, VS_SKY, FS_SKY, &fragment_source()] {
+            assert!(src.starts_with("#version 300 es"), "GLSL ES 3.00 이 아니다");
+        }
     }
 
     #[test]
@@ -1218,6 +1423,29 @@ mod tests {
     }
 
     #[test]
+    fn the_rt_shader_keeps_its_pieces_together() {
+        let src = fragment_source();
+        // 프레넬 반사 · 하늘 반사 · 태양 반짝임 · 지평선 산란 · 재질 — v2.3.2 의 RT 느낌 재료들.
+        for want in [
+            "reflect(-view, n)",
+            "sky_color(",
+            "float fres",
+            "uSunCol",
+            "uSkyTop",
+            "vMat",
+            "pow(ndh, expo)",
+            "if (gloss > 0.01)",
+        ] {
+            assert!(src.contains(want), "셰이더에 {want} 가 없다");
+        }
+        // 재질 속성이 정점 배열의 마지막 한 칸(10번째)에 붙어 있어야 한다.
+        assert_eq!(FLOATS_PER_VERTEX, 11);
+        assert_eq!(STRIDE, 44);
+        assert!(VS_MAIN.contains("layout(location = 4) in float aMat"));
+        assert!(VS_MAIN.contains("vMat = aMat"));
+    }
+
+    #[test]
     fn uploading_a_mesh_does_not_panic_on_any_platform() {
         let mut buf = 0u32;
         let mut m = Mesh::new();
@@ -1248,10 +1476,15 @@ mod tests {
     #[test]
     fn the_zoom_reaches_close_to_a_robot_and_the_whole_village() {
         home_view();
-        for _ in 0..60 {
+        for _ in 0..80 {
             zoom(1.6);
         }
-        assert!(cam().dist <= 6.5, "로봇 바로 앞까지: {}", cam().dist);
+        assert!(cam().dist <= Camera::ZOOM_MIN + 0.01, "로봇 바로 앞까지: {}", cam().dist);
+        // 1m 남짓한 로봇 얼굴을 볼 수 있는 거리인가 — 카메라가 땅에 박지 않아야 한다.
+        assert!(cam().dist <= 2.6, "{} — 로봇 코앞이 아니다", cam().dist);
+        let w = World::new();
+        let eye = cam().eye(&w);
+        assert!(eye[1] > 0.3, "카메라가 땅에 박혔다: {eye:?}");
         for _ in 0..60 {
             zoom(0.6);
         }

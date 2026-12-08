@@ -141,6 +141,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
                 top = immersive ? 0 : bars.top;
                 bottom = immersive ? 0 : bars.bottom;
+                // 가로 화면에서 키보드가 올라오면 하단 바가 키보드에 가리지 않도록 올려 준다.
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                bottom = Math.max(bottom, ime.bottom);
             } else if (!immersive) {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();

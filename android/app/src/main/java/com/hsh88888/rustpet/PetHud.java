@@ -84,6 +84,10 @@ public class PetHud {
 
     private TextView toast;
 
+    /** 1인칭(로봇 눈높이)일 때만 보이는 바 — 나가기 + 이전/다음 로봇. */
+    private View eyeBar;
+    private TextView eyeName;
+
     private WorldSnapshot world;
     private int selected = 0;
     private boolean observer;
@@ -235,7 +239,11 @@ public class PetHud {
         input.setTextSize(12f);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
-        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        // 가로 화면에서 입력창을 누르면 IME 가 화면을 다 덮는 '추출(전체화면) 입력창'을 띄웠다.
+        // 두 플래그로 그 전체화면 입력을 막아, 키보드가 올라와도 아래 바·마을이 그대로 보이게 한다.
+        input.setImeOptions(EditorInfo.IME_ACTION_SEND
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         input.setBackground(pill(0xFFF1EEF6, dp(14)));
         input.setPadding(dp(12), dp(6), dp(12), dp(6));
         input.setOnEditorActionListener((v, actionId, event) -> {
@@ -269,6 +277,15 @@ public class PetHud {
         blp.bottomMargin = dp(6);
         root.addView(bottomBar, blp);
 
+        // ---- 1인칭 바 — 로봇 눈높이일 때 하단 바 바로 위에 늘 눌리는 자리로 둔다.
+        eyeBar = buildEyeBar();
+        FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        elp.leftMargin = dp(6);
+        elp.rightMargin = dp(6);
+        elp.bottomMargin = dp(58);
+        root.addView(eyeBar, elp);
+
         // ---- 패널들
         panelAsset = buildPanel("💰 마을 자산", body -> assetBody = body);
         panelLedger = buildLedgerPanel();
@@ -287,17 +304,98 @@ public class PetHud {
         root.addView(toast, tolp);
     }
 
-    private TextView barButton(String text, int bg, int fg) {
+    private TextView barButton(String text, int bg, int fg, float sizeDp) {
         TextView b = new TextView(ctx);
         b.setText(text);
         b.setTextSize(11.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(fg);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(9), dp(8), dp(9), dp(8));
+        b.setPadding(dp(sizeDp), dp(8), dp(sizeDp), dp(8));
         b.setSingleLine(true);
         b.setBackground(pill(bg, dp(14)));
         return b;
+    }
+
+    /** 1인칭 바 — [✕ 1인칭 나가기] [‹] [🤖 이름] [›]. 로봇 눈높이일 때만 보인다. */
+    private View buildEyeBar() {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(5), dp(4), dp(5), dp(4));
+        row.setBackground(pill(0xF2FFFFFF, dp(18)));
+        row.setElevation(dp(8));
+        row.setVisibility(View.GONE);
+
+        TextView leave = barButton("✕ 1인칭 나가기", 0xFF3A3444, 0xFFFFFFFF, 10);
+        leave.setOnClickListener(v -> exitEye());
+        row.addView(leave);
+
+        TextView prev = barButton("‹ 이전", 0xFFF0EDF6, 0xFF3A3444, 9);
+        prev.setOnClickListener(v -> switchEye(-1));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.leftMargin = dp(6);
+        row.addView(prev, plp);
+
+        eyeName = new TextView(ctx);
+        eyeName.setText("🤖 로봇");
+        eyeName.setTextSize(11.5f);
+        eyeName.setTypeface(Typeface.DEFAULT_BOLD);
+        eyeName.setTextColor(0xFF2C2733);
+        eyeName.setGravity(Gravity.CENTER);
+        eyeName.setSingleLine(true);
+        eyeName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp.leftMargin = dp(4);
+        nlp.rightMargin = dp(4);
+        row.addView(eyeName, nlp);
+
+        TextView next = barButton("다음 ›", 0xFFF0EDF6, 0xFF3A3444, 9);
+        next.setOnClickListener(v -> switchEye(1));
+        row.addView(next);
+        return row;
+    }
+
+    private static boolean eyeOn() {
+        return NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0;
+    }
+
+    /** 지금 로봇 눈높이인가 — 켜져 있을 때만 1인칭 바를 보인다. */
+    public boolean refreshEyeBar() {
+        boolean on = eyeOn() && !observer;
+        if (eyeBar != null) eyeBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on && eyeName != null) {
+            WorldPet p = world == null ? null : world.pet(selected);
+            eyeName.setText(p == null ? "🤖 로봇" : "🤖 " + p.name);
+        }
+        return on;
+    }
+
+    /** 1인칭에서 나온다 — 마을 시점으로. */
+    public void exitEye() {
+        if (NativePet.isLoaded()) NativePet.nativeGlesEye(-1);
+        refreshEyeBar();
+        refreshBubbleText();
+        toast("1인칭에서 나왔어요 — 마을 시점으로");
+    }
+
+    /** 1인칭을 유지한 채 다른 로봇의 눈으로 옮긴다. */
+    private void switchEye(int dir) {
+        if (world == null || world.pets.isEmpty()) return;
+        int n = world.pets.size();
+        int idx = ((selected + dir) % n + n) % n;
+        selected = idx;
+        host.onSelect(idx);
+        if (NativePet.isLoaded()) NativePet.nativeGlesEye(idx);
+        refreshBubbleText();
+        refreshEyeBar();
+        WorldPet p = world.pet(idx);
+        toast((p == null ? "로봇" : p.name) + "의 눈으로 보는 중");
+    }
+
+    private TextView barButton(String text, int bg, int fg) {
+        return barButton(text, bg, fg, 9);
     }
 
     private void addIcon(LinearLayout row, String glyph, String desc, int size, int gap, View.OnClickListener click) {
@@ -462,6 +560,7 @@ public class PetHud {
         }
         refreshBubbleText();
         startFrameSync();
+        refreshEyeBar();
         chipText.setText("러스트 펫 · " + snapshot.pets.size() + "마리" + (serviceOn ? " · 24h" : ""));
         if (panelAsset.getVisibility() == View.VISIBLE) refreshAsset();
         if (panelLedger.getVisibility() == View.VISIBLE) refreshLedger();
@@ -471,11 +570,14 @@ public class PetHud {
 
     private void ensureLabels(int count) {
         while (labels.size() < count) {
+            final int idx = labels.size();
             TextView t = new TextView(ctx);
             t.setTextSize(10f);
             t.setTextColor(0xFF2C2733);
             t.setBackground(pill(0xE6FFFFFF, dp(9)));
             t.setPadding(dp(6), dp(1), dp(6), dp(1));
+            // 이름표를 직접 눌러도 그 로봇이 선택된다(3D 레이캐스트가 빗나가도).
+            t.setOnClickListener(v -> onPick(idx));
             labelsLayer.addView(t, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             labels.add(t);
@@ -488,6 +590,7 @@ public class PetHud {
             b.setPadding(dp(10), dp(6), dp(10), dp(6));
             b.setMaxWidth(dp(210));
             b.setVisibility(View.GONE);
+            b.setOnClickListener(v -> onPick(idx));
             labelsLayer.addView(b, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             bubbles.add(b);
@@ -675,6 +778,8 @@ public class PetHud {
         labelsLayer.setVisibility(vis);
         if (on) chromeText.setVisibility(View.GONE);
         if (on) hidePanels();
+        if (eyeBar != null) eyeBar.setVisibility(View.GONE);
+        if (!on) refreshEyeBar();
         host.onObserver(on);
     }
 
@@ -691,10 +796,31 @@ public class PetHud {
         refreshBubbleText();
     }
 
+    /**
+     * 3D 화면·이름표에서 로봇을 골랐다.
+     * <p>1인칭(로봇 눈높이) 중에는 빈 곳을 탭하면 1인칭에서 나가고, 다른 로봇을 탭하면 그 로봇의 눈으로 옮긴다.</p>
+     */
     public void onPick(int petId) {
         if (observer) {
             // 관찰자 모드에서는 화면 아무 곳이나 탭하면 조용히 돌아온다.
             setObserver(false);
+            return;
+        }
+        if (NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0) {
+            if (petId < 0) {
+                exitEye();
+                return;
+            }
+            if (petId != selected) {
+                selected = petId;
+                host.onSelect(petId);
+                NativePet.nativeGlesEye(petId);
+                refreshBubbleText();
+                refreshEyeBar();
+                return;
+            }
+            // 자기 자신(지금 보고 있는 로봇)을 탭해도 나간다.
+            exitEye();
             return;
         }
         if (petId < 0) return;
@@ -716,6 +842,7 @@ public class PetHud {
         }
         if (NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0) {
             NativePet.nativeGlesEye(-1);
+            refreshEyeBar();
             toast("마을 시점으로 돌아왔어요");
             return true;
         }
@@ -752,9 +879,11 @@ public class PetHud {
         int now = NativePet.nativeGlesEyePet();
         if (now >= 0) {
             NativePet.nativeGlesEye(-1);
+            refreshEyeBar();
             toast("마을 시점으로 돌아왔어요");
         } else {
             NativePet.nativeGlesEye(selected);
+            refreshEyeBar();
             WorldPet p = world == null ? null : world.pet(selected);
             toast((p == null ? "로봇" : p.name) + "의 눈으로 보는 중 — 끌어서 둘러보세요");
         }
@@ -767,6 +896,7 @@ public class PetHud {
         }
         setObserver(false);
         hidePanels();
+        refreshEyeBar();
         toast("마을 전체를 봅니다");
     }
 

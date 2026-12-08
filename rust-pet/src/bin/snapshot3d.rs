@@ -6,7 +6,7 @@
 //!
 //! 사용: `cargo run --release --bin snapshot3d -- OUT.ppm [yaw] [dist] [tx] [tz] [pitch] [width] [height]`
 
-use rust_pet::gles::{fog_mix, light_view_proj, shade_color, sun_dir};
+use rust_pet::gles::{light_view_proj, shade_surface, sun_dir, SUN_COLOR};
 use rust_pet::scene::{self, Camera, FLOATS_PER_VERTEX};
 use rust_pet::world::World;
 
@@ -146,6 +146,7 @@ fn main() {
         let n = [mesh.v[o0 + 3], mesh.v[o0 + 4], mesh.v[o0 + 5]];
         let col = [mesh.v[o0 + 6], mesh.v[o0 + 7], mesh.v[o0 + 8]];
         let glow = mesh.v[o0 + 9];
+        let mat = mesh.v[o0 + 10];
         let world = tri_world(&mesh.v, t);
         // 카메라 뒤로 넘어가는 삼각형도 앞부분만 잘라 그린다(평원·산처럼 큰 면).
         for (sp, wp, iw) in near_clipped(&vp, &world, width as f32, height as f32) {
@@ -165,17 +166,15 @@ fn main() {
                 shimg[i * 3 + 1] = v;
                 shimg[i * 3 + 2] = v;
             }
-            let mut c = shade_color(col, n, sh);
-            if glow > 0.0 {
-                let g = [
-                    (col[0].powf(0.5) * 1.16).min(1.0),
-                    (col[1].powf(0.5) * 1.16).min(1.0),
-                    (col[2].powf(0.5) * 1.16).min(1.0),
-                ];
-                c = mix(c, g, glow);
-            }
-            let d = ((pos[0] - eye[0]).powi(2) + (pos[1] - eye[1]).powi(2) + (pos[2] - eye[2]).powi(2)).sqrt();
-            let c = fog_mix(c, d, sky_horizon);
+            // 셰이더 main() 과 같은 식 — 재질(물·금속·유리) 프레넬 반사까지.
+            let sun_col = [
+                SUN_COLOR[0] * 0.94,
+                SUN_COLOR[1] * 0.94,
+                SUN_COLOR[2] * 0.94,
+            ];
+            let c = shade_surface(
+                col, n, mat, pos, eye, sh, glow, sky_top, sky_horizon, sun_col,
+            );
             depth[i] = z;
             color[k] = (c[0].clamp(0.0, 1.0) * 255.0) as u8;
             color[k + 1] = (c[1].clamp(0.0, 1.0) * 255.0) as u8;

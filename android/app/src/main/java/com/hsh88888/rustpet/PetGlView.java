@@ -2,7 +2,6 @@ package com.hsh88888.rustpet;
 
 import android.content.Context;
 import android.opengl.GLSurfaceView;
-import android.view.GestureDetector;
 import android.view.MotionEvent;
 
 import javax.microedition.khronos.egl.EGLConfig;
@@ -19,8 +18,13 @@ import javax.microedition.khronos.opengles.GL10;
  *   <li><b>두 손가락 끌기</b> = 지도 위를 1:1 로 평행 이동 — 중점 이동 {@code nativeGlesPan(dx, dy)}</li>
  *   <li><b>두 손가락 벌리기/오므리기</b> = 확대·축소(6~260) — 거리 비율 {@code nativeGlesZoom(scale)}</li>
  *   <li><b>두 손가락 비틀기</b> = 지도 회전 — 손가락이 도는 방향 그대로 {@code nativeGlesOrbit(-twist, 0)}</li>
- *   <li>한 번 탭 = 로봇 고르기(레이캐스트)</li>
+ *   <li>한 번 탭 = 로봇 고르기(러스트 레이캐스트)</li>
  * </ul>
+ *
+ * <p>v2.3.2 — 탭 고르기가 **한 번도 불리지 않던** 버그를 고쳤다. 예전에는 `ACTION_UP` 에서만
+ * {@code GestureDetector} 에 이벤트를 넘겼는데, GestureDetector 는 `ACTION_DOWN` 을 받아야만
+ * `onSingleTapUp` 을 부르므로 {@code nativeGlesPick} 이 영영 호출되지 않았다(제보: "로봇 선택 안됨").
+ * 이제는 손을 떼는 순간 이 클래스가 직접 광선을 쏘고, 1인칭(관찰자) 모드에서는 빈 곳 탭으로 나간다.</p>
  *
  * <p>두 손가락은 (p0, p1) 두 포인터를 직접 추적한다 — 중점·거리·각도를 각각 재서
  * 지도 앱처럼 이동·확대·회전을 동시에 한다. 손가락이 떨어질 때는 남은 손가락 위치로
@@ -41,7 +45,6 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     private long handle;
     private Listener listener;
-    private final GestureDetector tapDetector;
 
     private float lastX;
     private float lastY;
@@ -70,17 +73,6 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
         setRenderMode(RENDERMODE_CONTINUOUSLY);
         setFocusable(true);
         setFocusableInTouchMode(true);
-
-        tapDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onSingleTapUp(MotionEvent e) {
-                if (listener != null && NativePet.isLoaded()) {
-                    int id = NativePet.nativeGlesPick(handle, e.getX(), e.getY());
-                    listener.onPick(id);
-                }
-                return true;
-            }
-        });
     }
 
     public void setHandle(long handle) {
@@ -262,8 +254,12 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
             case MotionEvent.ACTION_UP:
                 long held = System.currentTimeMillis() - downAt;
                 if (!dragging && !multiTouch && held < 320L) {
+                    // 한 번 탭 — 여기서 직접 레이캐스트한다(GestureDetector 는 DOWN 없이는 탭을 못 알아본다).
                     if (listener != null) listener.onScreenTap();
-                    tapDetector.onTouchEvent(e);
+                    if (listener != null && NativePet.isLoaded() && handle != 0) {
+                        int id = NativePet.nativeGlesPick(handle, e.getX(), e.getY());
+                        listener.onPick(id);
+                    }
                 }
                 dragging = false;
                 multiTouch = false;

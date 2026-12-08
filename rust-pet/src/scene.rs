@@ -14,14 +14,32 @@ use crate::econ;
 use crate::layout;
 use crate::world::{Mode, Pet, World, ACTOR_COUNT};
 
-/// 정점 하나 = 위치(3) + 법선(3) + 색(3) + 발광(1) = 10 float.
+/// 정점 하나 = 위치(3) + 법선(3) + 색(3) + 발광(1) + 재질(1) = 11 float.
 ///
-/// 마지막 `발광` 은 0..1 — 1 이면 빛을 받지 않고 스스로 빛난다(로봇 눈·가슴 LED·안테나·가로등).
-pub const FLOATS_PER_VERTEX: usize = 10;
+/// `발광` 은 0..1 — 1 이면 빛을 받지 않고 스스로 빛난다(로봇 눈·가슴 LED·안테나·가로등).
+/// `재질` 은 0..1 — 셰이더가 프레넬 반사·광택의 세기를 정하는 값이다(아래 `MAT_*`).
+///
+/// v2.3.2 에서 재질 한 칸을 더했다 — 물·금속·유리는 하늘을 비스듬히 비추고(프레넬),
+/// 잔디·흙·천은 매트하게 남아야 해서 정점마다 재질을 실어 보낸다.
+pub const FLOATS_PER_VERTEX: usize = 11;
 /// 정점 하나의 바이트 크기.
 pub const STRIDE: i32 = (FLOATS_PER_VERTEX * 4) as i32;
 
 pub type Col = [f32; 3];
+
+// ---------------------------------------------------------------- 재질
+//
+// 재질 값은 셰이더의 `vMat` 으로 그대로 간다. 0 이면 완전 매트,
+// 1 이면 물처럼 하늘을 강하게 비춘다.
+
+/// 매트 — 잔디·흙·벽·천·나무. 반사 거의 없음.
+pub const MAT_MATTE: f32 = 0.0;
+/// 유리·창 — 비스듬히 보면 하늘이 옅게 비친다.
+pub const MAT_GLASS: f32 = 0.45;
+/// 금속·도장 — 로봇 몸·자동차. 또렷한 하이라이트와 은은한 반사.
+pub const MAT_METAL: f32 = 0.65;
+/// 물 — 강·분수. 잔물결과 함께 하늘·태양을 그대로 비춘다.
+pub const MAT_WATER: f32 = 1.0;
 
 /// 0..255 색 → 0..1.
 pub fn rgb(r: u8, g: u8, b: u8) -> Col {
@@ -65,6 +83,8 @@ pub struct Mesh {
     pub v: Vec<f32>,
     /// 지금부터 넣는 삼각형의 발광값(0..1) — 펜 굵기처럼 쓰는 값.
     pub glow: f32,
+    /// 지금부터 넣는 삼각형의 재질(0..1) — `MAT_*` 상수.
+    pub mat: f32,
 }
 
 impl Default for Mesh {
@@ -75,7 +95,7 @@ impl Default for Mesh {
 
 impl Mesh {
     pub fn new() -> Self {
-        Mesh { v: Vec::with_capacity(4096 * FLOATS_PER_VERTEX), glow: 0.0 }
+        Mesh { v: Vec::with_capacity(4096 * FLOATS_PER_VERTEX), glow: 0.0, mat: MAT_MATTE }
     }
 
     pub fn len(&self) -> usize {
@@ -90,9 +110,18 @@ impl Mesh {
     pub fn tri(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], col: Col) {
         let n = unit(cross(sub(b, a), sub(c, a)));
         let g = self.glow;
+        let mt = self.mat;
         for p in [a, b, c] {
-            self.v.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], g]);
+            self.v.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], g, mt]);
         }
+    }
+
+    /// 재질을 바꿔 가며 그린다 — 끝나면 원래 값으로 돌려놓는다.
+    pub fn with_mat<F: FnOnce(&mut Mesh)>(&mut self, mat: f32, f: F) {
+        let was = self.mat;
+        self.mat = mat.clamp(0.0, 1.0);
+        f(self);
+        self.mat = was;
     }
 
     /// 발광값을 바꿔 가며 그린다 — 끝나면 원래 값으로 돌려놓는다.
@@ -112,8 +141,9 @@ impl Mesh {
     pub fn tri_n(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], n: [f32; 3], col: Col) {
         let n = unit(n);
         let g = self.glow;
+        let mt = self.mat;
         for p in [a, b, c] {
-            self.v.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], g]);
+            self.v.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], g, mt]);
         }
     }
 
@@ -441,13 +471,15 @@ fn river_into(m: &mut Mesh, a: [f32; 2], b: [f32; 2], width: f32, col: Col) {
     let dz = b[1] - a[1];
     let len = (dx * dx + dz * dz).sqrt().max(1.0);
     let steps = ((len / 24.0).ceil() as usize).max(2);
-    for k in 0..steps {
-        let t0 = k as f32 / steps as f32;
-        let t1 = (k + 1) as f32 / steps as f32;
-        let p0 = [a[0] + dx * t0, a[1] + dz * t0];
-        let p1 = [a[0] + dx * t1, a[1] + dz * t1];
-        m.beam([p0[0], 0.06, p0[1]], [p1[0], 0.06, p1[1]], width, 0.06, col);
-    }
+    m.with_mat(MAT_WATER, |m| {
+        for k in 0..steps {
+            let t0 = k as f32 / steps as f32;
+            let t1 = (k + 1) as f32 / steps as f32;
+            let p0 = [a[0] + dx * t0, a[1] + dz * t0];
+            let p1 = [a[0] + dx * t1, a[1] + dz * t1];
+            m.beam([p0[0], 0.06, p0[1]], [p1[0], 0.06, p1[1]], width, 0.06, col);
+        }
+    });
 }
 
 // ---------------------------------------------------------------- 정적 매시(마을)
@@ -869,18 +901,21 @@ pub fn fountain(m: &mut Mesh, cx: f32, cz: f32, r: f32) {
     m.cylinder(cx, cz, 0.0, 0.30, r, 24, stone);
     m.cylinder(cx, cz, 0.30, 0.42, r, 24, shade(stone, 1.04));
     m.ring(cx, cz, 0.42, r - 0.30, r, 24, shade(stone, 0.93));
-    // 물 — 옅은 하늘색, 살짝 빛난다
-    m.with_glow(0.12, |m| {
-        m.disc(cx, cz, 0.36, r - 0.26, 24, [0.42, 0.68, 0.90]);
-        m.ring(cx, cz, 0.365, r - 0.52, r - 0.26, 24, [0.62, 0.82, 0.97]);
+    // 물 — 옅은 하늘색, 살짝 빛난다(재질 = 물: 하늘·태양을 비춘다)
+    m.with_mat(MAT_WATER, |m| {
+        m.with_glow(0.12, |m| {
+            m.disc(cx, cz, 0.36, r - 0.26, 24, [0.42, 0.68, 0.90]);
+            m.ring(cx, cz, 0.365, r - 0.52, r - 0.26, 24, [0.62, 0.82, 0.97]);
+        });
     });
     // 가운데 기둥과 윗 그릇
     m.tube([cx, 0.36, cz], [cx, 1.05, cz], 0.22, 0.15, 10, shade(stone, 0.98));
     m.cylinder(cx, cz, 1.02, 1.10, 0.44, 16, stone);
-    m.with_glow(0.12, |m| m.disc(cx, cz, 1.06, 0.38, 16, [0.55, 0.78, 0.95]));
+    m.with_mat(MAT_WATER, |m| m.with_glow(0.12, |m| m.disc(cx, cz, 1.06, 0.38, 16, [0.55, 0.78, 0.95])));
     m.disc_n([cx, 1.10, cz], [0.0, 1.0, 0.0], 0.42, 16, shade(stone, 1.06));
     // 물기둥 — 위로 솟는 가는 기둥 몇 줄기
-    m.with_glow(0.3, |m| {
+    m.with_mat(MAT_WATER, |m| {
+        m.with_glow(0.3, |m| {
         m.tube([cx, 1.10, cz], [cx, 2.05, cz], 0.055, 0.02, 7, [0.80, 0.92, 1.0]);
         for k in 0..5 {
             let a = k as f32 / 5.0 * TAU + 0.4;
@@ -908,6 +943,7 @@ pub fn fountain(m: &mut Mesh, cx: f32, cz: f32, r: f32) {
                 [0.88, 0.96, 1.0],
             );
         }
+        });
     });
 }
 
@@ -1017,8 +1053,10 @@ pub fn gable_roof(m: &mut Mesh, cx: f32, cz: f32, yaw: f32, hx: f32, hz: f32, y0
 pub fn lit_window(m: &mut Mesh, c: [f32; 3], yaw: f32, hw: f32, hh: f32, tint: Col) {
     let frame = [0.98, 0.96, 0.90];
     m.boxat([c[0], c[1], c[2]], yaw, hw + 0.055, hh + 0.055, 0.035, frame);
-    m.with_glow(0.45, |m| {
-        m.boxat(c, yaw, hw, hh, 0.045, tint);
+    m.with_mat(MAT_GLASS, |m| {
+        m.with_glow(0.45, |m| {
+            m.boxat(c, yaw, hw, hh, 0.045, tint);
+        });
     });
     // 창살(세로·가로 한 줄씩)
     m.boxat(c, yaw, 0.012, hh + 0.02, 0.055, frame);
@@ -1971,11 +2009,17 @@ pub fn car(m: &mut Mesh, pos: [f32; 3], yaw: f32, grade: u8, alt: bool) {
     let base = if alt { shade(CAR_COLORS[grade.min(6) as usize], 0.92) } else { CAR_COLORS[grade.min(6) as usize] };
     let y = pos[1];
     // 차체
+    // 차체 — 금속 도장(재질 = 금속: 또렷한 하이라이트·하늘 반사)
+    let mat0 = m.mat;
+    m.mat = MAT_METAL;
     m.boxat([pos[0], y + 0.26, pos[2]], yaw, wide, 0.16, len, base);
     // 지붕(캐빈)
     m.boxat([pos[0] - yaw.sin() * len * 0.18, y + 0.46, pos[2] + yaw.cos() * len * 0.18], yaw, wide * 0.82, 0.14, len * 0.42, [0.30, 0.34, 0.42]);
-    // 앞유리
-    m.boxat([pos[0] - yaw.sin() * len * 0.62, y + 0.42, pos[2] + yaw.cos() * len * 0.62], yaw, wide * 0.78, 0.10, 0.05, [0.82, 0.90, 0.96]);
+    // 앞유리 — 유리
+    m.with_mat(MAT_GLASS, |m| {
+        m.boxat([pos[0] - yaw.sin() * len * 0.62, y + 0.42, pos[2] + yaw.cos() * len * 0.62], yaw, wide * 0.78, 0.10, 0.05, [0.82, 0.90, 0.96]);
+    });
+    m.mat = mat0;
     // 바퀴 네 개
     let f = [yaw.sin(), 0.0, -yaw.cos()];
     let r = [yaw.cos(), 0.0, yaw.sin()];
@@ -2085,6 +2129,9 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
     let pen = m.glow;
     // 금속이 그늘에서도 색을 잃지 않게 아주 약한 자기빛
     m.glow = 0.10;
+    // 로봇 몸은 금속 — 재질을 금속으로 걸고, 함수를 나갈 때 원래대로 돌린다.
+    let mat0 = m.mat;
+    m.mat = MAT_METAL;
 
     // ---- 캐터필러 궤도 2개 (차에 타면 접는다)
     if !seated {
@@ -2286,6 +2333,7 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
     }
 
     m.glow = pen;
+    m.mat = mat0;
 }
 
 // ---------------------------------------------------------------- 카메라 · 투영 · 레이캐스트
@@ -2373,12 +2421,16 @@ impl Default for Camera {
 }
 
 /// 기본 마을 전체 시점 — 세로 화면에서도 마을·놀이공원·서킷이 한눈에 들어오게 비스듬히 높이.
+///
+/// v2.3.2: 사용자가 실기기 화면(2026-12-08)에서 "마을이 너무 멀리 작고 아래쪽이 빈 잔디로 가득하다"고
+/// 알려 왔다. 거리를 132 → 96 으로 당기고 시선을 눕혀(pitch 0.90 → 0.58) **하늘·강·먼 산이 위에
+/// 남으면서 마을이 화면을 가득 채우는** 선을 찾았다(`snapshot3d` 로 여러 각도를 렌더해 비교).
 pub fn home_camera() -> Camera {
     Camera {
         yaw: 1.40,
-        pitch: 0.90,
-        dist: 132.0,
-        target: [8.0, 0.0, -4.0],
+        pitch: 0.58,
+        dist: 96.0,
+        target: [6.0, 0.0, 2.0],
         eye_pet: None,
         eye_pitch: -0.05,
     }
@@ -2408,8 +2460,11 @@ impl Camera {
             .clamp(PAN_Z.0, PAN_Z.1);
     }
 
-    /// 줌 한계 — 로봇/자동차 바로 앞(6)에서 마을 전체(260)까지.
-    pub const ZOOM_MIN: f32 = 6.0;
+    /// 줌 한계 — 로봇 코앞(2)에서 마을 전체(260)까지.
+    ///
+    /// v2.3.2: 예전 하한 6.0 은 로봇 15마리를 모아 놓은 마을에서도 너무 멀어, 로봇 눈·가슴 LED 를
+    /// 볼 수 없다는 요청으로 2.0 까지 당길 수 있게 했다(로봇 키 1m 남짓 — 2 이면 얼굴이 화면을 채운다).
+    pub const ZOOM_MIN: f32 = 2.0;
     pub const ZOOM_MAX: f32 = 260.0;
 
     pub fn eye(&self, w: &World) -> [f32; 3] {
@@ -2466,14 +2521,21 @@ impl Camera {
     }
 
     /// 로봇 고르기 — 화면 좌표에 가장 가까운(광선이 맞는) 로봇.
+    ///
+    /// 두 단계로 찾는다.
+    /// 1) 가슴 높이 반지름 0.85 구와 광선의 교차(탑승 중이면 `p.pos` 가 기구를 따라가므로 그 자리)
+    /// 2) 그래도 안 맞으면 — 화면에서 손가락에 가장 가까운 로봇(이름표를 눌러도 선택된다)
+    ///
+    /// 예전 반지름 0.62 는 멀리서 보면 로봇이 몇 픽셀이라 사실상 안 찍혔다(개선3 "로봇 선택 안됨" 의
+    /// 한 원인). 2) 단계는 그런 먼 곳·이름표 탭까지 받아 준다.
     pub fn pick(&self, w: &World, width: f32, height: f32, sx: f32, sy: f32) -> Option<usize> {
         let (o, d) = self.ray(w, width, height, sx, sy);
         let mut best: Option<(f32, usize)> = None;
         for p in w.pets.iter() {
-            let c = [p.pos[0], 0.55, p.pos[2]];
+            let c = [p.pos[0], 0.62, p.pos[2]];
             let oc = sub(o, c);
             let b = dot(oc, d);
-            let cc = dot(oc, oc) - 0.62 * 0.62;
+            let cc = dot(oc, oc) - 0.85 * 0.85;
             let disc = b * b - cc;
             if disc < 0.0 {
                 continue;
@@ -2483,7 +2545,22 @@ impl Camera {
                 best = Some((t, p.id));
             }
         }
-        best.map(|(_, id)| id)
+        if let Some((_, id)) = best {
+            return Some(id);
+        }
+        // 화면 거리 보조 — 손가락 굵기만큼은 봐준다(화면이 클수록 넉넉히).
+        let limit = (height * 0.055).clamp(34.0, 96.0);
+        let mut near: Option<(f32, usize)> = None;
+        for p in w.pets.iter() {
+            let head = [p.pos[0], p.pos[1] + 0.55, p.pos[2]];
+            if let Some((px, py)) = self.project(w, width, height, head) {
+                let dd = ((px - sx) * (px - sx) + (py - sy) * (py - sy)).sqrt();
+                if dd < limit && near.map(|(bd, _)| dd < bd).unwrap_or(true) {
+                    near = Some((dd, p.id));
+                }
+            }
+        }
+        near.map(|(_, id)| id)
     }
 
     /// 월드 좌표 → 화면 px(말풍선·이름표). 화면 밖이면 None.
@@ -2623,6 +2700,75 @@ mod tests {
         assert_eq!(cam.pick(&w, 900.0, 400.0, px, py), Some(0));
         // 빈 하늘을 찍으면 아무도 안 맞는다.
         assert_eq!(cam.pick(&w, 900.0, 400.0, 20.0, 20.0), None);
+    }
+
+    #[test]
+    fn a_tap_near_the_head_still_selects_the_robot() {
+        // 멀리서 보면 로봇이 몇 픽셀이라 손가락이 살짝 빗나간다 — 화면 거리 보조가 받아 줘야 한다.
+        let mut w = World::new();
+        // 다른 로봇은 멀리 치워 두고 한 마리만 화면 가운데에.
+        for (i, p) in w.pets.iter_mut().enumerate() {
+            if i != 3 {
+                p.pos = [300.0, 0.0, 300.0];
+            }
+        }
+        w.pets[3].pos = [cam_target().0, 0.0, cam_target().2];
+        let cam = Camera::default();
+        let (px, py) = cam
+            .project(&w, 1080.0, 2340.0, [w.pets[3].pos[0], w.pets[3].pos[1] + 0.55, w.pets[3].pos[2]])
+            .unwrap();
+        // 머리에서 조금 위(이름표 자리)를 눌러도 그 로봇.
+        assert_eq!(cam.pick(&w, 1080.0, 2340.0, px, py - 40.0), Some(3));
+        // 반대로 아주 먼 곳은 아무도 아니다.
+        assert_eq!(cam.pick(&w, 1080.0, 2340.0, px + 400.0, py + 400.0), None);
+    }
+
+    #[test]
+    fn a_riding_robot_is_picked_where_the_ride_carries_it() {
+        use crate::world::{Mode, Ride};
+        let mut w = World::new();
+        w.pets[2].mode = Mode::Park;
+        w.pets[2].ride = Some(Ride::Coaster);
+        w.pets[2].seat = 0;
+        w.pets[2].mode_until = w.clock + 90.0;
+        w.tick(1.0);
+        let cam = Camera::default();
+        let p = w.pets[2].pos;
+        let (px, py) = cam.project(&w, 1080.0, 2340.0, [p[0], p[1] + 0.55, p[2]]).unwrap();
+        assert_eq!(cam.pick(&w, 1080.0, 2340.0, px, py), Some(2), "탑승 중 로봇이 안 찍힌다");
+    }
+
+    #[test]
+    fn water_is_glossy_and_grass_stays_matte() {
+        let m = static_mesh();
+        let mut water = 0usize;
+        let mut matte = 0usize;
+        let mut bad = 0usize;
+        for v in m.v.chunks(FLOATS_PER_VERTEX) {
+            let mat = v[10];
+            if !(0.0..=1.0).contains(&mat) {
+                bad += 1;
+            }
+            if (mat - MAT_WATER).abs() < 1e-4 {
+                water += 1;
+            }
+            if mat == MAT_MATTE {
+                matte += 1;
+            }
+        }
+        assert_eq!(bad, 0, "재질 값이 0..1 밖이다: {bad}");
+        assert!(water > 200, "강·분수 물이 물 재질이 아니다: {water}");
+        assert!(matte * 4 > m.len(), "잔디·흙·천이 대부분 매트해야 한다: {matte}/{}", m.len());
+
+        // 로봇 몸(금속)도 재질이 붙어 있어야 한다.
+        let w = World::new();
+        let d = dynamic_mesh(&w);
+        let metal = d
+            .v
+            .chunks(FLOATS_PER_VERTEX)
+            .filter(|v| (v[10] - MAT_METAL).abs() < 1e-4)
+            .count();
+        assert!(metal > 500, "로봇 몸이 금속 재질이 아니다: {metal}");
     }
 
     fn cam_target() -> (f32, f32, f32) {
