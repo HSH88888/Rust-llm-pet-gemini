@@ -31,7 +31,7 @@ pub mod teacher;
 pub mod voice;
 pub mod world;
 
-#[cfg(any(target_os = "android", feature = "jni-host"))]
+#[cfg(any(target_os = "android", feature = "jni-host", test))]
 pub mod jni;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
