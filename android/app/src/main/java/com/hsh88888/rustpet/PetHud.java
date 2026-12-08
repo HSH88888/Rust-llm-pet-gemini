@@ -299,7 +299,7 @@ public class PetHud {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
         blp2.leftMargin = dp(8);
         blp2.rightMargin = dp(8);
-        blp2.topMargin = dp(48);
+        blp2.topMargin = dp(74);
         root.addView(buildingBar, blp2);
 
         // ---- 패널들
@@ -848,7 +848,8 @@ public class PetHud {
     }
 
     public void setChrome(String line) {
-        if (line == null || line.isEmpty()) {
+        // 건물 실내에서는 위쪽 막대가 이름·상태를 보여 주므로 요약 줄은 감춘다.
+        if (line == null || line.isEmpty() || inBuilding()) {
             chromeText.setVisibility(View.GONE);
             return;
         }
