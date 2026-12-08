@@ -109,6 +109,18 @@ public final class NativePet {
     /** 화면 좌표 → 로봇 id(없으면 -1). */
     public static native int nativeGlesPick(long handle, float x, float y);
 
+    /** 화면 좌표 → 건물 번호(집·차고·수리소·공장·은행·상가·매표소, 없으면 -1). */
+    public static native int nativeGlesPickBuilding(long handle, float x, float y);
+
+    /** 건물 실내로 들어간다 — 실제로 들어간 번호(-1 이면 마을로 나옴). */
+    public static native int nativeGlesInterior(long handle, int index);
+
+    /** 지금 실내를 보고 있으면 그 건물 번호, 아니면 -1. */
+    public static native int nativeGlesInteriorIndex();
+
+    /** 건물 이름·주인·단계·시설 상태 — "key=value" 줄들. */
+    public static native String nativeGlesBuildingInfo(long handle, int index);
+
     /** 월드 좌표 → 화면 px — "x,y" 또는 "". */
     public static native String nativeGlesProject(long handle, float x, float y, float z);
 

@@ -36,6 +36,9 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
         /** 로봇을 골랐다(-1 이면 빈 곳). */
         void onPick(int petIndex);
 
+        /** 건물을 탭했다 — 실내로 들어간다. */
+        void onBuilding(int buildingIndex);
+
         /** 관찰자 모드에서 화면을 탭했다 — UI 를 조용히 되살린다. */
         void onScreenTap();
     }
@@ -259,6 +262,11 @@ public class PetGlView extends GLSurfaceView implements GLSurfaceView.Renderer {
                     if (listener != null && NativePet.isLoaded() && handle != 0) {
                         int id = NativePet.nativeGlesPick(handle, e.getX(), e.getY());
                         listener.onPick(id);
+                        // 로봇이 찍히지 않았고 실내도 아니면 건물을 골라 본다(v2.4.0).
+                        if (id < 0 && NativePet.nativeGlesInteriorIndex() < 0) {
+                            int b = NativePet.nativeGlesPickBuilding(handle, e.getX(), e.getY());
+                            if (b >= 0) listener.onBuilding(b);
+                        }
                     }
                 }
                 dragging = false;

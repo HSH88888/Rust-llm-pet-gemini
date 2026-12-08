@@ -54,6 +54,100 @@ fn main() {
     let mut mesh = scene::static_mesh();
     let house_shot = std::env::var("HOUSE_SHOT").is_ok();
     let robot_shot = std::env::var("ROBOT_SHOT").is_ok();
+
+    // INTERIOR=번호 — 그 건물의 실내(지붕·앞벽을 걷어 낸 방)를 그 건물 자리에서 그린다.
+    if let Ok(v) = std::env::var("INTERIOR") {
+        let idx: usize = v.parse().unwrap_or(0);
+        let bs = scene::buildings(&w);
+        let b = *bs.get(idx).expect("건물 번호");
+        // 미리보기용 — 그 건물에 어울리는 로봇을 안에 세워 둔다.
+        use rust_pet::world::Mode;
+        let mode = match b.kind {
+            scene::BuildingKind::Garage => Some(Mode::Garage),
+            scene::BuildingKind::RepairShop => Some(Mode::Tune),
+            scene::BuildingKind::Factory => Some(Mode::Job(3)),
+            scene::BuildingKind::Bank => Some(Mode::Bank),
+            scene::BuildingKind::Shop(_) => Some(Mode::Shop),
+            scene::BuildingKind::Ticket => Some(Mode::Park),
+            _ => None,
+        };
+        if let Some(m) = mode {
+            for k in 1..3 {
+                w.pets[k].mode = m;
+                w.pets[k].mode_until = w.clock + 300.0;
+            }
+            w.pets[1].state_id = 7 * 4 + 2;
+            w.pets[2].state_id = 9 * 4 + 1;
+        }
+        if matches!(b.kind, scene::BuildingKind::Home(_) | scene::BuildingKind::District(_)) {
+            let id = match b.kind {
+                scene::BuildingKind::District(k) => rust_pet::world::PET_COUNT + k,
+                scene::BuildingKind::Home(i) => i,
+                _ => 0,
+            };
+            w.pets[id].at_home = true;
+            w.pets[id].state_id = 0 * 4 + 2;
+            // 미리보기 — 살림이 자란 집(책상·책장까지)으로 그려 본다.
+            w.pets[id].wallet.house = 6;
+            if let Some(b2) = scene::buildings(&w).into_iter().find(|x| x.kind == b.kind) {
+                let mut r = scene::Mesh::new();
+                let mut ins = Vec::new();
+                scene::interior_into(&w, &b2, w.clock, &mut r, &mut ins);
+                mesh = r;
+                cam.enter_interior(idx, &b2);
+            }
+        }
+        let mut r = scene::Mesh::new();
+        let mut inside = Vec::new();
+        scene::interior_into(&w, &b, w.clock, &mut r, &mut inside);
+        mesh = r;
+        cam.enter_interior(idx, &b);
+    }
+
+    // EMOTION=1 — 로봇 5마리의 3D 감정 아이콘 + 안테나 사이 신호 구슬.
+    if std::env::var("EMOTION").is_ok() {
+        let wanted = ["heart", "note", "sparkle", "zzz", "question"];
+        let mut r = scene::Mesh::new();
+        let mut tops: Vec<[f32; 3]> = Vec::new();
+        for (k, fx) in wanted.iter().enumerate() {
+            let id = (0..rust_pet::states::STATE_COUNT)
+                .find(|i| rust_pet::states::state(*i).face.effect == *fx)
+                .unwrap_or(0);
+            let mut p = w.pets[k].clone();
+            p.state_id = id as u16;
+            let x = (k as f32 - 2.0) * 1.15;
+            let z = 9.0;
+            // 카메라는 +z 쪽에서 본다 — 로봇은 +z(카메라 쪽)을 바라보게.
+            let yaw = std::f32::consts::PI + (k as f32 - 2.0) * 0.12;
+            let talking = k == 0 || k == 1;
+            scene::robot(&mut r, [x, 0.0, z], yaw, &p, false, 1.7, talking);
+            let top = [x, 1.45, z];
+            let st = rust_pet::states::state(id);
+            let emo = scene::rgb(st.color[0], st.color[1], st.color[2]);
+            // 아이콘 평면이 카메라(+z)를 향하게 — 화면에서는 계속 돈다.
+            scene::emotion_into(&mut r, 1.0, st.face.effect, top, 0.30, -1.45 + k as f32 * 0.12, 1.2, emo);
+            tops.push([x, 0.0, z]);
+        }
+        // 첫 두 로봇 사이 — 신호 구슬이 안테나에서 안테나로 난다.
+        scene::signal_orbs(
+            &mut r,
+            [tops[0][0], 1.34, tops[0][2] - 0.12],
+            [tops[1][0], 1.34, tops[1][2] - 0.12],
+            2.15,
+            1.2,
+            5.0,
+        );
+        // 마을 잔디 위에 세운 장면 — 아이콘만 둥둥 뜨지 않게 배경을 함께 그린다.
+        let mut all = scene::static_mesh();
+        all.v.extend_from_slice(&r.v);
+        mesh = all;
+        w.pets.iter().for_each(|_| ());
+        cam.target = [0.0, 1.02, 9.0];
+        cam.dist = 5.0;
+        cam.pitch = 0.11;
+        cam.yaw = 0.0;
+    }
+
     if house_shot {
         let tier: u8 = std::env::var("HOUSE_TIER")
             .ok()
@@ -85,7 +179,7 @@ fn main() {
         cam.target = [0.0, 0.55, 0.0];
         cam.dist = 3.0;
         cam.pitch = 0.30;
-    } else {
+    } else if std::env::var("INTERIOR").is_err() && std::env::var("EMOTION").is_err() {
         let dynm = scene::dynamic_mesh(&w);
         mesh.v.extend_from_slice(&dynm.v);
         drop(dynm);

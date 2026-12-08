@@ -122,6 +122,11 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             }
 
             @Override
+            public void onBuilding(int buildingIndex) {
+                if (hud != null) hud.enterBuilding(buildingIndex);
+            }
+
+            @Override
             public void onScreenTap() {
                 // 관찰자 모드에서만 의미가 있다 — HUD 가 알아서 UI 를 되살린다.
             }

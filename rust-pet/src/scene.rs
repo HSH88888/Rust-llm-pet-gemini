@@ -1599,6 +1599,8 @@ pub fn dynamic_mesh_into(w: &World, m: &mut Mesh) {
     let clock = w.clock;
 
     // ---- 로봇들
+    // 머리 위 감정 아이콘·신호 구슬을 그리려고 로봇마다 지금 자리를 기억해 둔다.
+    let mut heads: Vec<([f32; 3], usize, bool)> = Vec::with_capacity(w.pets.len());
     for p in w.pets.iter() {
         let racing_car = w
             .race
@@ -1613,12 +1615,45 @@ pub fn dynamic_mesh_into(w: &World, m: &mut Mesh) {
         if in_car && p.wallet.car > 0 {
             car(&mut *m, [p.pos[0], 0.0, p.pos[2]], p.yaw, p.wallet.car, p.id % 2 == 0);
             robot(&mut *m, [p.pos[0], 0.52, p.pos[2]], p.yaw, p, true, clock, talking);
+            heads.push(([p.pos[0], 0.52, p.pos[2]], p.id, talking));
         } else if let Some(ride) = riding {
             let (pos, yaw) = ride.seat_pose(clock, p.seat as usize);
             robot(&mut *m, pos, yaw, p, true, clock, talking);
+            heads.push((pos, p.id, talking));
         } else {
             robot(&mut *m, [p.pos[0], p.pos[1], p.pos[2]], p.yaw, p, false, clock, talking);
+            heads.push(([p.pos[0], p.pos[1], p.pos[2]], p.id, talking));
         }
+    }
+
+    // ---- 머리 위로 둥실 떠오르는 3D 감정 아이콘 (v2.4.0)
+    //
+    // 예전 Three.js 판에서 로봇들이 서로 감정을 표시하던 하트·음표·번개·Zzz 를
+    // GLES 3.0 메시로 다시 살렸다. 로봇이 많아 정신없지 않게 4.5초 보이고 7.5초 쉰다.
+    for &(pos, id, talking) in heads.iter() {
+        let Some(p) = w.pets.get(id) else { continue };
+        let st = crate::states::state(p.state_id as usize);
+        let on = icon_visible(id, clock, talking);
+        if on <= 0.0 || st.face.effect == "none" {
+            continue;
+        }
+        let emo = rgb(st.color[0], st.color[1], st.color[2]);
+        let top = [pos[0], pos[1] + 1.26, pos[2]];
+        let spin = clock * (0.9 + st.motion.spin) + id as f32;
+        emotion_into(m, on, st.face.effect, top, 0.30, spin, clock * 1.7 + id as f32 * 0.9, emo);
+    }
+
+    // ---- 로봇끼리 신호 대화 — 안테나에서 안테나로 빛 구슬이 난다 (v2.4.0)
+    for t in w.talks.iter() {
+        let (Some(a), Some(b)) = (
+            heads.iter().find(|(_, id, _)| *id == t.from),
+            heads.iter().find(|(_, id, _)| *id == t.to),
+        ) else {
+            continue;
+        };
+        let pa = [a.0[0], a.0[1] + 1.34, a.0[2]];
+        let pb = [b.0[0], b.0[1] + 1.34, b.0[2]];
+        signal_orbs(m, pa, pb, clock, t.started, t.until);
     }
 
     // ---- 놀이기구 움직임 — 좌표는 전부 layout 이 정한다(생활 틱과 같은 식).
@@ -2118,13 +2153,32 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
     let led = [1.0, 0.82, 0.48];
     let f = [yaw.sin(), 0.0, -yaw.cos()];
     let r = [yaw.cos(), 0.0, yaw.sin()];
+    // ---- 생동감 있는 몸짓 (v2.4.0)
+    //
+    // 예전 Three.js 판처럼 **폴짝 뛰기·팔 흔들기·고개 끄덕임/갸우뚱·안테나 빠른 점멸**을
+    // GLES 3.0 메시로 되살렸다. 감정의 움직임 값(`st.motion`)이 그대로 몸짓의 세기가 된다.
+    let bounce = st.motion.bounce.clamp(0.0, 1.0);
+    let hop = if seated {
+        0.0
+    } else {
+        let a = (clock * (3.0 + 2.2 * bounce) + p.id as f32 * 0.73).sin().max(0.0);
+        a * a * 0.13 * bounce
+    };
+    let nod = (clock * (1.9 + 2.2 * bounce) + p.id as f32).sin() * (0.008 + 0.026 * bounce);
+    let lean = (st.motion.tilt * PI / 180.0).sin() * 0.05
+        + (clock * 1.1 + p.id as f32).sin() * 0.030;
     // 차에 타면 궤도를 숨기고 몸을 좌석 높이까지 내린다.
-    let lift = if seated { -0.34 } else { 0.0 };
+    let lift = if seated { -0.34 } else { 0.0 } + hop;
     let y0 = pos[1];
     let pulse = (clock * (2.2 + st.motion.bounce * 4.0)).sin() * 0.5 + 0.5;
     let px = |a: f32, b: f32| -> f32 { pos[0] + r[0] * a + f[0] * b };
     let pz = |a: f32, b: f32| -> f32 { pos[2] + r[2] * a + f[2] * b };
     let at = |a: f32, y: f32, b: f32| -> [f32; 3] { [px(a, b), y0 + y + lift, pz(a, b)] };
+    // 머리·눈·안테나는 목을 축으로 기운다 — 갸우뚱(lean)과 끄덕임(nod).
+    let hat = |a: f32, y: f32, b: f32| -> [f32; 3] {
+        let dy = (y - 0.78).clamp(-0.05, 0.50);
+        at(a + lean * dy * 2.2, y + nod, b)
+    };
 
     let pen = m.glow;
     // 금속이 그늘에서도 색을 잃지 않게 아주 약한 자기빛
@@ -2227,23 +2281,28 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
         }
     }
 
-    // ---- 2관절 집게 팔 2개
+    // ---- 2관절 집게 팔 2개 — 대화·기쁨엔 팔을 들어 흔든다.
+    let waving = talking || matches!(st.face.effect, "heart" | "note" | "sparkle" | "star");
     for s in [-1.0f32, 1.0] {
-        let swing = (clock * 1.6 + s).sin() * 0.018 * (0.4 + st.motion.bounce);
+        let (swing, raise) = if waving && !seated {
+            ((clock * 4.6 + s * 0.9 + p.id as f32).sin() * 0.085, 0.055)
+        } else {
+            ((clock * 1.6 + s).sin() * 0.018 * (0.4 + st.motion.bounce), 0.0)
+        };
         let sx = s * 0.375;
         // 어깨 관절
-        m.tube(at(sx - s * 0.05, 0.60, 0.0), at(sx + s * 0.045, 0.60, 0.0), 0.052, 0.052, 10, dark);
+        m.tube(at(sx - s * 0.05, 0.60 + raise, 0.0), at(sx + s * 0.045, 0.60 + raise, 0.0), 0.052, 0.052, 10, dark);
         // 위팔
-        m.boxat(at(sx, 0.49 + swing, 0.0), yaw, 0.050, 0.105, 0.058, body);
+        m.boxat(at(sx, 0.49 + swing + raise, 0.0), yaw, 0.050, 0.105, 0.058, body);
         // 팔꿈치
-        m.sphere(at(sx, 0.37 + swing, 0.0), 0.047, 0.047, 0.047, 6, 4, dark);
+        m.sphere(at(sx, 0.37 + swing + raise, 0.0), 0.047, 0.047, 0.047, 6, 4, dark);
         // 아래팔
-        m.boxat(at(sx, 0.27 + swing, 0.0), yaw, 0.044, 0.095, 0.048, body);
+        m.boxat(at(sx, 0.27 + swing + raise, 0.0), yaw, 0.044, 0.095, 0.048, body);
         // 집게 두 손가락
         for t in [-1.0f32, 1.0] {
             m.tube(
-                at(sx + t * 0.018, 0.19 + swing, 0.0),
-                at(sx + t * 0.062, 0.105 + swing, 0.0),
+                at(sx + t * 0.018, 0.19 + swing + raise, 0.0),
+                at(sx + t * 0.062, 0.105 + swing + raise, 0.0),
                 0.014,
                 0.011,
                 6,
@@ -2252,20 +2311,20 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
         }
         // 손목 광
         m.with_glow(0.9, |m| {
-            m.sphere(at(sx, 0.20 + swing, 0.0), 0.020, 0.020, 0.020, 5, 3, led);
+            m.sphere(at(sx, 0.20 + swing + raise, 0.0), 0.020, 0.020, 0.020, 5, 3, led);
         });
     }
 
-    // ---- 목 + 쌍안경 카메라 헤드
-    m.tube(at(0.0, 0.775, 0.0), at(0.0, 0.865, 0.0), 0.065, 0.055, 10, dark);
+    // ---- 목 + 쌍안경 카메라 헤드 (고개는 hat — 끄덕임·갸우뚱)
+    m.tube(at(0.0, 0.775, 0.0), hat(0.0, 0.865, 0.0), 0.065, 0.055, 10, dark);
     let hy = 0.93;
-    m.boxat(at(0.0, hy, 0.0), yaw, 0.28, 0.14, 0.14, shade(body, 1.04));
-    // 이마 악센트 띠
-    m.boxat(at(0.0, hy + 0.138, 0.0), yaw, 0.24, 0.012, 0.13, shade(accent, 0.95));
-    m.boxat(at(0.0, hy + 0.15, 0.10), yaw, 0.25, 0.026, 0.026, accent);
+    m.boxat(hat(0.0, hy, 0.0), yaw, 0.28, 0.14, 0.14, shade(body, 1.04));
+    // 이마 액센트 띠
+    m.boxat(hat(0.0, hy + 0.138, 0.0), yaw, 0.24, 0.012, 0.13, shade(accent, 0.95));
+    m.boxat(hat(0.0, hy + 0.15, 0.10), yaw, 0.25, 0.026, 0.026, accent);
     // 헤드 옆 볼트
     for s in [-1.0f32, 1.0] {
-        m.sphere(at(s * 0.285, hy, 0.02), 0.022, 0.022, 0.022, 5, 3, steel);
+        m.sphere(hat(s * 0.285, hy, 0.02), 0.022, 0.022, 0.022, 5, 3, steel);
     }
     // 눈 — 둥근 테두리 안의 빛나는 LED 점판
     let pat = eye_pattern(face.eye);
@@ -2277,9 +2336,9 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
     ];
     for s in [-1.0f32, 1.0] {
         let ex = s * 0.115;
-        m.tube(at(ex, hy, 0.10), at(ex, hy, 0.185), 0.092, 0.086, 12, dark);
-        m.torus(at(ex, hy, 0.196), f, 0.088, 0.014, 14, 5, accent);
-        m.disc_n(at(ex, hy, 0.190), f, 0.080, 14, glass);
+        m.tube(hat(ex, hy, 0.10), hat(ex, hy, 0.185), 0.092, 0.086, 12, dark);
+        m.torus(hat(ex, hy, 0.196), f, 0.088, 0.014, 14, 5, accent);
+        m.disc_n(hat(ex, hy, 0.190), f, 0.080, 14, glass);
         for (row, line) in pat.iter().enumerate() {
             for (col, ch) in line.chars().enumerate() {
                 if ch != '#' {
@@ -2288,22 +2347,28 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
                 let ox = (col as f32 - 2.0) * cell;
                 let oy = (2.0 - row as f32) * cell;
                 m.with_glow(1.0, |m| {
-                    m.boxat(at(ex + ox, hy + oy, 0.196), yaw, cell * 0.44, cell * 0.44, 0.006, eye_col);
+                    m.boxat(hat(ex + ox, hy + oy, 0.196), yaw, cell * 0.44, cell * 0.44, 0.006, eye_col);
                 });
             }
         }
         // 유리 반짝임
         m.with_glow(1.0, |m| {
-            m.sphere(at(ex - 0.028, hy + 0.030, 0.202), 0.011, 0.011, 0.011, 4, 3, [1.0, 1.0, 1.0]);
+            m.sphere(hat(ex - 0.028, hy + 0.030, 0.202), 0.011, 0.011, 0.011, 4, 3, [1.0, 1.0, 1.0]);
         });
     }
 
-    // ---- 개성 안테나 4종 (대화 중이면 빠르게 깜빡)
+    // ---- 개성 안테나 4종 (대화 중이면 빠르게 깜빡이고, 들뜬 기분이면 더 빠르다)
     let blink = if talking {
         if pulse > 0.45 {
             1.0
         } else {
             0.2
+        }
+    } else if bounce > 0.70 {
+        if (clock * 9.0 + p.id as f32 * 1.7).sin() > 0.0 {
+            1.0
+        } else {
+            0.22
         }
     } else {
         0.45 + 0.45 * pulse
@@ -2312,28 +2377,1176 @@ pub fn robot(m: &mut Mesh, pos: [f32; 3], yaw: f32, p: &Pet, seated: bool, clock
     let top = hy + 0.14;
     match p.id % 4 {
         0 => {
-            m.tube(at(0.0, top, -0.02), at(0.0, top + 0.24, -0.02), 0.011, 0.009, 6, dark);
-            m.with_glow(blink, |m| m.sphere(at(0.0, top + 0.26, -0.02), 0.028, 0.028, 0.028, 6, 4, tip_col));
+            m.tube(hat(0.0, top, -0.02), hat(0.0, top + 0.24, -0.02), 0.011, 0.009, 6, dark);
+            m.with_glow(blink, |m| m.sphere(hat(0.0, top + 0.26, -0.02), 0.028, 0.028, 0.028, 6, 4, tip_col));
         }
         1 => {
             for s in [-1.0f32, 1.0] {
-                m.tube(at(s * 0.09, top - 0.02, 0.0), at(s * 0.13, top + 0.16, 0.0), 0.009, 0.007, 6, dark);
-                m.with_glow(blink, |m| m.sphere(at(s * 0.135, top + 0.18, 0.0), 0.024, 0.024, 0.024, 5, 3, tip_col));
+                m.tube(hat(s * 0.09, top - 0.02, 0.0), hat(s * 0.13, top + 0.16, 0.0), 0.009, 0.007, 6, dark);
+                m.with_glow(blink, |m| m.sphere(hat(s * 0.135, top + 0.18, 0.0), 0.024, 0.024, 0.024, 5, 3, tip_col));
             }
         }
         2 => {
-            m.tube(at(0.0, top, -0.03), at(0.0, top + 0.18, -0.03), 0.011, 0.009, 6, dark);
-            m.disc_n(at(0.0, top + 0.21, -0.02), [f[0] * 0.5, 0.86, f[2] * 0.5], 0.095, 12, shade(accent, 1.1));
-            m.with_glow(blink, |m| m.sphere(at(0.0, top + 0.20, 0.06), 0.026, 0.026, 0.026, 5, 3, tip_col));
+            m.tube(hat(0.0, top, -0.03), hat(0.0, top + 0.18, -0.03), 0.011, 0.009, 6, dark);
+            m.disc_n(hat(0.0, top + 0.21, -0.02), [f[0] * 0.5, 0.86, f[2] * 0.5], 0.095, 12, shade(accent, 1.1));
+            m.with_glow(blink, |m| m.sphere(hat(0.0, top + 0.20, 0.06), 0.026, 0.026, 0.026, 5, 3, tip_col));
         }
         _ => {
-            m.tube(at(0.0, top, -0.02), at(0.0, top + 0.13, -0.02), 0.012, 0.012, 6, dark);
-            m.with_glow(blink, |m| m.sphere(at(0.0, top + 0.18, -0.02), 0.046, 0.046, 0.046, 6, 4, tip_col));
+            m.tube(hat(0.0, top, -0.02), hat(0.0, top + 0.13, -0.02), 0.012, 0.012, 6, dark);
+            m.with_glow(blink, |m| m.sphere(hat(0.0, top + 0.18, -0.02), 0.046, 0.046, 0.046, 6, 4, tip_col));
         }
     }
 
     m.glow = pen;
     m.mat = mat0;
+}
+
+// ============================================================ 건물 · 3D 실내 (v2.4.0)
+//
+// 사용자 요청(2026-12-08): "건물들을 클릭하면 안에다 들어갈 수 있도록 하고".
+// 마을의 건물을 탭하면 그 건물의 **지붕과 앞벽을 걷어 낸 실내**로 카메라가 들어가고,
+// 안에 있는 로봇·가구·기계를 둘러보다가 [✕ 건물 나가기] 로 마을에 돌아온다.
+
+/// 어떤 건물인가 — 실내 도면·정보 문구를 고르는 표.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildingKind {
+    /// 마을 보금자리 10채 (0..10)
+    Home(usize),
+    /// 남쪽 신규 주거 단지 5채 (0..5)
+    District(usize),
+    Garage,
+    RepairShop,
+    Factory,
+    Bank,
+    /// 상가 6칸 (layout::SHOPS 순서)
+    Shop(usize),
+    /// 놀이공원 매표소
+    Ticket,
+}
+
+/// 탭으로 고를 수 있는 건물 하나 — 정면 방향(yaw) 기준의 상자.
+///
+/// `hx` 는 옆(오른쪽), `hz` 는 앞뒤(깊이), `top` 은 지붕 높이다.
+/// 정면 방향은 `f = (sin yaw, 0, -cos yaw)` — 집·차고·상가 메시가 쓰는 것과 같은 식이다.
+#[derive(Clone, Copy, Debug)]
+pub struct Building {
+    pub kind: BuildingKind,
+    pub cx: f32,
+    pub cz: f32,
+    pub hx: f32,
+    pub hz: f32,
+    pub yaw: f32,
+    pub top: f32,
+}
+
+/// 실내 시점의 기준값 — 카메라가 건물 밖에서 안을 들여다보는 자리.
+#[derive(Clone, Copy, Debug)]
+pub struct InteriorCam {
+    /// scene::buildings() 순서의 건물 번호
+    pub index: usize,
+    /// 실내 시점의 기준 방향(이 각에서 ±만큼만 돌 수 있다)
+    pub yaw0: f32,
+    /// 방 가운데
+    pub center: [f32; 3],
+    /// 방 반폭(옆, 깊이) — 두 손가락 이동 한계
+    pub half: (f32, f32),
+    /// 확대 한계
+    pub zoom: (f32, f32),
+}
+
+/// 실내에 세워 둔 로봇 — 이름표·말풍선·탭 고르기가 이 자리를 쓴다.
+#[derive(Clone, Copy, Debug)]
+pub struct Inside {
+    pub pet: usize,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+}
+
+impl Building {
+    pub fn front(&self) -> [f32; 3] {
+        [self.yaw.sin(), 0.0, -self.yaw.cos()]
+    }
+
+    pub fn right(&self) -> [f32; 3] {
+        [self.yaw.cos(), 0.0, self.yaw.sin()]
+    }
+
+    /// 건물 좌표(옆 a, 높이 y, 앞 b) → 월드 좌표.
+    pub fn at(&self, a: f32, y: f32, b: f32) -> [f32; 3] {
+        let r = self.right();
+        let f = self.front();
+        [self.cx + r[0] * a + f[0] * b, y, self.cz + r[2] * a + f[2] * b]
+    }
+
+    /// 이 건물을 정면에서 다 담는 카메라 거리 — 세로 화면이라 **폭**에 맞춘다.
+    ///
+    /// 세로 화면(가로/세로 ≈ 0.56)에서 가로 반시야는 약 0.298·거리라, 방 폭 `2·hx` 에
+    /// 여유를 더한 만큼 물러선다. 큰 건물(공장)은 너무 멀어지지 않게 16 에서 끊는다.
+    pub fn view_dist(&self) -> f32 {
+        (self.hx * 2.92 + 1.05).min(16.0)
+    }
+
+    pub fn wall_height(&self) -> f32 {
+        match self.kind {
+            BuildingKind::Home(_) | BuildingKind::District(_) => 2.30,
+            BuildingKind::Shop(_) => 2.20,
+            BuildingKind::Ticket => 1.90,
+            BuildingKind::Bank => 2.60,
+            BuildingKind::Factory => 3.10,
+            _ => 3.00,
+        }
+    }
+}
+
+fn house_top(tier: u8) -> f32 {
+    let (floors, fh) = match tier.clamp(1, 10) {
+        1 => (0usize, 0.0f32),
+        2 => (1, 1.80),
+        3 | 4 => (1, 2.10),
+        5 | 6 => (2, 1.62),
+        7 | 8 => (3, 1.52),
+        _ => (4, 1.52),
+    };
+    if floors == 0 {
+        1.90
+    } else {
+        0.16 + floors as f32 * fh + 1.25
+    }
+}
+
+/// 탭으로 고를 수 있는 건물 전부 — 집 10 · 단지 5 · 차고·수리소·공장·은행·상가 6 · 매표소.
+pub fn buildings(w: &World) -> Vec<Building> {
+    let mut v = Vec::with_capacity(crate::world::PET_COUNT + layout::DISTRICT_COUNT + layout::SHOP_COUNT + 5);
+    for i in 0..crate::world::PET_COUNT {
+        let (cx, cz) = layout::house_center(i);
+        let tier = w.pets.get(i).map(|p| p.wallet.house.clamp(1, 10)).unwrap_or(1);
+        v.push(Building {
+            kind: BuildingKind::Home(i),
+            cx,
+            cz,
+            hx: layout::HOUSE_HALF_W * 1.10,
+            hz: layout::HOUSE_HALF_D * 1.45,
+            yaw: -layout::home_angle(i),
+            top: house_top(tier),
+        });
+    }
+    for k in 0..layout::DISTRICT_COUNT {
+        let (cx, cz) = layout::district_center(k);
+        v.push(Building {
+            kind: BuildingKind::District(k),
+            cx,
+            cz,
+            hx: layout::DISTRICT_HALF_W * 1.08,
+            hz: layout::DISTRICT_HALF_D * 1.40,
+            yaw: 0.0,
+            top: 2.75,
+        });
+    }
+    // 차고·수리소 — 정면이 -x (문이 서쪽으로 열려 있다).
+    v.push(Building {
+        kind: BuildingKind::Garage,
+        cx: layout::GARAGE_CX,
+        cz: layout::GARAGE_CZ,
+        hx: layout::GARAGE_HALF_W,
+        hz: layout::GARAGE_HALF_D,
+        yaw: -PI * 0.5,
+        top: 3.6,
+    });
+    v.push(Building {
+        kind: BuildingKind::RepairShop,
+        cx: layout::SHOP_CX,
+        cz: layout::SHOP_CZ,
+        hx: layout::SHOP_W,
+        hz: layout::SHOP_D,
+        yaw: -PI * 0.5,
+        top: 3.95,
+    });
+    // 공장 — 정문이 +z.
+    v.push(Building {
+        kind: BuildingKind::Factory,
+        cx: layout::FACTORY_CX,
+        cz: layout::FACTORY_CZ,
+        hx: layout::FACTORY_HALF_W,
+        hz: layout::FACTORY_HALF_D,
+        yaw: PI,
+        top: 3.7,
+    });
+    // 은행 — 정문이 -z.
+    v.push(Building {
+        kind: BuildingKind::Bank,
+        cx: layout::BANK_CX,
+        cz: layout::BANK_CZ,
+        hx: layout::BANK_HALF_W,
+        hz: layout::BANK_HALF_D,
+        yaw: 0.0,
+        top: 4.1,
+    });
+    for sp in layout::SHOPS.iter() {
+        let (cx, cz) = layout::shop_center(sp.id);
+        v.push(Building {
+            kind: BuildingKind::Shop(sp.id),
+            cx,
+            cz,
+            hx: layout::SHOP_HALF_W,
+            hz: layout::SHOP_HALF_D,
+            yaw: -PI * 0.5,
+            top: 2.75,
+        });
+    }
+    v.push(Building {
+        kind: BuildingKind::Ticket,
+        cx: layout::AMUSE_TICKET.0,
+        cz: layout::AMUSE_TICKET.1,
+        hx: 0.95,
+        hz: 1.25,
+        yaw: -PI * 0.5,
+        top: 3.0,
+    });
+    v
+}
+
+impl Building {
+    /// 건물 이름 — 화면 위 막대에 그대로 쓴다.
+    pub fn name(&self, w: &World) -> String {
+        match self.kind {
+            BuildingKind::Home(i) => format!("{}의 집", w.pets.get(i).map(|p| p.name).unwrap_or("로봇")),
+            BuildingKind::District(k) => format!(
+                "{}의 집",
+                w.pets.get(crate::world::PET_COUNT + k).map(|p| p.name).unwrap_or("이웃")
+            ),
+            BuildingKind::Garage => "차고 · 자동차 판매".to_string(),
+            BuildingKind::RepairShop => "수리소 · 튜닝샵".to_string(),
+            BuildingKind::Factory => "협동조합 공장".to_string(),
+            BuildingKind::Bank => "마을 은행".to_string(),
+            BuildingKind::Shop(k) => layout::SHOPS
+                .get(k)
+                .map(|s| s.name.to_string())
+                .unwrap_or_else(|| "상가".to_string()),
+            BuildingKind::Ticket => "놀이공원 매표소".to_string(),
+        }
+    }
+
+    /// 이 건물의 주인(로봇 번호).
+    pub fn owner(&self) -> Option<usize> {
+        match self.kind {
+            BuildingKind::Home(i) => Some(i),
+            BuildingKind::District(k) => Some(crate::world::PET_COUNT + k),
+            _ => None,
+        }
+    }
+
+    /// 화면 막대에 띄울 정보 — `key=value` 줄들(자바가 그대로 읽는다).
+    pub fn info(&self, w: &World) -> String {
+        let mut out = String::new();
+        out.push_str("name=");
+        out.push_str(&self.name(w));
+        out.push('\n');
+        let owner = self.owner().and_then(|i| w.pets.get(i));
+        if let Some(p) = owner {
+            out.push_str("owner=");
+            out.push_str(p.name);
+            out.push('\n');
+        }
+        let (tier, detail, state) = match self.kind {
+            BuildingKind::Home(i) | BuildingKind::District(i) => {
+                let id = if let BuildingKind::District(k) = self.kind { crate::world::PET_COUNT + k } else { i };
+                let p = w.pets.get(id);
+                let tier = p.map(|p| p.wallet.house.clamp(1, 10)).unwrap_or(1);
+                let mut d = String::from("침대 · 화분");
+                if tier >= 2 {
+                    d.push_str(" · 책상");
+                }
+                if tier >= 3 {
+                    d.push_str(" · 책장");
+                }
+                if tier >= 5 {
+                    d.push_str(" · 2층 다락");
+                }
+                if tier >= 7 {
+                    d.push_str(" · 옥상 정원");
+                }
+                if tier >= 9 {
+                    d.push_str(" · 유리 탑");
+                }
+                let st = p
+                    .map(|p| if p.at_home { "지금 집에서 쉬는 중".to_string() } else { format!("지금 {}", p.mode.label()) })
+                    .unwrap_or_else(|| "아직 비어 있음".to_string());
+                (tier, d, st)
+            }
+            BuildingKind::Garage => (
+                w.pets.iter().map(|p| p.wallet.car).max().unwrap_or(0) as u8,
+                "정비 리프트 · 공구대 · 주차 6칸".to_string(),
+                format!("지금까지 판 차 {}대", w.cars_sold),
+            ),
+            BuildingKind::RepairShop => (
+                0,
+                "리프트 · 공구 벽 · 오일 드럼".to_string(),
+                format!("맡은 정비 {}회 · 모터·타이어·튜닝", w.tunes_done),
+            ),
+            BuildingKind::Factory => (
+                0,
+                "컨베이어 · 기계 3대 · 창고".to_string(),
+                format!("공장 금고 {}", won(w.factory_vault)),
+            ),
+            BuildingKind::Bank => (
+                0,
+                "창구 2개 · 금고 · 대기 줄".to_string(),
+                format!("은행 자기자본 {}", won(w.bank_capital)),
+            ),
+            BuildingKind::Shop(k) => (
+                0,
+                layout::SHOPS.get(k).map(|s| s.name.to_string()).unwrap_or_default(),
+                format!("이 가게 매출 {}", won(w.shop_books.get(k).map(|b| b.revenue).unwrap_or(0))),
+            ),
+            BuildingKind::Ticket => (
+                0,
+                "매표 창구 · 줄 난간 · 입구 아치".to_string(),
+                format!("놀이공원 방문 {}명", w.park_visits),
+            ),
+        };
+        if tier > 0 && matches!(self.kind, BuildingKind::Home(_) | BuildingKind::District(_)) {
+            out.push_str(&format!("tier={tier}\n"));
+        }
+        out.push_str("detail=");
+        out.push_str(&detail);
+        out.push('\n');
+        out.push_str("state=");
+        out.push_str(&state);
+        out.push('\n');
+        out
+    }
+}
+
+fn won(v: i64) -> String {
+    crate::econ::short_money(v)
+}
+
+/// 실내에 세울 로봇들 — 그 건물에 실제로 있거나, 그 건물의 주인.
+fn inside_pets(w: &World, b: &Building) -> Vec<usize> {
+    let mut v: Vec<usize> = Vec::new();
+    let d2 = |p: &Pet| {
+        let dx = p.pos[0] - b.cx;
+        let dz = p.pos[2] - b.cz;
+        dx * dx + dz * dz
+    };
+    match b.kind {
+        BuildingKind::Home(i) => {
+            if i < w.pets.len() {
+                v.push(i);
+            }
+        }
+        BuildingKind::District(k) => {
+            let i = crate::world::PET_COUNT + k;
+            if i < w.pets.len() {
+                v.push(i);
+            }
+        }
+        BuildingKind::Garage => {
+            for p in w.pets.iter() {
+                if matches!(p.mode, Mode::Garage | Mode::ToGarage) {
+                    v.push(p.id);
+                }
+            }
+        }
+        BuildingKind::RepairShop => {
+            for p in w.pets.iter() {
+                if matches!(p.mode, Mode::Tune | Mode::ToTune) {
+                    v.push(p.id);
+                }
+            }
+        }
+        BuildingKind::Factory => {
+            for p in w.pets.iter() {
+                if matches!(p.mode, Mode::Job(3) | Mode::ToJob(3)) {
+                    v.push(p.id);
+                }
+            }
+        }
+        BuildingKind::Bank => {
+            // 은행장(금술)은 창구 뒤에, 손님은 줄에.
+            if crate::world::BANKER < w.pets.len() {
+                v.push(crate::world::BANKER);
+            }
+            for p in w.pets.iter() {
+                if matches!(p.mode, Mode::Bank | Mode::ToBank) {
+                    v.push(p.id);
+                }
+            }
+        }
+        BuildingKind::Shop(_) => {
+            // 상인(장돌)은 늘 계산대에 서 있고, 손님 로봇은 이 가게 앞에 있으면 함께 보인다.
+            if crate::world::MERCHANT < w.pets.len() {
+                v.push(crate::world::MERCHANT);
+            }
+            for p in w.pets.iter() {
+                if matches!(p.mode, Mode::Shop | Mode::ToShop) && d2(p) < 5.0 * 5.0 {
+                    v.push(p.id);
+                }
+            }
+        }
+        BuildingKind::Ticket => {
+            if crate::world::MERCHANT < w.pets.len() {
+                v.push(crate::world::MERCHANT);
+            }
+            for p in w.pets.iter() {
+                if p.mode == Mode::Park && d2(p) < 4.0 * 4.0 {
+                    v.push(p.id);
+                }
+            }
+        }
+    }
+    v.truncate(6);
+    v
+}
+
+/// 실내 매시 — 지붕과 앞벽을 걷어 낸 방 + 가구/기계 + 그 안의 로봇.
+///
+/// 좌표는 **건물이 실제로 서 있는 자리**를 그대로 쓴다(집·차고가 있는 곳에서 지붕만 벗긴 셈).
+/// 그래서 해 그림자·색이 마을과 같고, 안에 서 있는 로봇도 같은 규칙으로 그린다.
+pub fn interior_into(w: &World, b: &Building, clock: f32, m: &mut Mesh, inside: &mut Vec<Inside>) {
+    *inside = Vec::new();
+    m.v.clear();
+    m.glow = 0.0;
+    m.mat = MAT_MATTE;
+    let h = b.wall_height();
+
+    // ---- 방 바깥 마당 — 창밖/문밖이 뻥 뚫리지 않게 잔디를 깐다.
+    m.boxat(b.at(0.0, -0.10, 0.0), b.yaw, b.hx + 3.4, 0.10, b.hz + 3.4, GRASS_DARK);
+    // 현관 앞 길
+    m.boxat(b.at(0.0, 0.012, b.hz + 1.5), b.yaw, 0.5, 0.02, 1.5, [0.86, 0.83, 0.76]);
+
+    match b.kind {
+        BuildingKind::Home(_) | BuildingKind::District(_) => {
+            let owner = match b.kind {
+                BuildingKind::District(k) => crate::world::PET_COUNT + k,
+                BuildingKind::Home(i) => i,
+                _ => 0,
+            };
+            let tier = w.pets.get(owner).map(|p| p.wallet.house.clamp(1, 10)).unwrap_or(1);
+            home_room(m, b, tier, h);
+            let spots = [(-0.28f32, 0.16f32), (0.14, 0.34), (0.46, 0.28), (-0.46, 0.34), (0.0, 0.0)];
+            place_inside(w, b, clock, m, inside, &spots, 0);
+        }
+        BuildingKind::Garage => {
+            garage_room(w, b, clock, m);
+            let spots = [(-0.10f32, 0.36f32), (0.52, 0.18), (-0.55, 0.30), (0.20, 0.02), (0.0, 0.0)];
+            place_inside(w, b, clock, m, inside, &spots, 0);
+        }
+        BuildingKind::RepairShop => {
+            repair_room(w, b, clock, m);
+            let spots = [(0.46f32, 0.30f32), (-0.40, 0.24), (0.10, 0.10), (-0.20, -0.20), (0.0, 0.0)];
+            place_inside(w, b, clock, m, inside, &spots, 0);
+        }
+        BuildingKind::Factory => {
+            factory_room(w, b, clock, m);
+            let spots = [(-0.55f32, 0.40f32), (0.0, 0.44), (0.55, 0.40), (-0.30, 0.12), (0.34, 0.12)];
+            place_inside(w, b, clock, m, inside, &spots, 0);
+        }
+        BuildingKind::Bank => {
+            bank_room(w, b, clock, m);
+            let spots = [(0.28f32, -0.70f32), (0.0, 0.34), (-0.42, 0.40), (0.52, 0.40), (0.0, 0.0)];
+            place_inside(w, b, clock, m, inside, &spots, 0);
+        }
+        BuildingKind::Shop(k) => {
+            shop_room(w, b, clock, m, k);
+            let spots = [(-0.06f32, -0.60f32), (0.34, 0.42), (-0.36, 0.44), (0.52, 0.22), (0.0, 0.0)];
+            place_inside(w, b, clock, m, inside, &spots, 0);
+        }
+        BuildingKind::Ticket => {
+            ticket_room(w, b, clock, m);
+            let spots = [(-0.10f32, -0.52f32), (0.34, 0.52), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)];
+            place_inside(w, b, clock, m, inside, &spots, 0);
+        }
+    }
+}
+
+/// 안에 세울 로봇 배치 + 머리 위 감정 아이콘·신호 구슬.
+fn place_inside(
+    w: &World,
+    b: &Building,
+    clock: f32,
+    m: &mut Mesh,
+    inside: &mut Vec<Inside>,
+    spots: &[(f32, f32); 5],
+    _face: u8,
+) {
+    let ids = inside_pets(w, b);
+    let mut placed: Vec<[f32; 3]> = Vec::with_capacity(ids.len());
+    for (j, &id) in ids.iter().enumerate() {
+        let Some(p) = w.pets.get(id) else { continue };
+        let (fa, fb) = spots[j % spots.len()];
+        let pos = b.at(fa * b.hx * 0.72, 0.03, fb * b.hz * 0.72);
+        // 첫 로봇은 문 쪽을, 나머지는 먼저 온 로봇을 바라본다.
+        let yaw = if let Some(first) = placed.first() {
+            (first[0] - pos[0]).atan2(-(first[2] - pos[2]))
+        } else {
+            b.yaw
+        };
+        let talking = w.talking(id);
+        robot(m, pos, yaw, p, false, clock, talking);
+        placed.push(pos);
+        inside.push(Inside { pet: id, pos, yaw });
+    }
+    // ---- 머리 위 3D 감정 아이콘 — 실내에서도 둥실 뜬다.
+    for (j, ins) in inside.iter().enumerate() {
+        let Some(p) = w.pets.get(ins.pet) else { continue };
+        let st = crate::states::state(p.state_id as usize);
+        let emo = rgb(st.color[0], st.color[1], st.color[2]);
+        let top = [ins.pos[0], ins.pos[1] + 1.26, ins.pos[2]];
+        let phase = j as f32 * 1.3;
+        emotion_into(m, 1.0, st.face.effect, top, 0.20, clock * (1.1 + st.motion.spin), phase, emo);
+    }
+    // ---- 로봇끼리 신호 대화 중이면 안테나 사이로 빛 구슬이 난다.
+    for t in w.talks.iter() {
+        let (Some(a), Some(bb)) = (
+            inside.iter().find(|i| i.pet == t.from),
+            inside.iter().find(|i| i.pet == t.to),
+        ) else {
+            continue;
+        };
+        let pa = [a.pos[0], a.pos[1] + 1.34, a.pos[2]];
+        let pb = [bb.pos[0], bb.pos[1] + 1.34, bb.pos[2]];
+        signal_orbs(m, pa, pb, clock, t.started, t.until);
+    }
+}
+
+/// 방 껍데기 — 바닥·뒤벽·옆벽, 앞벽은 기둥과 상인방만 남겨 안이 훤히 보이게.
+fn room_shell(m: &mut Mesh, b: &Building, floor: Col, wall: Col, h: f32, door_half: f32) {
+    // 실내는 해가 벽에 가려 어두워지므로 아주 약한 자기빛을 더한다(안이 훤히 보이게).
+    m.glow = (m.glow + 0.11).min(1.0);
+    // 바닥 — 안쪽 결이 보이도록 두 겹
+    m.boxat(b.at(0.0, -0.02, 0.0), b.yaw, b.hx + 0.02, 0.06, b.hz + 0.02, floor);
+    m.boxat(b.at(0.0, 0.05, 0.0), b.yaw, b.hx - 0.10, 0.02, b.hz - 0.10, shade(floor, 1.06));
+    // 뒤벽
+    m.boxat(b.at(0.0, h * 0.5, -b.hz - 0.08), b.yaw, b.hx + 0.14, h * 0.5, 0.10, wall);
+    // 옆벽 두 장
+    for s in [-1.0f32, 1.0] {
+        m.boxat(b.at(s * (b.hx + 0.08), h * 0.5, 0.0), b.yaw, 0.10, h * 0.5, b.hz, shade(wall, 0.96));
+    }
+    // 앞벽은 **통째로 걷어 낸다** — 인형의 집처럼 들여다보는 시점이라 문틀도 두지 않는다.
+    // (앞쪽 모서리 기둥만 얇게 남겨 방의 윤곽을 잡아 준다.)
+    let t = (b.hx * 0.06).clamp(0.03, 0.14);
+    for s in [-1.0f32, 1.0] {
+        m.boxat(
+            b.at(s * (b.hx + 0.06 - t), h * 0.5, b.hz + 0.05),
+            b.yaw,
+            t,
+            h * 0.5,
+            0.09,
+            shade(wall, 0.92),
+        );
+    }
+    // 걸레받이(아래 띠)
+    m.boxat(b.at(0.0, 0.10, -b.hz + 0.03), b.yaw, b.hx, 0.10, 0.04, shade(wall, 0.80));
+    // 문턱 — 바닥 앞자락
+    m.boxat(b.at(0.0, 0.03, b.hz + 0.04), b.yaw, door_half, 0.03, 0.10, shade(floor, 0.86));
+    m.glow = (m.glow - 0.11).max(0.0);
+}
+
+/// 벽에 난 창 — 따뜻한 불빛이 새어 나오는 유리.
+fn room_window(m: &mut Mesh, b: &Building, a: f32, y: f32, hw: f32, hh: f32, back: bool) {
+    let side = if back { -1.0 } else { 1.0 };
+    let dep = if back { -b.hz - 0.02 } else { b.hz + 0.02 };
+    m.boxat(b.at(a, y, dep), b.yaw, hw + 0.07, hh + 0.07, 0.05, [0.97, 0.95, 0.90]);
+    m.with_glow(0.55, |m| {
+        m.boxat(b.at(a, y, dep + side * 0.02), b.yaw, hw, hh, 0.03, [0.80, 0.90, 0.98]);
+    });
+    // 창틀 십자
+    m.boxat(b.at(a, y, dep + side * 0.04), b.yaw, 0.02, hh, 0.02, [0.99, 0.98, 0.94]);
+    m.boxat(b.at(a, y, dep + side * 0.04), b.yaw, hw, 0.02, 0.02, [0.99, 0.98, 0.94]);
+}
+
+/// 집 안 — 침대·책상·책장·화분·러그·스탠드. 단계가 높을수록 살림이 늘어난다.
+fn home_room(m: &mut Mesh, b: &Building, tier: u8, h: f32) {
+    let owner = HOUSE_COLORS[(tier.clamp(1, 10) - 1) as usize];
+    let wall = [
+        owner[0] * 0.30 + 0.70 * 0.98,
+        owner[1] * 0.30 + 0.70 * 0.97,
+        owner[2] * 0.30 + 0.70 * 0.94,
+    ];
+    let floor = [0.88, 0.78, 0.64];
+    let wood = [0.72, 0.55, 0.38];
+    let cloth = shade(owner, 1.05);
+    room_shell(m, b, floor, wall, h, b.hx * 0.34);
+    // 창 두 개 — 뒷벽
+    room_window(m, b, -b.hx * 0.45, h * 0.62, b.hx * 0.26, h * 0.20, true);
+    room_window(m, b, b.hx * 0.48, h * 0.62, b.hx * 0.22, h * 0.20, true);
+    // 러그
+    m.boxat(b.at(0.0, 0.075, 0.05), b.yaw, b.hx * 0.52, 0.015, b.hz * 0.40, cloth);
+    m.boxat(b.at(0.0, 0.082, 0.05), b.yaw, b.hx * 0.40, 0.010, b.hz * 0.30, shade(cloth, 0.92));
+    // 침대 — 오른쪽 벽
+    let bed_a = b.hx * 0.52;
+    let bed_b = -b.hz * 0.34;
+    m.boxat(b.at(bed_a, 0.20, bed_b), b.yaw, b.hx * 0.34, 0.16, b.hz * 0.42, wood);
+    m.boxat(b.at(bed_a, 0.40, bed_b), b.yaw, b.hx * 0.31, 0.06, b.hz * 0.38, [0.97, 0.96, 0.99]);
+    m.boxat(b.at(bed_a, 0.44, bed_b - b.hz * 0.16), b.yaw, b.hx * 0.26, 0.05, b.hz * 0.14, cloth);
+    m.boxat(b.at(bed_a, 0.36, bed_b + b.hz * 0.02), b.yaw, b.hx * 0.30, 0.04, b.hz * 0.22, shade(owner, 1.12));
+    // 머리맡 협탁 + 스탠드(불 켜짐)
+    m.boxat(b.at(bed_a - b.hx * 0.42, 0.26, bed_b - b.hz * 0.02), b.yaw, 0.16, 0.22, 0.18, wood);
+    m.cylinder(b.at(bed_a - b.hx * 0.42, 0.0, bed_b - b.hz * 0.02)[0], b.at(bed_a - b.hx * 0.42, 0.0, bed_b - b.hz * 0.02)[2], 0.48, 0.72, 0.03, 6, [0.86, 0.82, 0.72]);
+    m.with_glow(0.85, |m| {
+        let c = b.at(bed_a - b.hx * 0.42, 0.80, bed_b - b.hz * 0.02);
+        m.sphere(c, 0.14, 0.12, 0.14, 8, 5, [1.0, 0.93, 0.70]);
+    });
+    // 책상·의자 — 왼쪽 벽
+    if tier >= 2 {
+        let da = -b.hx * 0.50;
+        let db = -b.hz * 0.04;
+        m.boxat(b.at(da, 0.42, db), b.yaw, b.hx * 0.34, 0.04, b.hz * 0.26, shade(wood, 1.10));
+        for (sa, sb) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            m.boxat(
+                b.at(da + sa * b.hx * 0.30, 0.20, db + sb * b.hz * 0.22),
+                b.yaw,
+                0.03,
+                0.20,
+                0.03,
+                wood,
+            );
+        }
+        m.boxat(b.at(da + b.hx * 0.16, 0.50, db), b.yaw, 0.13, 0.06, 0.16, [0.34, 0.36, 0.42]);
+        m.boxat(b.at(da + b.hx * 0.16, 0.60, db), b.yaw, 0.11, 0.04, 0.14, [0.20, 0.22, 0.28]);
+        // 의자
+        m.boxat(b.at(da + b.hx * 0.05, 0.26, db + b.hz * 0.36), b.yaw, 0.16, 0.04, 0.16, shade(owner, 0.95));
+        m.boxat(b.at(da + b.hx * 0.05, 0.44, db + b.hz * 0.48), b.yaw, 0.16, 0.18, 0.03, shade(owner, 0.88));
+    }
+    // 책장
+    if tier >= 3 {
+        let sa = -b.hx * 0.62;
+        let sb = -b.hz * 0.84;
+        m.boxat(b.at(sa, 0.62, sb), b.yaw, b.hx * 0.26, 0.62, 0.10, wood);
+        for k in 0..3 {
+            let y = 0.30 + k as f32 * 0.34;
+            m.boxat(b.at(sa, y, sb - 0.02), b.yaw, b.hx * 0.24, 0.02, 0.13, shade(wood, 1.15));
+            for j in 0..3 {
+                m.boxat(
+                    b.at(sa - b.hx * 0.14 + j as f32 * 0.11, y + 0.12, sb - 0.02),
+                    b.yaw,
+                    0.035,
+                    0.10,
+                    0.08,
+                    [[0.86, 0.42, 0.40], [0.42, 0.58, 0.84], [0.90, 0.76, 0.34]][j % 3],
+                );
+            }
+        }
+    }
+    // 화분
+    m.cylinder(b.at(b.hx * 0.66, 0.0, b.hz * 0.60)[0], b.at(b.hx * 0.66, 0.0, b.hz * 0.60)[2], 0.08, 0.30, 0.13, 8, [0.84, 0.56, 0.42]);
+    m.with_glow(0.15, |m| {
+        let c = b.at(b.hx * 0.66, 0.48, b.hz * 0.60);
+        m.sphere(c, 0.18, 0.16, 0.18, 7, 4, [0.44, 0.72, 0.42]);
+    });
+    // 들보 한 장 — 지붕은 걷어 냈지만 이 들보에 등을 매단다(방의 천장 높이를 읽게).
+    m.boxat(b.at(0.0, h + 0.10, 0.0), b.yaw, b.hx + 0.14, 0.07, 0.10, [0.62, 0.52, 0.40]);
+    m.beam(b.at(0.0, h + 0.10, 0.0), b.at(0.0, h - 0.06, 0.0), 0.03, 0.03, [0.32, 0.32, 0.34]);
+    m.with_glow(0.9, |m| {
+        let c = b.at(0.0, h - 0.14, 0.0);
+        m.sphere(c, 0.17, 0.10, 0.17, 9, 5, [1.0, 0.95, 0.76]);
+    });
+}
+
+/// 차고 안 — 주차선·리프트·공구대·차량·현수등.
+fn garage_room(w: &World, b: &Building, _clock: f32, m: &mut Mesh) {
+    let h = b.wall_height();
+    room_shell(m, b, [0.58, 0.58, 0.60], [0.70, 0.62, 0.52], h, b.hx * 0.42);
+    let floor = b.at(0.0, 0.09, 0.0);
+    m.boxat(floor, b.yaw, b.hx - 0.1, 0.02, b.hz - 0.1, [0.52, 0.53, 0.56]);
+    // 주차선 — 앞뒤 두 줄
+    for s in [-1.0f32, 1.0] {
+        m.boxat(b.at(0.0, 0.10, s * b.hz * 0.55), b.yaw, b.hx - 0.3, 0.012, 0.03, [0.96, 0.94, 0.84]);
+    }
+    // 차량 두 대 — 실제 로봇들의 차를 세운다(없으면 전시용).
+    let mut cars: Vec<&Pet> = w.pets.iter().filter(|p| p.wallet.car > 0).collect();
+    cars.sort_by_key(|p| std::cmp::Reverse(p.wallet.car));
+    for (k, p) in cars.iter().take(2).enumerate() {
+        let c = b.at((k as f32 - 0.5) * b.hx * 0.78, 0.11, -b.hz * 0.10);
+        car(m, c, b.yaw + PI, p.wallet.car, k == 1);
+    }
+    // 리프트 — 오른쪽
+    let la = b.hx * 0.58;
+    m.boxat(b.at(la, 0.20, b.hz * 0.40), b.yaw, b.hx * 0.30, 0.12, b.hz * 0.30, [0.94, 0.78, 0.22]);
+    for s in [-1.0f32, 1.0] {
+        let p = b.at(la + s * b.hx * 0.24, 0.0, b.hz * 0.40);
+        m.cylinder(p[0], p[2], 0.1, 2.0, 0.10, 8, [0.88, 0.34, 0.28]);
+    }
+    // 공구대·부품 선반 — 뒤 벽
+    m.boxat(b.at(-b.hx * 0.42, 0.50, -b.hz * 0.82), b.yaw, b.hx * 0.40, 0.50, 0.30, [0.52, 0.42, 0.34]);
+    for k in 0..3 {
+        let y = 0.42 + k as f32 * 0.22;
+        m.boxat(b.at(-b.hx * 0.42, y, -b.hz * 0.86), b.yaw, b.hx * 0.42, 0.03, 0.34, [0.82, 0.68, 0.50]);
+        for j in 0..3 {
+            m.boxat(
+                b.at(-b.hx * 0.42 + (j as f32 - 1.0) * b.hx * 0.26, y + 0.10, -b.hz * 0.84),
+                b.yaw,
+                0.10,
+                0.10,
+                0.10,
+                [[0.86, 0.44, 0.36], [0.44, 0.52, 0.60], [0.90, 0.76, 0.34]][j % 3],
+            );
+        }
+    }
+    // 오일 드럼·공구 상자
+    m.cylinder(b.at(b.hx * 0.30, 0.0, b.hz * 0.72)[0], b.at(b.hx * 0.30, 0.0, b.hz * 0.72)[2], 0.10, 0.86, 0.22, 10, [0.36, 0.44, 0.56]);
+    m.boxat(b.at(-b.hx * 0.10, 0.22, b.hz * 0.74), b.yaw, 0.30, 0.20, 0.24, [0.86, 0.32, 0.28]);
+    // 현수등 두 개
+    for s in [-0.5f32, 0.5] {
+        m.beam(b.at(s * b.hx, h + 0.5, 0.0), b.at(s * b.hx, h - 0.10, 0.0), 0.03, 0.03, [0.30, 0.30, 0.32]);
+        m.with_glow(0.85, |m| {
+            let c = b.at(s * b.hx, h - 0.18, 0.0);
+            m.sphere(c, 0.15, 0.10, 0.15, 8, 5, [1.0, 0.94, 0.74]);
+        });
+    }
+}
+
+/// 수리소 안 — 리프트에 올린 차·공구 벽·작업대·기름 통.
+fn repair_room(_w: &World, b: &Building, _clock: f32, m: &mut Mesh) {
+    let h = b.wall_height();
+    room_shell(m, b, [0.62, 0.63, 0.64], [0.62, 0.68, 0.74], h, b.hx * 0.34);
+    // 리프트 — 가운데, 차 한 대를 들어 올린 채
+    m.boxat(b.at(0.0, 0.18, -b.hz * 0.05), b.yaw, b.hx * 0.34, 0.10, b.hz * 0.34, [0.94, 0.78, 0.22]);
+    m.boxat(b.at(0.0, 0.26, -b.hz * 0.05), b.yaw, b.hx * 0.30, 0.04, b.hz * 0.30, [0.82, 0.66, 0.18]);
+    for s in [-1.0f32, 1.0] {
+        let p = b.at(s * b.hx * 0.36, 0.0, -b.hz * 0.05);
+        m.cylinder(p[0], p[2], 0.1, 2.15, 0.09, 8, [0.88, 0.34, 0.28]);
+        m.boxat(b.at(s * b.hx * 0.36, 2.18, -b.hz * 0.05), b.yaw, 0.12, 0.06, 0.12, [0.70, 0.26, 0.22]);
+    }
+    car(m, b.at(0.0, 0.34, -b.hz * 0.05), b.yaw + PI, 2, false);
+    // 공구 벽 — 뒤 벽면
+    m.boxat(b.at(0.0, 1.40, -b.hz * 0.90), b.yaw, b.hx * 0.55, 0.55, 0.05, [0.44, 0.48, 0.54]);
+    for k in 0..7 {
+        let a = (k as f32 - 3.0) * b.hx * 0.14;
+        m.boxat(b.at(a, 1.55, -b.hz * 0.86), b.yaw, 0.02, 0.22, 0.03, [0.88, 0.90, 0.94]);
+        m.boxat(b.at(a, 1.32, -b.hz * 0.86), b.yaw, 0.03, 0.10, 0.03, [0.96, 0.72, 0.26]);
+    }
+    // 작업대·부품 상자
+    m.boxat(b.at(-b.hx * 0.56, 0.42, b.hz * 0.34), b.yaw, b.hx * 0.18, 0.42, b.hz * 0.16, [0.66, 0.34, 0.28]);
+    m.boxat(b.at(-b.hx * 0.56, 0.86, b.hz * 0.34), b.yaw, b.hx * 0.20, 0.03, b.hz * 0.18, [0.86, 0.74, 0.52]);
+    m.cylinder(b.at(-b.hx * 0.62, 0.0, b.hz * 0.78)[0], b.at(-b.hx * 0.62, 0.0, b.hz * 0.78)[2], 0.10, 0.82, 0.20, 10, [0.92, 0.60, 0.24]);
+    // 타이어 두 개
+    for k in 0..2 {
+        let c = b.at(b.hx * 0.62 - k as f32 * 0.42, 0.22 + k as f32 * 0.02, b.hz * 0.62);
+        m.torus(c, [0.0, 1.0, 0.0], 0.22, 0.085, 12, 5, [0.18, 0.18, 0.20]);
+    }
+    // 현수등
+    for s in [-0.55f32, 0.55] {
+        m.beam(b.at(s * b.hx, h + 0.5, 0.0), b.at(s * b.hx, h - 0.10, 0.0), 0.03, 0.03, [0.30, 0.30, 0.32]);
+        m.with_glow(0.85, |m| {
+            let c = b.at(s * b.hx, h - 0.18, 0.0);
+            m.sphere(c, 0.15, 0.10, 0.15, 8, 5, [1.0, 0.94, 0.74]);
+        });
+    }
+}
+
+/// 공장 안 — 컨베이어 라인·기계·창고·천장 트러스.
+fn factory_room(w: &World, b: &Building, _clock: f32, m: &mut Mesh) {
+    let h = b.wall_height();
+    room_shell(m, b, [0.62, 0.63, 0.65], [0.56, 0.62, 0.78], h, b.hx * 0.24);
+    // 높은 창 — 뒷벽
+    for s in [-1.0f32, 1.0] {
+        room_window(m, b, s * b.hx * 0.55, h * 0.68, b.hx * 0.24, h * 0.16, true);
+    }
+    // 컨베이어 — 두 줄의 롤러 벨트
+    for s in [-1.0f32, 1.0] {
+        let dep = s * b.hz * 0.22;
+        m.boxat(b.at(0.0, 0.62, dep), b.yaw, b.hx * 0.78, 0.06, 0.30, [0.30, 0.32, 0.36]);
+        for k in 0..9 {
+            let a = (k as f32 - 4.0) * b.hx * 0.17;
+            m.boxat(b.at(a, 0.68, dep), b.yaw, 0.05, 0.03, 0.30, [0.62, 0.64, 0.68]);
+        }
+        // 상자 몇 개
+        for k in 0..3 {
+            let a = (k as f32 - 1.0) * b.hx * 0.44;
+            m.boxat(b.at(a, 0.80, dep), b.yaw, 0.16, 0.11, 0.14, [0.84, 0.68, 0.44]);
+        }
+    }
+    // 기계 3대 — 뒤쪽
+    for k in 0..3 {
+        let a = (k as f32 - 1.0) * b.hx * 0.50;
+        let dep = -b.hz * 0.68;
+        m.boxat(b.at(a, 0.60, dep), b.yaw, b.hx * 0.16, 0.60, b.hz * 0.16, [0.80, 0.62, 0.30]);
+        m.boxat(b.at(a, 1.26, dep), b.yaw, b.hx * 0.13, 0.08, b.hz * 0.13, [0.62, 0.48, 0.24]);
+        m.with_glow(0.8, |m| {
+            let c = b.at(a, 1.10, dep + b.hz * 0.14);
+            m.sphere(c, 0.07, 0.07, 0.07, 6, 4, [0.52, 0.90, 0.72]);
+        });
+        // 배관
+        m.tube(b.at(a, 1.40, dep), b.at(a, h - 0.12, dep), 0.05, 0.05, 6, [0.52, 0.56, 0.62]);
+    }
+    // 창고 — 왼쪽 구석 상자 더미
+    for k in 0..4 {
+        let a = -b.hx * 0.78 + (k % 2) as f32 * 0.38;
+        let dep = b.hz * 0.62 + (k / 2) as f32 * 0.36;
+        m.boxat(b.at(a, 0.26, dep), b.yaw, 0.17, 0.22, 0.17, [0.72, 0.58, 0.38]);
+    }
+    // 천장 트러스
+    for k in 0..5 {
+        let a = (k as f32 - 2.0) * b.hx * 0.40;
+        m.beam(b.at(a, h + 0.28, -b.hz), b.at(a, h + 0.28, b.hz), 0.08, 0.10, [0.46, 0.50, 0.58]);
+    }
+    m.beam(b.at(-b.hx, h + 0.28, 0.0), b.at(b.hx, h + 0.28, 0.0), 0.10, 0.12, [0.40, 0.44, 0.52]);
+    // 매달린 산업용 등
+    for s in [-0.6f32, 0.0, 0.6] {
+        m.beam(b.at(s * b.hx, h + 0.3, 0.0), b.at(s * b.hx, h - 0.16, 0.0), 0.03, 0.03, [0.28, 0.28, 0.30]);
+        m.with_glow(0.8, |m| {
+            let c = b.at(s * b.hx, h - 0.24, 0.0);
+            m.sphere(c, 0.16, 0.09, 0.16, 8, 5, [1.0, 0.95, 0.80]);
+        });
+    }
+    let _ = w;
+}
+
+/// 은행 안 — 창구 카운터·금고·대기 줄·대리석 바닥.
+fn bank_room(_w: &World, b: &Building, _clock: f32, m: &mut Mesh) {
+    let h = b.wall_height();
+    room_shell(m, b, [0.86, 0.85, 0.82], [0.64, 0.72, 0.82], h, b.hx * 0.30);
+    // 대리석 격자
+    for k in 0..5 {
+        let a = (k as f32 - 2.0) * b.hx * 0.36;
+        m.boxat(b.at(a, 0.085, 0.0), b.yaw, 0.02, 0.012, b.hz * 0.9, [0.72, 0.72, 0.70]);
+    }
+    // 창구 카운터 — 뒤쪽 가로
+    m.boxat(b.at(0.0, 0.52, -b.hz * 0.42), b.yaw, b.hx * 0.80, 0.52, 0.34, [0.62, 0.48, 0.34]);
+    m.boxat(b.at(0.0, 1.06, -b.hz * 0.42), b.yaw, b.hx * 0.82, 0.04, 0.38, [0.90, 0.88, 0.82]);
+    // 유리 칸막이 두 개
+    for s in [-1.0f32, 1.0] {
+        m.with_glow(0.20, |m| {
+            m.boxat(b.at(s * b.hx * 0.34, 1.42, -b.hz * 0.42), b.yaw, b.hx * 0.30, 0.34, 0.03, [0.82, 0.92, 0.98]);
+        });
+        m.with_glow(0.75, |m| {
+            let c = b.at(s * b.hx * 0.34, 1.95, -b.hz * 0.46);
+            m.sphere(c, 0.10, 0.08, 0.10, 7, 4, [1.0, 0.95, 0.78]);
+        });
+    }
+    // 금고 문 — 오른쪽 뒤
+    let sa = b.hx * 0.70;
+    let sd = -b.hz * 0.80;
+    let c = b.at(sa, 1.05, sd);
+    m.boxat(c, b.yaw, 0.46, 1.05, 0.12, [0.56, 0.58, 0.62]);
+    m.torus(b.at(sa, 1.05, sd + 0.14), b.front(), 0.30, 0.06, 14, 5, [0.78, 0.80, 0.84]);
+    m.with_glow(0.4, |m| {
+        let c = b.at(sa, 1.05, sd + 0.16);
+        m.sphere(c, 0.07, 0.07, 0.07, 6, 4, [0.96, 0.82, 0.42]);
+    });
+    // 대기 줄 난간
+    for s in [-1.0f32, 1.0] {
+        for k in 0..3 {
+            let dep = b.hz * 0.10 + k as f32 * b.hz * 0.22;
+            let p = b.at(s * b.hx * 0.26, 0.0, dep);
+            m.cylinder(p[0], p[2], 0.06, 0.82, 0.04, 5, [0.90, 0.88, 0.84]);
+            if k > 0 {
+                let q = b.at(s * b.hx * 0.26, 0.0, dep - b.hz * 0.22);
+                m.beam([p[0], 0.78, p[2]], [q[0], 0.78, q[2]], 0.05, 0.02, [0.80, 0.32, 0.34]);
+            }
+        }
+    }
+    // 가판대(번호표 기계)
+    m.boxat(b.at(-b.hx * 0.55, 0.55, b.hz * 0.45), b.yaw, 0.16, 0.55, 0.16, [0.48, 0.50, 0.56]);
+    m.with_glow(0.6, |m| {
+        let c = b.at(-b.hx * 0.55, 1.10, b.hz * 0.45);
+        m.boxat(c, b.yaw, 0.13, 0.05, 0.13, [0.70, 0.90, 1.0]);
+    });
+    // 샹들리에
+    m.beam(b.at(0.0, h + 0.6, 0.0), b.at(0.0, h - 0.10, 0.0), 0.03, 0.03, [0.52, 0.50, 0.42]);
+    m.with_glow(0.9, |m| {
+        let c = b.at(0.0, h - 0.18, 0.0);
+        m.sphere(c, 0.26, 0.12, 0.26, 10, 5, [1.0, 0.95, 0.78]);
+    });
+}
+
+/// 상가 한 칸 안 — 카운터·진열 선반·금전 등록기·사은품.
+fn shop_room(_w: &World, b: &Building, _clock: f32, m: &mut Mesh, k: usize) {
+    let h = b.wall_height();
+    let sp = layout::SHOPS.get(k);
+    let col = sp.map(|s| rgb(s.color[0], s.color[1], s.color[2])).unwrap_or([0.86, 0.72, 0.56]);
+    let wall = shade(col, 1.22);
+    room_shell(m, b, [0.88, 0.84, 0.76], wall, h, b.hx * 0.34);
+    // 진열 선반 — 뒤 벽 3단
+    for r in 0..3 {
+        let y = 0.62 + r as f32 * 0.46;
+        m.boxat(b.at(0.0, y, -b.hz * 0.86), b.yaw, b.hx * 0.78, 0.04, 0.22, [0.72, 0.62, 0.48]);
+        for j in 0..5 {
+            let a = (j as f32 - 2.0) * b.hx * 0.30;
+            m.boxat(
+                b.at(a, y + 0.14, -b.hz * 0.84),
+                b.yaw,
+                0.10,
+                0.13,
+                0.10,
+                [[0.90, 0.44, 0.40], [0.42, 0.62, 0.86], [0.94, 0.78, 0.34], [0.54, 0.78, 0.52]][(r + j) % 4],
+            );
+        }
+    }
+    // 카운터 — 앞 가운데
+    m.boxat(b.at(0.0, 0.46, b.hz * 0.30), b.yaw, b.hx * 0.62, 0.46, 0.26, shade(col, 0.92));
+    m.boxat(b.at(0.0, 0.94, b.hz * 0.30), b.yaw, b.hx * 0.66, 0.04, 0.30, [0.96, 0.94, 0.86]);
+    // 금전 등록기
+    m.boxat(b.at(b.hx * 0.26, 1.06, b.hz * 0.30), b.yaw, 0.14, 0.10, 0.12, [0.38, 0.40, 0.46]);
+    m.with_glow(0.7, |m| {
+        let c = b.at(b.hx * 0.26, 1.14, b.hz * 0.34);
+        m.boxat(c, b.yaw, 0.10, 0.03, 0.08, [0.66, 0.94, 0.86]);
+    });
+    // 계산대 위 상품 더미
+    for j in 0..3 {
+        m.boxat(
+            b.at(-b.hx * 0.22 + j as f32 * 0.16, 1.02, b.hz * 0.28),
+            b.yaw,
+            0.07,
+            0.06,
+            0.07,
+            [[0.92, 0.86, 0.62], [0.88, 0.62, 0.60], [0.62, 0.80, 0.86]][j % 3],
+        );
+    }
+    // 바닥 러그·화분
+    m.boxat(b.at(0.0, 0.08, b.hz * 0.62), b.yaw, b.hx * 0.40, 0.012, 0.34, shade(col, 1.12));
+    let p = b.at(-b.hx * 0.72, 0.0, b.hz * 0.74);
+    m.cylinder(p[0], p[2], 0.08, 0.30, 0.12, 8, [0.84, 0.56, 0.42]);
+    m.with_glow(0.12, |m| {
+        let c = b.at(-b.hx * 0.72, 0.46, b.hz * 0.74);
+        m.sphere(c, 0.16, 0.14, 0.16, 7, 4, [0.46, 0.74, 0.44]);
+    });
+    // 천장 등
+    m.beam(b.at(0.0, h + 0.5, 0.0), b.at(0.0, h - 0.08, 0.0), 0.03, 0.03, [0.34, 0.34, 0.36]);
+    m.with_glow(0.85, |m| {
+        let c = b.at(0.0, h - 0.16, 0.0);
+        m.sphere(c, 0.18, 0.09, 0.18, 9, 5, [1.0, 0.95, 0.78]);
+    });
+}
+
+/// 매표소 안 — 창구 카운터·티켓 보관함·요금판.
+fn ticket_room(_w: &World, b: &Building, _clock: f32, m: &mut Mesh) {
+    let h = b.wall_height();
+    room_shell(m, b, [0.90, 0.86, 0.76], [0.96, 0.86, 0.62], h, b.hx * 0.30);
+    // 창구 카운터 — 좁은 매표소에 맞게 낮고 작게
+    m.boxat(b.at(0.0, 0.42, b.hz * 0.26), b.yaw, b.hx * 0.58, 0.42, 0.18, [0.86, 0.56, 0.40]);
+    m.boxat(b.at(0.0, 0.86, b.hz * 0.26), b.yaw, b.hx * 0.62, 0.04, 0.22, [0.98, 0.94, 0.84]);
+    // 티켓 보관함 — 카운터 위에 가지런히
+    for j in 0..3 {
+        for r in 0..2 {
+            m.boxat(
+                b.at((j as f32 - 1.0) * b.hx * 0.30, 0.96 + r as f32 * 0.12, b.hz * 0.22),
+                b.yaw,
+                0.06,
+                0.05,
+                0.07,
+                [[0.94, 0.82, 0.40], [0.92, 0.52, 0.52]][j % 2],
+            );
+        }
+    }
+    // 요금판 — 뒤 벽
+    m.boxat(b.at(0.0, 1.45, -b.hz * 0.88), b.yaw, b.hx * 0.66, 0.34, 0.04, [0.30, 0.34, 0.44]);
+    for r in 0..3 {
+        m.boxat(b.at(0.0, 1.58 - r as f32 * 0.12, -b.hz * 0.84), b.yaw, b.hx * 0.50, 0.02, 0.02, [0.92, 0.94, 0.98]);
+    }
+    // 줄 난간 두 줄
+    for s in [-1.0f32, 1.0] {
+        let p = b.at(s * b.hx * 0.55, 0.0, b.hz * 0.80);
+        m.cylinder(p[0], p[2], 0.06, 0.80, 0.04, 5, [0.90, 0.88, 0.84]);
+    }
+    m.beam(b.at(b.hx * 0.62, h + 0.35, b.hz * 0.30), b.at(b.hx * 0.62, h - 0.08, b.hz * 0.30), 0.025, 0.025, [0.32, 0.32, 0.34]);
+    m.with_glow(0.8, |m| {
+        let c = b.at(b.hx * 0.62, h - 0.16, b.hz * 0.30);
+        m.sphere(c, 0.13, 0.08, 0.13, 8, 5, [1.0, 0.94, 0.74]);
+    });
+}
+
+// ---------------------------------------------------------------- 3D 감정 아이콘 · 신호 구슬
+
+/// 감정 아이콘 하나를 그린다 — `states::Face::effect` 이름을 3D 모양으로.
+///
+/// `c` 는 아이콘 중심, `size` 는 반지름(로봇 키의 1/5쯤), `spin` 은 아이콘 평면의 회전,
+/// `phase` 는 둥실거림의 위상이다. 모양은 **작은 구·원기둥**만 써서 어느 각도에서 봐도 입체다.
+pub fn emotion_icon(m: &mut Mesh, effect: &str, c: [f32; 3], size: f32, spin: f32, phase: f32, col: Col) {
+    let bob = (phase).sin() * size * 0.30;
+    let pulse = 1.0 + 0.10 * (phase * 2.1).sin();
+    let center = [c[0], c[1] + bob, c[2]];
+    let s = size * pulse;
+    let u = [spin.sin(), 0.0, spin.cos()];
+    let p = |a: f32, b: f32| -> [f32; 3] {
+        [center[0] + u[0] * a * s, center[1] + b * s, center[2] + u[2] * a * s]
+    };
+    // 감정 색에 아이콘 고유색을 섞는다 — 하늘 배경에서도 또렷하게 보이도록.
+    let base = effect_color(effect);
+    let col = [
+        base[0] * 0.78 + col[0] * 0.22,
+        base[1] * 0.78 + col[1] * 0.22,
+        base[2] * 0.78 + col[2] * 0.22,
+    ];
+    let bright = [col[0] * 0.86 + 0.10, col[1] * 0.86 + 0.10, col[2] * 0.86 + 0.10];
+    m.with_glow(0.92, |m| {
+        match effect {
+            "heart" => {
+                // 위 두 봉우리 + 아래로 모이는 뾰족한 끝 — 멀리서도 하트로 읽힌다.
+                m.sphere(p(-0.50, 0.40), 0.40 * s, 0.40 * s, 0.40 * s, 7, 4, [0.98, 0.32, 0.42]);
+                m.sphere(p(0.50, 0.40), 0.40 * s, 0.40 * s, 0.40 * s, 7, 4, [0.98, 0.32, 0.42]);
+                m.sphere(p(0.0, 0.20), 0.44 * s, 0.36 * s, 0.44 * s, 7, 4, [0.96, 0.28, 0.38]);
+                m.tube(p(-0.34, -0.10), p(0.02, -1.05), 0.30 * s, 0.02 * s, 6, [0.92, 0.24, 0.36]);
+                m.tube(p(0.34, -0.10), p(0.02, -1.05), 0.30 * s, 0.02 * s, 6, [0.92, 0.24, 0.36]);
+            }
+            "star" => {
+                m.sphere(p(0.0, 0.0), 0.30 * s, 0.30 * s, 0.30 * s, 6, 4, [1.0, 0.86, 0.34]);
+                for k in 0..5 {
+                    let ang = k as f32 / 5.0 * TAU - PI * 0.5;
+                    let a = [ang.cos() * 0.95, ang.sin() * 0.95];
+                    m.tube(p(a[0] * 0.15, a[1] * 0.15), p(a[0], a[1]), 0.19 * s, 0.0, 6, [1.0, 0.84, 0.30]);
+                }
+            }
+            "note" => {
+                m.sphere(p(-0.10, -0.50), 0.36 * s, 0.32 * s, 0.36 * s, 7, 4, bright);
+                m.tube(p(0.20, -0.34), p(0.20, 0.86), 0.11 * s, 0.11 * s, 6, bright);
+                m.tube(p(0.20, 0.86), p(0.66, 0.56), 0.10 * s, 0.06 * s, 6, bright);
+            }
+            "bolt" => {
+                let col2 = [1.0, 0.90, 0.36];
+                m.tube(p(-0.28, 0.92), p(0.26, 0.18), 0.17 * s, 0.14 * s, 6, col2);
+                m.tube(p(0.26, 0.18), p(-0.04, 0.18), 0.16 * s, 0.16 * s, 6, col2);
+                m.tube(p(-0.04, 0.18), p(0.30, -0.92), 0.16 * s, 0.14 * s, 6, col2);
+            }
+            "question" => {
+                m.tube(p(-0.36, 0.52), p(0.0, 0.92), 0.17 * s, 0.17 * s, 6, bright);
+                m.tube(p(0.0, 0.92), p(0.38, 0.52), 0.17 * s, 0.17 * s, 6, bright);
+                m.tube(p(0.38, 0.52), p(0.06, 0.12), 0.17 * s, 0.15 * s, 6, bright);
+                m.sphere(p(0.06, -0.56), 0.22 * s, 0.22 * s, 0.22 * s, 6, 4, bright);
+            }
+            "zzz" => {
+                let col2 = [0.76, 0.84, 1.0];
+                for (k, sc) in [(0.0f32, 1.0f32), (1.0, 0.66), (2.0, 0.44)] {
+                    let ox = k * 0.52;
+                    let oy = k * 0.60;
+                    m.tube(p(ox - 0.42 * sc, oy + 0.34 * sc), p(ox + 0.34 * sc, oy + 0.34 * sc), 0.09 * s * sc.max(0.6), 0.09 * s * sc.max(0.6), 5, col2);
+                    m.tube(p(ox + 0.34 * sc, oy + 0.34 * sc), p(ox - 0.42 * sc, oy - 0.34 * sc), 0.09 * s * sc.max(0.6), 0.09 * s * sc.max(0.6), 5, col2);
+                    m.tube(p(ox - 0.42 * sc, oy - 0.34 * sc), p(ox + 0.34 * sc, oy - 0.34 * sc), 0.09 * s * sc.max(0.6), 0.09 * s * sc.max(0.6), 5, col2);
+                }
+            }
+            "drop" | "tear" => {
+                let col2 = if effect == "tear" { [0.52, 0.74, 1.0] } else { [0.52, 0.80, 1.0] };
+                m.sphere(p(0.0, -0.24), 0.52 * s, 0.52 * s, 0.52 * s, 8, 5, col2);
+                m.tube(p(0.0, 0.10), p(0.0, 1.00), 0.36 * s, 0.02 * s, 7, col2);
+            }
+            "exclaim" => {
+                m.tube(p(0.0, 0.92), p(0.0, 0.04), 0.20 * s, 0.16 * s, 7, [1.0, 0.52, 0.44]);
+                m.sphere(p(0.0, -0.58), 0.20 * s, 0.20 * s, 0.20 * s, 6, 4, [1.0, 0.52, 0.44]);
+            }
+            "sparkle" => {
+                for k in 0..4 {
+                    let ang = k as f32 / 4.0 * TAU;
+                    let a = [ang.cos(), ang.sin()];
+                    m.tube(p(a[0] * 0.10, a[1] * 0.10), p(a[0] * 0.95, a[1] * 0.95), 0.14 * s, 0.0, 5, [1.0, 0.98, 0.86]);
+                }
+                m.sphere(p(0.0, 0.0), 0.22 * s, 0.22 * s, 0.22 * s, 6, 4, [1.0, 1.0, 0.98]);
+            }
+            "anger" => {
+                let col2 = [1.0, 0.42, 0.36];
+                m.tube(p(-0.6, 0.6), p(0.6, -0.6), 0.15 * s, 0.15 * s, 5, col2);
+                m.tube(p(-0.6, -0.6), p(0.6, 0.6), 0.15 * s, 0.15 * s, 5, col2);
+                m.sphere(p(-0.62, 0.62), 0.18 * s, 0.18 * s, 0.18 * s, 5, 3, col2);
+                m.sphere(p(0.62, 0.62), 0.18 * s, 0.18 * s, 0.18 * s, 5, 3, col2);
+            }
+            "cloud" => {
+                let col2 = [0.86, 0.90, 0.96];
+                m.sphere(p(-0.52, 0.06), 0.44 * s, 0.44 * s, 0.44 * s, 7, 4, col2);
+                m.sphere(p(0.06, 0.34), 0.54 * s, 0.54 * s, 0.54 * s, 7, 4, col2);
+                m.sphere(p(0.58, 0.04), 0.42 * s, 0.42 * s, 0.42 * s, 7, 4, col2);
+            }
+            "dots" => {
+                for k in 0..3 {
+                    let a = (k as f32 - 1.0) * 0.62;
+                    m.sphere(p(a, 0.0), 0.20 * s, 0.20 * s, 0.20 * s, 6, 4, bright);
+                }
+            }
+            "food" => {
+                m.sphere(p(0.0, -0.22), 0.54 * s, 0.44 * s, 0.54 * s, 8, 5, [0.94, 0.72, 0.40]);
+                m.tube(p(0.0, 0.22), p(0.0, 0.78), 0.10 * s, 0.08 * s, 6, [0.86, 0.54, 0.30]);
+            }
+            "steam" => {
+                for (k, r) in [(0.0f32, 0.22f32), (1.0, 0.18), (2.0, 0.14)] {
+                    let a = if k as i32 % 2 == 0 { -0.16 } else { 0.16 };
+                    m.sphere(p(a, -0.60 + k * 0.62), r * s, r * s, r * s, 6, 4, [0.94, 0.96, 0.98]);
+                }
+            }
+            _ => {
+                // 모르는 이펙트 — 작은 반짝임 하나.
+                m.sphere(p(0.0, 0.0), 0.26 * s, 0.26 * s, 0.26 * s, 6, 4, bright);
+            }
+        }
+    });
+}
+
+
+/// 감정 아이콘의 고유색 — 모양마다 뜻이 통하는 색으로.
+fn effect_color(effect: &str) -> Col {
+    match effect {
+        "heart" => [0.98, 0.30, 0.42],
+        "note" => [0.34, 0.70, 0.98],
+        "star" | "sparkle" => [1.0, 0.80, 0.28],
+        "bolt" => [1.0, 0.86, 0.26],
+        "question" => [1.0, 0.58, 0.26],
+        "zzz" => [0.52, 0.60, 0.95],
+        "drop" | "tear" => [0.40, 0.72, 1.0],
+        "exclaim" => [1.0, 0.40, 0.34],
+        "anger" => [1.0, 0.30, 0.28],
+        "cloud" => [0.90, 0.93, 0.99],
+        "dots" => [0.78, 0.86, 0.98],
+        "food" => [0.96, 0.70, 0.38],
+        "steam" => [0.94, 0.97, 1.0],
+        _ => [1.0, 0.93, 0.78],
+    }
+}
+
+/// `emotion_into` — 감정 이펙트를 "지금 보일 때만" 그린다.
+///
+/// 로봇 15마리가 모두 머리 위에 아이콘을 달면 정신없으므로, 로봇마다 차례를 돌려
+/// 4.5초 보이고 7.5초 쉰다(위상은 로봇 번호로 벌려 둔다).
+#[allow(clippy::too_many_arguments)]
+pub fn emotion_into(m: &mut Mesh, on: f32, effect: &str, top: [f32; 3], size: f32, spin: f32, phase: f32, col: Col) {
+    if on <= 0.01 || effect == "none" || effect.is_empty() {
+        return;
+    }
+    let c = [top[0], top[1] + 0.28, top[2]];
+    emotion_icon(m, effect, c, size * (0.9 + 0.2 * on), spin, phase, col);
+}
+
+/// 로봇의 지금 아이콘을 보일 때인가 — 로봇마다 4.5초 보이고 7.5초 쉰다.
+pub fn icon_visible(id: usize, clock: f32, talking: bool) -> f32 {
+    if talking {
+        return 1.0;
+    }
+    let t = (clock + id as f32 * 1.9) % 12.0;
+    if t < 4.5 {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// 두 안테나 사이를 나는 신호 빛 구슬 — 포물선을 그리며 오간다.
+pub fn signal_orbs(m: &mut Mesh, a: [f32; 3], b: [f32; 3], clock: f32, started: f32, until: f32) {
+    let life = (until - started).max(0.4);
+    let age = (clock - started).clamp(0.0, life);
+    if age <= 0.0 {
+        return;
+    }
+    let arc = 0.72 + 0.10 * (a[0] - b[0]).abs().min(1.0);
+    for k in 0..3 {
+        // 왕복 — 짝수는 from→to, 홀수는 to→from.
+        let speed = 0.85f32;
+        let ph = ((age * speed + k as f32 * 0.34).fract()).clamp(0.0, 1.0);
+        let t = if k % 2 == 0 { ph } else { 1.0 - ph };
+        let x = a[0] + (b[0] - a[0]) * t;
+        let z = a[2] + (b[2] - a[2]) * t;
+        let base = a[1] + (b[1] - a[1]) * t;
+        let y = base + (PI * t).sin() * arc;
+        let fade = (1.0 - (ph * 2.0 - 1.0).abs()).clamp(0.15, 1.0);
+        let r = 0.100 + 0.055 * fade;
+        let col = if k % 2 == 0 { [1.0, 0.86, 0.34] } else { [0.46, 1.0, 0.78] };
+        m.with_glow(1.0, |m| {
+            m.sphere([x, y, z], r, r, r, 6, 4, col);
+            // 꼬리 — 조금 뒤쪽에 작은 빛
+            let tp = (t - 0.06).clamp(0.0, 1.0);
+            let tx = a[0] + (b[0] - a[0]) * tp;
+            let tz = a[2] + (b[2] - a[2]) * tp;
+            let ty = a[1] + (b[1] - a[1]) * tp + (PI * tp).sin() * arc;
+            m.sphere([tx, ty, tz], r * 0.62, r * 0.62, r * 0.62, 5, 3, col);
+        });
+    }
 }
 
 // ---------------------------------------------------------------- 카메라 · 투영 · 레이캐스트
@@ -2412,6 +3625,8 @@ pub struct Camera {
     /// Some(i) 면 로봇 i 의 눈높이에서 1인칭.
     pub eye_pet: Option<usize>,
     pub eye_pitch: f32,
+    /// Some 이면 건물 실내를 들여다보는 중(그 건물의 실내 카메라 기준값).
+    pub interior: Option<InteriorCam>,
 }
 
 impl Default for Camera {
@@ -2433,6 +3648,87 @@ pub fn home_camera() -> Camera {
         target: [6.0, 0.0, 2.0],
         eye_pet: None,
         eye_pitch: -0.05,
+        interior: None,
+    }
+}
+
+impl Camera {
+    /// 건물 실내로 들어간다 — 그 건물을 정면에서 내려다보는 시점.
+    ///
+    /// 마을 시점·1인칭에서 언제든 들어갈 수 있고, 나가는 것은 `exit_interior()`.
+    pub fn enter_interior(&mut self, index: usize, b: &Building) {
+        let f = b.front();
+        let dist = b.view_dist();
+        let cy = f[0].atan2(f[2]);
+        self.eye_pet = None;
+        self.yaw = cy;
+        self.pitch = 0.58;
+        self.dist = dist;
+        self.target = b.at(0.0, b.wall_height() * 0.34, 0.0);
+        self.interior = Some(InteriorCam {
+            index,
+            yaw0: cy,
+            center: self.target,
+            half: (b.hx, b.hz),
+            zoom: (dist * 0.55, dist * 2.1),
+        });
+    }
+
+    pub fn exit_interior(&mut self) {
+        self.interior = None;
+    }
+
+    /// 이 화면 좌표에 있는 건물 — 로봇이 먼저 찍히지 않았을 때만 쓴다.
+    pub fn pick_building(&self, w: &World, width: f32, height: f32, sx: f32, sy: f32) -> Option<usize> {
+        if self.interior.is_some() {
+            return None;
+        }
+        let (o, d) = self.ray(w, width, height, sx, sy);
+        let mut best: Option<(f32, usize)> = None;
+        for (i, b) in buildings(w).iter().enumerate() {
+            if let Some(t) = ray_building(o, d, b) {
+                if best.map(|(bt, _)| t < bt).unwrap_or(true) {
+                    best = Some((t, i));
+                }
+            }
+        }
+        best.map(|(_, i)| i)
+    }
+}
+
+/// 광선과 건물 상자의 교점 — 건물 좌표로 옮겨 축별 슬랩 검사를 한다.
+fn ray_building(o: [f32; 3], d: [f32; 3], b: &Building) -> Option<f32> {
+    let r = b.right();
+    let f = b.front();
+    let rel = [o[0] - b.cx, o[1], o[2] - b.cz];
+    let oa = rel[0] * r[0] + rel[2] * r[2];
+    let ob = rel[0] * f[0] + rel[2] * f[2];
+    let da = d[0] * r[0] + d[2] * r[2];
+    let db = d[0] * f[0] + d[2] * f[2];
+    let mut t0 = 0.0f32;
+    let mut t1 = 1.0e9f32;
+    for (oo, dd, lo, hi) in [(oa, da, -b.hx, b.hx), (o[1], d[1], 0.0, b.top), (ob, db, -b.hz, b.hz)] {
+        if dd.abs() < 1e-6 {
+            if oo < lo || oo > hi {
+                return None;
+            }
+        } else {
+            let mut ta = (lo - oo) / dd;
+            let mut tb = (hi - oo) / dd;
+            if ta > tb {
+                std::mem::swap(&mut ta, &mut tb);
+            }
+            t0 = t0.max(ta);
+            t1 = t1.min(tb);
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    if t1 <= 0.0 {
+        None
+    } else {
+        Some(t0.max(0.0))
     }
 }
 
@@ -2529,6 +3825,10 @@ impl Camera {
     /// 예전 반지름 0.62 는 멀리서 보면 로봇이 몇 픽셀이라 사실상 안 찍혔다(개선3 "로봇 선택 안됨" 의
     /// 한 원인). 2) 단계는 그런 먼 곳·이름표 탭까지 받아 준다.
     pub fn pick(&self, w: &World, width: f32, height: f32, sx: f32, sy: f32) -> Option<usize> {
+        // 실내에서는 마을 로봇이 보이지 않는다 — 실내 로봇 고르기는 gles 가 따로 한다.
+        if self.interior.is_some() {
+            return None;
+        }
         let (o, d) = self.ray(w, width, height, sx, sy);
         let mut best: Option<(f32, usize)> = None;
         for p in w.pets.iter() {
@@ -2581,6 +3881,148 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_village_building_can_be_tapped_and_has_info() {
+        let w = World::new();
+        let bs = buildings(&w);
+        // 집 10 + 단지 5 + 차고·수리소·공장·은행 4 + 상가 6 + 매표소 1
+        assert_eq!(bs.len(), 10 + 5 + 4 + layout::SHOP_COUNT + 1);
+        for (i, b) in bs.iter().enumerate() {
+            assert!(b.hx > 0.4 && b.hz > 0.4, "{i}번 건물이 너무 작다");
+            assert!(b.top > 1.5, "{i}번 건물이 너무 낮다");
+            let info = b.info(&w);
+            assert!(info.contains("name="), "{i}번 건물 정보에 이름이 없다: {info}");
+            assert!(info.contains("detail="), "{i}번 건물 정보에 시설이 없다: {info}");
+            assert!(!b.name(&w).is_empty());
+        }
+    }
+
+    #[test]
+    fn tapping_a_building_picks_it_under_the_finger() {
+        let w = World::new();
+        let bs = buildings(&w);
+        let (wpx, hpx) = (800.0f32, 1400.0f32);
+        for (i, b) in bs.iter().enumerate() {
+            let f = b.front();
+            let mut cam = Camera::default();
+            cam.target = [b.cx, b.top * 0.45, b.cz];
+            cam.dist = b.view_dist();
+            cam.yaw = f[0].atan2(f[2]);
+            cam.pitch = 0.5;
+            let hit = cam.pick_building(&w, wpx, hpx, wpx * 0.5, hpx * 0.5);
+            assert_eq!(hit, Some(i), "{i}번 건물({})이 화면 가운데서 안 찍힌다", b.name(&w));
+        }
+    }
+
+    #[test]
+    fn a_ray_through_empty_sky_picks_no_building() {
+        let w = World::new();
+        let cam = home_camera();
+        assert_eq!(cam.pick_building(&w, 800.0, 1400.0, 400.0, 20.0), None, "하늘을 눌렀는데 건물이 골라졌다");
+    }
+
+    #[test]
+    fn a_house_interior_holds_its_owner_and_stays_inside_the_house() {
+        let mut w = World::new();
+        w.pets[2].state_id = 0;
+        let bs = buildings(&w);
+        let b = *bs.iter().find(|b| b.kind == BuildingKind::Home(2)).expect("집 2");
+        let mut m = Mesh::new();
+        let mut inside = Vec::new();
+        interior_into(&w, &b, 3.0, &mut m, &mut inside);
+        assert!(m.len() > 600, "실내 매시가 너무 작다: {}", m.len());
+        assert!(inside.iter().any(|i| i.pet == 2), "집 주인이 실내에 없다");
+        for v in m.v.chunks(FLOATS_PER_VERTEX) {
+            assert!((v[0] - b.cx).abs() < b.hx + 6.0, "실내 정점이 집에서 너무 멀다: {}", v[0]);
+            assert!((v[2] - b.cz).abs() < b.hz + 6.0);
+            assert!(v[1] > -1.0 && v[1] < b.top + 2.0, "실내 높이가 이상하다: {}", v[1]);
+        }
+    }
+
+    #[test]
+    fn every_trade_building_has_an_interior_worth_looking_at() {
+        let w = World::new();
+        for b in buildings(&w) {
+            if matches!(b.kind, BuildingKind::Home(_) | BuildingKind::District(_)) {
+                continue;
+            }
+            let mut m = Mesh::new();
+            let mut inside = Vec::new();
+            interior_into(&w, &b, 4.0, &mut m, &mut inside);
+            assert!(m.len() > 300, "{} 실내가 비었다: {}", b.name(&w), m.len());
+        }
+    }
+
+    #[test]
+    fn every_emotion_icon_draws_a_small_mesh_above_the_head() {
+        for fx in [
+            "heart", "note", "bolt", "zzz", "question", "star", "sparkle", "drop", "tear",
+            "exclaim", "anger", "cloud", "dots", "food", "steam",
+        ] {
+            let mut m = Mesh::new();
+            let c = [1.0, 2.0, 3.0];
+            emotion_icon(&mut m, fx, c, 0.3, 0.4, 1.1, [0.9, 0.6, 0.4]);
+            assert!(m.len() > 30, "{fx} 아이콘이 너무 작다: {}", m.len());
+            for v in m.v.chunks(FLOATS_PER_VERTEX) {
+                assert!((v[0] - c[0]).abs() < 1.2 && (v[1] - c[1]).abs() < 1.2, "{fx} 아이콘이 너무 크다");
+            }
+        }
+        // 모르는 이름도 반짝임 하나는 그린다(빈 손으로 돌아오지 않는다).
+        let mut m = Mesh::new();
+        emotion_icon(&mut m, "???", [0.0; 3], 0.3, 0.0, 0.0, [1.0; 3]);
+        assert!(m.len() > 30);
+    }
+
+    #[test]
+    fn icons_show_in_turns_so_fifteen_robots_do_not_clutter() {
+        let mut visible = 0;
+        for id in 0..crate::world::ACTOR_COUNT {
+            for k in 0..24 {
+                if icon_visible(id, k as f32 * 0.5, false) > 0.0 {
+                    visible += 1;
+                }
+            }
+        }
+        let all = crate::world::ACTOR_COUNT * 24;
+        assert!(visible > all / 4 && visible < all * 3 / 4, "아이콘 노출 비율이 이상하다: {visible}/{all}");
+        assert!(icon_visible(3, 99.0, true) > 0.0, "대화 중이면 늘 보여야 한다");
+    }
+
+    #[test]
+    fn a_signal_orb_flies_between_two_antennas() {
+        let a = [0.0, 1.34, 0.0];
+        let b = [1.6, 1.34, 0.0];
+        let mut m = Mesh::new();
+        signal_orbs(&mut m, a, b, 2.0, 1.0, 5.0);
+        assert!(m.len() > 20, "신호 구슬이 없다");
+        for v in m.v.chunks(FLOATS_PER_VERTEX) {
+            assert!(v[0] > -0.4 && v[0] < 2.0, "구슬이 두 안테나 밖으로 샜다: {}", v[0]);
+            assert!(v[1] > 1.2 && v[1] < 2.4, "구슬이 포물선을 벗어났다: {}", v[1]);
+        }
+        // 대화가 시작되기 전에는 아무것도 나오지 않는다.
+        let mut m2 = Mesh::new();
+        signal_orbs(&mut m2, a, b, 0.5, 1.0, 5.0);
+        assert!(m2.is_empty());
+    }
+
+    #[test]
+    fn the_village_robots_now_carry_emotion_icons() {
+        let mut w = World::new();
+        for p in w.pets.iter_mut() {
+            p.state_id = 7 * 4 + 3; // 신남 · 아주
+            p.pos = [0.0, 0.0, 0.0];
+        }
+        w.clock = 2.0;
+        let plain = {
+            let mut m = Mesh::new();
+            robot(&mut m, [0.0, 0.0, 0.0], 0.0, &w.pets[0], false, 2.0, false);
+            m.len()
+        };
+        let mut m = Mesh::new();
+        dynamic_mesh_into(&w, &mut m);
+        assert!(m.len() > plain * 2, "동적 매시에 감정 아이콘이 빠졌다");
+    }
 
     #[test]
     fn a_box_has_six_faces_and_valid_normals() {

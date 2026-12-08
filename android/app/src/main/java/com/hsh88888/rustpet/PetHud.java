@@ -88,6 +88,13 @@ public class PetHud {
     private View eyeBar;
     private TextView eyeName;
 
+    /** 건물 실내일 때만 보이는 막대 — 이름·주인·단계·시설 + [✕ 건물 나가기] (v2.4.0). */
+    private View buildingBar;
+    private TextView buildingTitle;
+    private TextView buildingSub;
+    private TextView buildingDetail;
+    private int buildingIndex = -1;
+
     private WorldSnapshot world;
     private int selected = 0;
     private boolean observer;
@@ -286,6 +293,15 @@ public class PetHud {
         elp.bottomMargin = dp(58);
         root.addView(eyeBar, elp);
 
+        // ---- 건물 실내 막대(상단) — 건물 이름·정보와 나가기 버튼
+        buildingBar = buildBuildingBar();
+        FrameLayout.LayoutParams blp2 = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        blp2.leftMargin = dp(8);
+        blp2.rightMargin = dp(8);
+        blp2.topMargin = dp(48);
+        root.addView(buildingBar, blp2);
+
         // ---- 패널들
         panelAsset = buildPanel("💰 마을 자산", body -> assetBody = body);
         panelLedger = buildLedgerPanel();
@@ -359,6 +375,119 @@ public class PetHud {
 
     private static boolean eyeOn() {
         return NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0;
+    }
+
+    /** 건물 실내 막대 — 상단에 뜨는 건물 이름·정보 + [✕ 건물 나가기]. */
+    private View buildBuildingBar() {
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(12), dp(8), dp(10), dp(9));
+        col.setBackground(pill(0xF7FFFFFF, dp(16)));
+        col.setElevation(dp(8));
+        col.setVisibility(View.GONE);
+
+        LinearLayout head = new LinearLayout(ctx);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        buildingTitle = new TextView(ctx);
+        buildingTitle.setTextColor(0xFF2C2733);
+        buildingTitle.setTextSize(13f);
+        buildingTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        buildingTitle.setSingleLine(true);
+        buildingTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        buildingTitle.setText("건물");
+        head.addView(buildingTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView leave = barButton("✕ 건물 나가기", 0xFF3A3444, 0xFFFFFFFF, 9);
+        leave.setOnClickListener(v -> exitBuilding());
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.leftMargin = dp(6);
+        head.addView(leave, llp);
+        col.addView(head);
+
+        buildingSub = new TextView(ctx);
+        buildingSub.setTextColor(0xFF4A4457);
+        buildingSub.setTextSize(11f);
+        buildingSub.setSingleLine(true);
+        buildingSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        buildingSub.setPadding(0, dp(3), 0, 0);
+        col.addView(buildingSub);
+
+        buildingDetail = new TextView(ctx);
+        buildingDetail.setTextColor(0xFF7B7387);
+        buildingDetail.setTextSize(10f);
+        buildingDetail.setSingleLine(true);
+        buildingDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(buildingDetail);
+        return col;
+    }
+
+    /** 지금 건물 실내인가. */
+    public boolean inBuilding() {
+        return NativePet.isLoaded() && NativePet.nativeGlesInteriorIndex() >= 0;
+    }
+
+    /** 건물을 탭했다 — 그 건물 실내로 들어간다. */
+    public void enterBuilding(int index) {
+        long handle = handleSafe();
+        if (handle == 0 || !NativePet.isLoaded()) return;
+        if (observer) setObserver(false);
+        if (NativePet.nativeGlesEyePet() >= 0) {
+            NativePet.nativeGlesEye(-1);
+            refreshEyeBar();
+        }
+        int got = NativePet.nativeGlesInterior(handle, index);
+        if (got < 0) {
+            toast("이 건물에는 들어갈 수 없어요");
+            return;
+        }
+        buildingIndex = got;
+        refreshBuilding();
+        buildingBar.setVisibility(View.VISIBLE);
+        hidePanels();
+        toast("문이 열렸어요 — 둘러보고 [✕ 건물 나가기]로 나와요");
+    }
+
+    /** 건물에서 마을로 나온다. */
+    public void exitBuilding() {
+        if (NativePet.isLoaded()) NativePet.nativeGlesInterior(handleSafe(), -1);
+        buildingIndex = -1;
+        buildingBar.setVisibility(View.GONE);
+        refreshBubbleText();
+        toast("마을로 나왔어요");
+    }
+
+    /** 건물 이름·주인·단계·시설 상태를 러스트에서 받아 막대에 채운다. */
+    private void refreshBuilding() {
+        long handle = handleSafe();
+        if (handle == 0 || !NativePet.isLoaded() || buildingIndex < 0) return;
+        String info = NativePet.nativeGlesBuildingInfo(handle, buildingIndex);
+        if (info == null || info.isEmpty()) return;
+        String name = "건물";
+        String owner = "";
+        String tier = "";
+        String detail = "";
+        String state = "";
+        for (String line : info.split("\n")) {
+            int eq = line.indexOf('=');
+            if (eq <= 0) continue;
+            String k = line.substring(0, eq);
+            String val = line.substring(eq + 1);
+            if ("name".equals(k)) name = val;
+            else if ("owner".equals(k)) owner = val;
+            else if ("tier".equals(k)) tier = val;
+            else if ("detail".equals(k)) detail = val;
+            else if ("state".equals(k)) state = val;
+        }
+        StringBuilder sub = new StringBuilder();
+        if (!owner.isEmpty()) sub.append("🤖 ").append(owner);
+        if (!tier.isEmpty()) sub.append(sub.length() > 0 ? " · " : "").append(tier).append("단계 보금자리");
+        if (!state.isEmpty()) sub.append(sub.length() > 0 ? " · " : "").append(state);
+        buildingTitle.setText("🏠 " + name);
+        buildingSub.setText(sub.toString());
+        buildingDetail.setText(detail.isEmpty() ? "" : "🪑 " + detail);
     }
 
     /** 지금 로봇 눈높이인가 — 켜져 있을 때만 1인칭 바를 보인다. */
@@ -561,6 +690,8 @@ public class PetHud {
         refreshBubbleText();
         startFrameSync();
         refreshEyeBar();
+        // 건물 실내면 단계·상태가 바뀔 수 있으니 막대도 다시 채운다.
+        if (buildingBar != null && buildingBar.getVisibility() == View.VISIBLE) refreshBuilding();
         chipText.setText("러스트 펫 · " + snapshot.pets.size() + "마리" + (serviceOn ? " · 24h" : ""));
         if (panelAsset.getVisibility() == View.VISIBLE) refreshAsset();
         if (panelLedger.getVisibility() == View.VISIBLE) refreshLedger();
@@ -779,7 +910,11 @@ public class PetHud {
         if (on) chromeText.setVisibility(View.GONE);
         if (on) hidePanels();
         if (eyeBar != null) eyeBar.setVisibility(View.GONE);
-        if (!on) refreshEyeBar();
+        if (buildingBar != null) buildingBar.setVisibility(View.GONE);
+        if (!on) {
+            refreshEyeBar();
+            if (inBuilding()) buildingBar.setVisibility(View.VISIBLE);
+        }
         host.onObserver(on);
     }
 
@@ -806,6 +941,15 @@ public class PetHud {
             setObserver(false);
             return;
         }
+        // 건물 실내 — 안에 있는 로봇을 탭하면 그 로봇이 골라진다(빈 곳은 그냥 둔다).
+        if (inBuilding()) {
+            if (petId >= 0 && petId != selected) {
+                selected = petId;
+                refreshBubbleText();
+                host.onSelect(petId);
+            }
+            return;
+        }
         if (NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0) {
             if (petId < 0) {
                 exitEye();
@@ -829,7 +973,7 @@ public class PetHud {
         host.onSelect(petId);
     }
 
-    /** 뒤로 가기 — 열린 패널/관찰자 모드를 먼저 닫는다. */
+    /** 뒤로 가기 — 열린 패널/건물 실내/관찰자 모드를 먼저 닫는다. */
     public boolean back() {
         if (observer) {
             setObserver(false);
@@ -838,6 +982,10 @@ public class PetHud {
         if (panelAsset.getVisibility() == View.VISIBLE || panelLedger.getVisibility() == View.VISIBLE
                 || panelInfo.getVisibility() == View.VISIBLE || panelGarage.getVisibility() == View.VISIBLE) {
             hidePanels();
+            return true;
+        }
+        if (inBuilding()) {
+            exitBuilding();
             return true;
         }
         if (NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0) {
@@ -876,6 +1024,7 @@ public class PetHud {
 
     private void toggleEyeView() {
         if (!NativePet.isLoaded()) return;
+        if (inBuilding()) exitBuilding();
         int now = NativePet.nativeGlesEyePet();
         if (now >= 0) {
             NativePet.nativeGlesEye(-1);
@@ -892,8 +1041,11 @@ public class PetHud {
     private void villageView() {
         if (NativePet.isLoaded()) {
             NativePet.nativeGlesEye(-1);
+            NativePet.nativeGlesInterior(handleSafe(), -1);
             NativePet.nativeGlesHome();
         }
+        buildingIndex = -1;
+        if (buildingBar != null) buildingBar.setVisibility(View.GONE);
         setObserver(false);
         hidePanels();
         refreshEyeBar();

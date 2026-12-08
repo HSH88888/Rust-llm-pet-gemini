@@ -717,6 +717,60 @@ struct View {
     height: f32,
 }
 
+/// 실내에 세워 둔 로봇들 — 프레임이 끝나면 여기에 남겨 두고, 탭 고르기·이름표가 쓴다.
+fn inside_cache() -> &'static Mutex<Vec<scene::Inside>> {
+    static I: Mutex<Vec<scene::Inside>> = Mutex::new(Vec::new());
+    &I
+}
+
+fn set_inside(v: &[scene::Inside]) {
+    if let Ok(mut g) = inside_cache().lock() {
+        g.clear();
+        g.extend_from_slice(v);
+    }
+}
+
+fn inside_now() -> Vec<scene::Inside> {
+    inside_cache().lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// 건물 실내로 들어간다 / 나온다(v2.4.0).
+///
+/// `index` 는 `scene::buildings()` 순서의 번호, `-1` 이면 마을로 나온다.
+/// 들어갈 때는 마을 시점·1인칭·돌린 각도를 모두 그 건물 기준으로 다시 잡는다.
+pub fn enter_interior(w: &World, index: i32) -> i32 {
+    let mut c = cam();
+    if index < 0 {
+        c.exit_interior();
+        set_inside(&[]);
+        if let Ok(mut g) = camera().lock() {
+            *g = Some(c);
+        }
+        return -1;
+    }
+    let bs = scene::buildings(w);
+    let i = index as usize;
+    let Some(b) = bs.get(i) else {
+        return -1;
+    };
+    c.enter_interior(i, b);
+    if let Ok(mut g) = camera().lock() {
+        *g = Some(c);
+    }
+    i as i32
+}
+
+/// 지금 실내를 보고 있으면 그 건물 번호.
+pub fn interior_index() -> i32 {
+    cam().interior.map(|i| i.index as i32).unwrap_or(-1)
+}
+
+/// 화면 좌표에 있는 건물 — 로봇이 찍히지 않았을 때 쓴다.
+pub fn pick_building(w: &World, sx: f32, sy: f32) -> i32 {
+    let (w_px, h_px) = screen_size();
+    cam().pick_building(w, w_px, h_px, sx, sy).map(|i| i as i32).unwrap_or(-1)
+}
+
 fn view() -> &'static Mutex<Option<View>> {
     static V: Mutex<Option<View>> = Mutex::new(None);
     &V
@@ -991,7 +1045,20 @@ pub fn frame(w: &World, width: i32, height: i32) {
         *s = (width, height);
     }
 
-    let cam = cam();
+    let mut cam = cam();
+    // ---- 건물 실내(v2.4.0) — 지붕·앞벽을 걷어 낸 방을 따로 그린다.
+    let mut buildings: Vec<scene::Building> = Vec::new();
+    if let Some(ic) = cam.interior {
+        buildings = scene::buildings(w);
+        if ic.index >= buildings.len() {
+            // 세계가 다시 만들어져 그 건물이 없어졌다 — 마을로 돌아간다.
+            cam.exit_interior();
+            if let Ok(mut g) = camera().lock() {
+                *g = Some(cam);
+            }
+        }
+    }
+    let interior = cam.interior.map(|ic| ic.index);
     let eye = cam.eye(w);
     let mvp = cam.view_proj(w, width as f32, height as f32);
     let light_vp = light_view_proj(cam.target, cam.dist);
@@ -1003,19 +1070,31 @@ pub fn frame(w: &World, width: i32, height: i32) {
     let sky_bottom = [0.88, 0.93, 0.97];
 
     // 동적 매시 — 재사용 버퍼를 비워 다시 채운다(두 패스가 같이 쓴다).
-    scene::dynamic_mesh_into(w, &mut r.dyn_mesh);
+    let mut inside: Vec<scene::Inside> = Vec::new();
+    if let Some(idx) = interior {
+        if let Some(b) = buildings.get(idx) {
+            scene::interior_into(w, b, w.clock, &mut r.dyn_mesh, &mut inside);
+        } else {
+            r.dyn_mesh.v.clear();
+        }
+    } else {
+        scene::dynamic_mesh_into(w, &mut r.dyn_mesh);
+    }
+    set_inside(&inside);
     let dyn_count = r.dyn_mesh.len() as i32;
     upload_dynamic(&mut r.dyn_vbo, &mut r.dyn_capacity, &r.dyn_mesh);
 
     // 집·차고 차 — 단계가 바뀔 때만 다시 만들어 올린다(매 프레임 업로드 절약).
+    // 실내에서는 마을 건물을 그리지 않는다(방 안만 보인다).
     let key = scene::scenery_signature(w);
-    if key != r.slow_key || r.slow_count == 0 {
+    if interior.is_none() && (key != r.slow_key || r.slow_count == 0) {
         scene::scenery_mesh_into(w, &mut r.slow_mesh);
         upload_dynamic(&mut r.slow_vbo, &mut r.slow_capacity, &r.slow_mesh);
         r.slow_count = r.slow_mesh.len() as i32;
         r.slow_key = key;
     }
-    let slow_count = r.slow_count;
+    let slow_count = if interior.is_some() { 0 } else { r.slow_count };
+    let village = interior.is_none();
 
     unsafe {
         // ---- 1) 그림자 패스 — 태양 시점에서 깊이만 채운다.
@@ -1030,9 +1109,11 @@ pub fn frame(w: &World, width: i32, height: i32) {
             if r.depth.id != 0 {
                 sys::glUseProgram(r.depth.id);
                 sys::glUniformMatrix4fv(r.depth.loc(0), 1, 0, light_vp.as_ptr());
-                sys::glBindBuffer(GL_ARRAY_BUFFER, r.static_vbo);
-                bind_attribs();
-                sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
+                if village {
+                    sys::glBindBuffer(GL_ARRAY_BUFFER, r.static_vbo);
+                    bind_attribs();
+                    sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
+                }
                 if slow_count > 0 {
                     sys::glBindBuffer(GL_ARRAY_BUFFER, r.slow_vbo);
                     bind_attribs();
@@ -1118,7 +1199,9 @@ pub fn frame(w: &World, width: i32, height: i32) {
 
         sys::glBindBuffer(GL_ARRAY_BUFFER, r.static_vbo);
         bind_attribs();
-        sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
+        if village {
+            sys::glDrawArrays(GL_TRIANGLES, 0, r.static_count);
+        }
 
         if slow_count > 0 {
             sys::glBindBuffer(GL_ARRAY_BUFFER, r.slow_vbo);
@@ -1137,7 +1220,7 @@ pub fn frame(w: &World, width: i32, height: i32) {
         height: height as f32,
     };
     if let Ok(mut o) = overlay_cache().lock() {
-        *o = build_overlay(&snap, w);
+        *o = build_overlay(&snap, w, &inside);
     }
     if let Ok(mut v) = view().lock() {
         *v = Some(snap);
@@ -1146,10 +1229,14 @@ pub fn frame(w: &World, width: i32, height: i32) {
 
 // ---------------------------------------------------------------- 카메라 조작
 
-/// 드래그 — 마을을 돌린다(라디안).
+/// 드래그 — 마을을 돌린다(라디안). 실내에서는 방을 돌려 본다(정면 기준 ±55°).
 pub fn orbit(dx: f32, dy: f32) {
     let mut c = cam();
-    if c.eye_pet.is_some() {
+    if let Some(ic) = c.interior {
+        let d = (c.yaw - ic.yaw0 - dx * 0.006).clamp(-0.96, 0.96);
+        c.yaw = ic.yaw0 + d;
+        c.pitch = (c.pitch + dy * 0.005).clamp(0.10, 1.00);
+    } else if c.eye_pet.is_some() {
         c.eye_pitch = (c.eye_pitch - dy * 0.004).clamp(-0.9, 0.7);
     } else {
         c.yaw -= dx * 0.007;
@@ -1160,20 +1247,35 @@ pub fn orbit(dx: f32, dy: f32) {
     }
 }
 
-/// 두 손가락 — 지도 위를 평행 이동(팬).
+/// 두 손가락 — 지도 위를 평행 이동(팬). 실내에서는 방 안에서만 조금 움직인다.
 pub fn pan(dx: f32, dy: f32) {
     let mut c = cam();
     let (_, h) = size();
-    c.pan(dx, dy, h);
+    if let Some(ic) = c.interior {
+        let k = 2.0 * (scene::FOV_Y.to_radians() * 0.5).tan() * c.dist / h.max(1.0);
+        let right = [c.yaw.cos(), 0.0, -c.yaw.sin()];
+        let fwd = [-c.yaw.sin(), 0.0, -c.yaw.cos()];
+        let kd = k / c.pitch.sin().max(0.30);
+        c.target[0] = (c.target[0] - right[0] * dx * k + fwd[0] * dy * kd)
+            .clamp(ic.center[0] - ic.half.0 * 0.55, ic.center[0] + ic.half.0 * 0.55);
+        c.target[2] = (c.target[2] - right[2] * dx * k + fwd[2] * dy * kd)
+            .clamp(ic.center[2] - ic.half.1 * 0.55, ic.center[2] + ic.half.1 * 0.55);
+    } else {
+        c.pan(dx, dy, h);
+    }
     if let Ok(mut g) = camera().lock() {
         *g = Some(c);
     }
 }
 
-/// 핀치 — 줌(배율).
+/// 핀치 — 줌(배율). 실내에서는 방 크기에 맞춘 한계를 쓴다.
 pub fn zoom(scale: f32) {
     let mut c = cam();
-    c.dist = (c.dist / scale.max(0.2)).clamp(Camera::ZOOM_MIN, Camera::ZOOM_MAX);
+    let (lo, hi) = match c.interior {
+        Some(ic) => ic.zoom,
+        None => (Camera::ZOOM_MIN, Camera::ZOOM_MAX),
+    };
+    c.dist = (c.dist / scale.max(0.2)).clamp(lo, hi);
     if let Ok(mut g) = camera().lock() {
         *g = Some(c);
     }
@@ -1181,6 +1283,7 @@ pub fn zoom(scale: f32) {
 
 /// 마을 전체 시점으로 — 팬 오프셋도 처음 자리로.
 pub fn home_view() {
+    set_inside(&[]);
     if let Ok(mut g) = camera().lock() {
         *g = Some(scene::home_camera());
     }
@@ -1192,6 +1295,8 @@ pub fn set_eye(pet: Option<usize>) {
     c.eye_pet = pet;
     if pet.is_some() {
         c.eye_pitch = -0.05;
+        c.interior = None;
+        set_inside(&[]);
     }
     if let Ok(mut g) = camera().lock() {
         *g = Some(c);
@@ -1204,9 +1309,30 @@ pub fn eye_pet() -> Option<usize> {
 }
 
 /// 화면 좌표에서 로봇 고르기 — 지금 카메라로 광선을 쏜다.
+/// 실내에서는 방 안에 세워 둔 로봇을 화면 거리로 고른다.
 pub fn pick(w: &World, sx: f32, sy: f32) -> i32 {
     let (w_px, h_px) = screen_size();
-    cam().pick(w, w_px, h_px, sx, sy).map(|i| i as i32).unwrap_or(-1)
+    let c = cam();
+    if c.interior.is_some() {
+        let ins = inside_now();
+        let v = match view().lock().ok().and_then(|v| v.clone()) {
+            Some(v) => v,
+            None => return -1,
+        };
+        let limit = (h_px * 0.075).clamp(44.0, 120.0);
+        let mut best: Option<(f32, usize)> = None;
+        for it in ins.iter() {
+            let head = [it.pos[0], it.pos[1] + 0.55, it.pos[2]];
+            if let Some((px, py)) = project_with(&v.mvp, v.width, v.height, head) {
+                let dd = ((px - sx) * (px - sx) + (py - sy) * (py - sy)).sqrt();
+                if dd < limit && best.map(|(bd, _)| dd < bd).unwrap_or(true) {
+                    best = Some((dd, it.pet));
+                }
+            }
+        }
+        return best.map(|(_, id)| id as i32).unwrap_or(-1);
+    }
+    c.pick(w, w_px, h_px, sx, sy).map(|i| i as i32).unwrap_or(-1)
 }
 
 /// 월드 좌표 → 화면 px(말풍선·이름표). 화면 밖이면 None. — 마지막 프레임 행렬을 쓴다.
@@ -1233,13 +1359,22 @@ fn overlay_cache() -> &'static Mutex<String> {
     &O
 }
 
-fn build_overlay(v: &View, w: &World) -> String {
+fn build_overlay(v: &View, w: &World, inside: &[scene::Inside]) -> String {
     let mut out = String::with_capacity(w.pets.len() * 16);
     for (i, p) in w.pets.iter().enumerate() {
         if i > 0 {
             out.push(' ');
         }
-        match project_with(&v.mvp, v.width, v.height, [p.pos[0], p.pos[1] + 1.02, p.pos[2]]) {
+        // 실내에서는 방 안에 세워 둔 자리를 쓴다(마을 좌표는 화면과 다르다).
+        let spot = if inside.is_empty() {
+            Some([p.pos[0], p.pos[1] + 1.02, p.pos[2]])
+        } else {
+            inside
+                .iter()
+                .find(|s| s.pet == i)
+                .map(|s| [s.pos[0], s.pos[1] + 1.02, s.pos[2]])
+        };
+        match spot.and_then(|q| project_with(&v.mvp, v.width, v.height, q)) {
             Some((x, y)) => out.push_str(&format!("{x:.0},{y:.0}")),
             None => out.push('x'),
         }

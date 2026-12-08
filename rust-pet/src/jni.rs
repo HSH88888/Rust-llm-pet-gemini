@@ -595,6 +595,62 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesPick(
     }
 }
 
+/// 화면 좌표에 있는 건물(집·차고·수리소·공장·은행·상가·매표소) 고르기 — 없으면 -1.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesPickBuilding(
+    _env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    x: f32,
+    y: f32,
+) -> i32 {
+    match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| crate::gles::pick_building(&s.world, x, y))) {
+        Some(i) => i,
+        None => -1,
+    }
+}
+
+/// 건물 실내로 들어간다(-1 이면 마을로 나온다) — 실제로 들어간 번호를 돌려준다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesInterior(
+    _env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    index: i32,
+) -> i32 {
+    match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| crate::gles::enter_interior(&s.world, index))) {
+        Some(i) => i,
+        None => -1,
+    }
+}
+
+/// 지금 실내를 보고 있으면 그 건물 번호, 아니면 -1.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesInteriorIndex(
+    _env: JniEnv,
+    _class: JObject,
+) -> i32 {
+    crate::gles::interior_index()
+}
+
+/// 건물 이름·주인·단계·시설 상태 — `key=value` 줄들(화면 위 막대가 그대로 읽는다).
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesBuildingInfo(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    index: i32,
+) -> JString {
+    let out = match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| {
+        let bs = crate::scene::buildings(&s.world);
+        bs.get(index.max(0) as usize).map(|b| b.info(&s.world)).unwrap_or_default()
+    })) {
+        Some(s) => s,
+        None => String::new(),
+    };
+    unsafe { new_string(env, &out) }
+}
+
 /// 월드 좌표 → 화면 px — 말풍선·이름표를 띄울 자리. "x,y" 또는 빈 문자열.
 /// 마지막으로 그린 프레임의 행렬을 쓰므로 월드 락을 잡지 않는다.
 #[no_mangle]
