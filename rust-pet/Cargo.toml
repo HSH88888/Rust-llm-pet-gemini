@@ -1,9 +1,9 @@
 [package]
 name = "rust-pet"
-version = "2.3.0"
+version = "2.3.1"
 edition = "2021"
 rust-version = "1.70"
-description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 (외곽 평원·강·먼 산·구름, 기구에 실제로 타는 로봇, 성향별 1,000+가지 한국어 표현 LLM, GLES 3.0 v2.3.0, 외부 크레이트 0개)"
+description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 (외곽 평원·강·먼 산·구름, 기구에 실제로 타는 로봇, 성향별 1,000+가지 한국어 표현 LLM, GLES 3.0 v2.3.1, 외부 크레이트 0개)"
 license = "MIT"
 
 [lib]

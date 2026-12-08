@@ -4,6 +4,19 @@
 > 3D 엔진을 **순수 러스트 OpenGL ES 3.0** 으로 갈아 끼운 저장소입니다. 두 앱은 나란히 설치됩니다
 > (`com.hsh88888.rustpet.gemini` / `com.hsh88888.rustpet.claude`).
 
+## 🩹 v2.3.1 — 앱이 첫 화면에서 종료되던 버그 수정(로봇 JSON 쉼표 누락)
+
+**받기:** [Releases](https://github.com/HSH88888/Rust-llm-pet-gemini/releases) 의 `rust-pet-claude.apk` (앱 이름은 러스트 펫 Gemini).
+
+- **원인:** `json::world_json` 의 로봇 객체 포맷에서 `"voiceLines":{}` 와 `"souvenirs"` 사이 **쉼표가 빠져**
+  `"voiceLines":2432"souvenirs":[]` 라는 잘못된 JSON 이 내려갔다. 앱의 `MiniJson` 은 엄격해서
+  첫 화면(`MainActivity.onCreate` → `WorldSnapshot.parse`)에서 예외가 나고, 처리되지 않은 예외로 앱이 종료됐다.
+  (v2.3.0 이 실기기에서 열리자마자 죽던 결정적 원인)
+- **수정:** 쉼표를 넣어 정상 JSON 으로. 이제 `cargo test --release` 가 **엄격한 JSON 문법 검사기**(`strict_json`)로
+  화면에 나가는 모든 JSON(월드 160틱 · 상태 목록 · 반응 · 버전)을 검사하며, 쉼표가 하나만 빠져도 실패한다.
+- **방어:** 앱은 장면 읽기가 실패해도 **지난 장면을 그대로 두고 안내만** 한다(첫 화면 포함 — 더는 죽지 않는다).
+  GL 프레임도 `catch_unwind` 로 감싸 한 프레임의 패닉이 앱 종료로 번지지 않게 했다.
+
 ## ✨ Gemini 버전 v2.3.0 — 배경(강·산·구름) · 기구에 실제로 타는 로봇 · 성향별 1,000+가지 표현 LLM
 
 **받기:** [Releases](https://github.com/HSH88888/Rust-llm-pet-gemini/releases) 의 `rust-pet-claude.apk` (앱 이름은 러스트 펫 Gemini).

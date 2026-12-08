@@ -273,7 +273,7 @@ pub fn world_json(w: &World) -> String {
             ));
         }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"tendency\":\"{}\",\"tendencyTag\":\"{}\",\"say\":\"{}\",\"ride\":\"{}\",\"rideLabel\":\"{}\",\"comfort\":{},\"voiceLines\":{}\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"tendency\":\"{}\",\"tendencyTag\":\"{}\",\"say\":\"{}\",\"ride\":\"{}\",\"rideLabel\":\"{}\",\"comfort\":{},\"voiceLines\":{},\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             p.role,
@@ -841,5 +841,200 @@ mod tests {
         assert!(j.contains("\"inputs\":656"));
         assert!(j.contains("\"hidden\":64"));
         assert!(j.contains("\"params\":64248"));
+    }
+
+    // ---------------------------------------------------------------- 엄격한 JSON 검사
+
+    /// 아주 엄격한 JSON 문법 검사기 — 앱의 `MiniJson` 과 같은 규칙으로 읽는다.
+    ///
+    /// `{`·`[` 의 **쉼표가 하나만 빠져도** 실패한다. v2.3.0 에서 로봇 객체의 키 사이
+    /// 쉼표가 빠진 바람에 앱이 첫 화면에서 죽었으므로, 이제 화면에 나가는 JSON 은
+    /// 전부 이 검사기를 통과해야 한다.
+    fn strict_json(text: &str) -> Result<(), String> {
+        struct P<'a> {
+            s: &'a [u8],
+            i: usize,
+        }
+        impl<'a> P<'a> {
+            fn ws(&mut self) {
+                while self.i < self.s.len()
+                    && matches!(self.s[self.i], b' ' | b'\t' | b'\n' | b'\r')
+                {
+                    self.i += 1;
+                }
+            }
+
+            fn value(&mut self) -> Result<(), String> {
+                self.ws();
+                let c = *self.s.get(self.i).ok_or_else(|| {
+                    format!("값이 있어야 할 자리({}번째)에서 끝났다", self.i)
+                })?;
+                match c {
+                    b'{' => self.object(),
+                    b'[' => self.array(),
+                    b'"' => self.string(),
+                    b't' => self.literal("true"),
+                    b'f' => self.literal("false"),
+                    b'n' => self.literal("null"),
+                    b'-' | b'0'..=b'9' => self.number(),
+                    other => Err(format!("{}번째 글자 {:?} 는 값이 될 수 없다", self.i, other as char)),
+                }
+            }
+
+            fn literal(&mut self, want: &str) -> Result<(), String> {
+                if self.s[self.i..].starts_with(want.as_bytes()) {
+                    self.i += want.len();
+                    Ok(())
+                } else {
+                    Err(format!("{} 가 아니다({}번째)", want, self.i))
+                }
+            }
+
+            fn number(&mut self) -> Result<(), String> {
+                let start = self.i;
+                while self.i < self.s.len()
+                    && matches!(self.s[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+                {
+                    self.i += 1;
+                }
+                if self.i == start {
+                    Err(format!("{}번째에 숫자가 없다", start))
+                } else {
+                    Ok(())
+                }
+            }
+
+            fn string(&mut self) -> Result<(), String> {
+                self.i += 1;
+                while self.i < self.s.len() {
+                    match self.s[self.i] {
+                        b'\\' => self.i += 2,
+                        b'"' => {
+                            self.i += 1;
+                            return Ok(());
+                        }
+                        _ => self.i += 1,
+                    }
+                }
+                Err("문자열이 닫히지 않았다".to_string())
+            }
+
+            fn object(&mut self) -> Result<(), String> {
+                self.i += 1;
+                self.ws();
+                if self.s.get(self.i) == Some(&b'}') {
+                    self.i += 1;
+                    return Ok(());
+                }
+                loop {
+                    self.ws();
+                    if self.s.get(self.i) != Some(&b'"') {
+                        return Err(format!(
+                            "{}번째: 키는 문자열이어야 한다(앞의 쉼표가 빠졌을 수 있다)",
+                            self.i
+                        ));
+                    }
+                    self.string()?;
+                    self.ws();
+                    if self.s.get(self.i) != Some(&b':') {
+                        return Err(format!("{}번째: 키 뒤에 ':' 가 없다", self.i));
+                    }
+                    self.i += 1;
+                    self.value()?;
+                    self.ws();
+                    match self.s.get(self.i) {
+                        Some(b',') => self.i += 1,
+                        Some(b'}') => {
+                            self.i += 1;
+                            return Ok(());
+                        }
+                        _ => {
+                            return Err(format!(
+                                "{}번째: 값 뒤에 ',' 나 '}}' 가 없다(쉼표가 빠졌을 수 있다)",
+                                self.i
+                            ))
+                        }
+                    }
+                }
+            }
+
+            fn array(&mut self) -> Result<(), String> {
+                self.i += 1;
+                self.ws();
+                if self.s.get(self.i) == Some(&b']') {
+                    self.i += 1;
+                    return Ok(());
+                }
+                loop {
+                    self.value()?;
+                    self.ws();
+                    match self.s.get(self.i) {
+                        Some(b',') => self.i += 1,
+                        Some(b']') => {
+                            self.i += 1;
+                            return Ok(());
+                        }
+                        _ => {
+                            return Err(format!(
+                                "{}번째: 배열 원소 뒤에 ',' 나 ']' 가 없다",
+                                self.i
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut p = P { s: text.as_bytes(), i: 0 };
+        p.value()?;
+        p.ws();
+        if p.i != p.s.len() {
+            return Err(format!("{}번째에 남는 글자가 있다", p.i));
+        }
+        Ok(())
+    }
+
+    /// 검사기 자체가 쉼표 빠짐을 실제로 잡아내는지 먼저 확인한다.
+    #[test]
+    fn the_strict_checker_catches_a_missing_comma() {
+        assert!(strict_json("{\"a\":1,\"b\":[]}").is_ok());
+        assert!(strict_json("[1,2,3]").is_ok());
+        assert!(strict_json("{}").is_ok());
+        assert!(strict_json("\"가\"").is_ok());
+        assert!(strict_json("{\"a\":1 \"b\":2}").is_err(), "쉼표 빠짐을 못 잡는다");
+        assert!(strict_json("{\"a\" 1}").is_err());
+        assert!(strict_json("[1 2]").is_err());
+        assert!(strict_json("{} {}").is_err(), "뒤에 붙은 글자를 못 잡는다");
+    }
+
+    /// 앱 첫 화면이 읽는 월드 JSON — 어떤 생활 단계에서도 문법이 온전해야 한다.
+    #[test]
+    fn world_json_is_strict_json_at_every_life_stage() {
+        let mut w = World::new();
+        for step in 0..160 {
+            w.tick(0.5);
+            if step % 10 == 0 || step == 159 {
+                let j = world_json(&w);
+                strict_json(&j).unwrap_or_else(|e| {
+                    let at = j.len().min(400);
+                    panic!("{step}번째 틱의 월드 JSON 이 깨졌다: {e}\n앞부분: {}", &j[..at])
+                });
+            }
+        }
+        // 말을 걸고·고르고·가르친 뒤의 응답도 같은 형식이어야 한다.
+        let brain = crate::brain::PetBrain::in_memory();
+        strict_json(&world_json(&w)).expect("말 걸기 전");
+        w.hear(&brain, "안녕");
+        strict_json(&world_json(&w)).unwrap_or_else(|e| panic!("말을 건 뒤: {e}"));
+    }
+
+    /// 화면이 쓰는 나머지 JSON(상태 목록·반응·버전)도 같은 규칙을 지킨다.
+    #[test]
+    fn every_json_the_app_reads_is_strict() {
+        strict_json(&states_json()).unwrap_or_else(|e| panic!("상태 목록: {e}"));
+        strict_json(&version_json()).unwrap_or_else(|e| panic!("버전: {e}"));
+        let mut b = crate::brain::PetBrain::in_memory();
+        let r = b.react("오늘 너무 좋아!");
+        strict_json(&reaction_json(&r)).unwrap_or_else(|e| panic!("반응: {e}"));
     }
 }

@@ -488,14 +488,18 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesFrame(
 ) {
     let dt = frame_dt();
     if let Some(h) = handle_ref(handle) {
-        if let Ok(mut s) = h.session.lock() {
+        // 프레임 하나에서 패닉이 나도 프로세스를 죽이지 않는다 — Rust 패닉이 JNI 경계를
+        // 넘으면 앱이 통째로 종료되므로, 화면이 한 프레임 비는 쪽을 택한다.
+        // (뮤텍스가 중독되어도 안쪽 값을 되찾아 다음 프레임부터 이어서 그린다.)
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut s = h.session.lock().unwrap_or_else(|e| e.into_inner());
             s.world.tick(dt);
             crate::gles::frame(&s.world, width, height);
             // 30초에 한 번만 디스크에 남긴다(사고로 꺼져도 생활이 남게).
             if s.world.tick % 1800 == 0 {
                 let _ = s.world.save();
             }
-        }
+        }));
     }
 }
 

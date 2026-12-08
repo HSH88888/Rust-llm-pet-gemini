@@ -254,4 +254,41 @@ public class WorldSnapshotTest {
         assertEquals("은행장", w.pet(10).roleLabel());
         assertEquals("", w.pet(0).roleLabel());
     }
+
+    /** v2.3.0 이 더한 성향·한마디·탑승·표현 수가 그대로 읽힌다. */
+    @Test
+    public void parsesTheTendencyAndTheLineTheRobotSays() {
+        WorldSnapshot w = WorldSnapshot.parse("{\"ok\":true,\"pets\":[{\"id\":1,\"name\":\"루루\","
+                + "\"tendency\":\"겁 없는 모험가\",\"tendencyTag\":\"빠른 것만 보면 달려가는 로봇\","
+                + "\"say\":\"레일 위로 솟구치니까 온몸이 깨어나. 손 들고 타야 진짜야\","
+                + "\"ride\":\"coaster\",\"rideLabel\":\"롤러코스터\",\"comfort\":0.55,\"voiceLines\":2432}]}");
+        WorldPet p = w.pet(0);
+        assertEquals("겁 없는 모험가", p.tendency);
+        assertEquals("빠른 것만 보면 달려가는 로봇", p.tendencyTag);
+        assertTrue(p.say.startsWith("레일 위로"));
+        assertEquals("coaster", p.ride);
+        assertEquals("롤러코스터", p.rideLabel);
+        assertEquals(0.55f, p.comfort, 1e-5f);
+        assertEquals(2432, p.voiceLines);
+        // 정보 패널(인벤토리 글)에도 성향·탑승·한마디가 나온다.
+        String info = p.inventoryText();
+        assertTrue(info.contains("겁 없는 모험가"));
+        assertTrue(info.contains("롤러코스터"));
+        assertTrue(info.contains("표현 2,432가지"));
+    }
+
+    /**
+     * v2.3.0 은 로봇 객체 키 사이 쉼표가 빠진 JSON 을 내려 앱이 첫 화면에서 죽었다.
+     * 파서가 그런 형식을 조용히 삼키지 않고 예외를 던지는지 못박아 둔다 — 액티비티는
+     * 이 예외를 받아 지난 장면을 유지한다(MainActivity.parseWorld).
+     */
+    @Test
+    public void aMissingCommaIsRejectedInsteadOfSilentlyGuessed() {
+        try {
+            WorldSnapshot.parse("{\"ok\":true,\"pets\":[{\"id\":0,\"voiceLines\":2432\"souvenirs\":[]}]}");
+            org.junit.Assert.fail("쉼표가 빠진 JSON 을 그대로 읽었다");
+        } catch (RuntimeException expected) {
+            assertNotNull(expected.getMessage());
+        }
+    }
 }

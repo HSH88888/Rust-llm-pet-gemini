@@ -51,6 +51,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private boolean listening = false;
     private long lastPartialAt = 0L;
     private boolean immersive = true;
+    /** 장면 읽기 실패를 이미 알렸는가 — 0.5초마다 같은 안내가 쌓이지 않게. */
+    private boolean worldParseWarned = false;
 
     private static final String PREFS = "rust_pet_world";
     private static final String KEY_LAST_TICK = "last_tick_wall";
@@ -93,10 +95,13 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         petView.setHandle(handle);
         loadStates();
         String firstJson = NativePet.nativeWorld(handle);
-        world = WorldSnapshot.parse(firstJson);
-        hud.update(world);
+        // 장면 읽기가 실패해도 앱을 닫지 않는다 — 예전에는 여기서 예외가 나면 첫 화면에서 죽었다.
+        world = parseWorld(firstJson);
+        if (world != null) {
+            hud.update(world);
+            hud.setChrome(world.summary);
+        }
         hud.setServiceOn(PetWorldService.isEnabled(this));
-        if (world != null) hud.setChrome(world.summary);
     }
 
     // ------------------------------------------------------------ 화면 구성
@@ -202,13 +207,34 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         if (handle == 0) return;
         try {
             String json = NativePet.nativeWorld(handle);
-            world = WorldSnapshot.parse(json);
+            WorldSnapshot fresh = parseWorld(json);
+            if (fresh == null) return;
+            world = fresh;
             hud.update(world);
             if (world != null) hud.setChrome(world.summary);
             // 사고로 꺼져도 생활이 남게 — 10초에 한 번 마지막 틱 시각을 적어 둔다.
             if (++tickCount % 20 == 0) rememberTick(System.currentTimeMillis());
         } catch (RuntimeException e) {
             hud.toast("생활 갱신 오류: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 네이티브가 준 장면을 읽는다 — 형식이 어긋난 장면 하나 때문에 앱이 죽지 않도록,
+     * 실패하면 지난 장면을 그대로 두고 한 번만 알린다(null 을 돌려준다).
+     *
+     * v2.3.0 은 로봇 객체 JSON 의 쉼표가 빠진 채 배포되어 첫 화면에서 죽었다 — 그런
+     * 실수가 다시 나와도 화면은 살아 있게 하는 마지막 그물이다.
+     */
+    private WorldSnapshot parseWorld(String json) {
+        try {
+            return WorldSnapshot.parse(json);
+        } catch (RuntimeException e) {
+            if (hud != null && !worldParseWarned) {
+                worldParseWarned = true;
+                hud.toast("생활 장면을 읽지 못했어요: " + e.getMessage());
+            }
+            return null;
         }
     }
 
@@ -225,7 +251,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         lastText = trimmed;
         try {
             String json = NativePet.nativeWorldSay(handle, trimmed);
-            world = WorldSnapshot.parse(json);
+            WorldSnapshot fresh = parseWorld(json);
+            if (fresh == null) return;
+            world = fresh;
             if (world != null && !world.ok) {
                 hud.toast("반응을 읽지 못했어요: " + world.error);
                 return;
@@ -245,7 +273,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     public void onSelect(int petId) {
         if (handle == 0) return;
         String json = NativePet.nativeWorldSelect(handle, petId);
-        world = WorldSnapshot.parse(json);
+        WorldSnapshot fresh = parseWorld(json);
+        if (fresh == null) return;
+        world = fresh;
         hud.update(world);
     }
 
@@ -436,7 +466,12 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 int id = Math.max(0, Math.min(states.size() - 1, picked[0]));
                 int target = all[0] ? -1 : hud.selected();
                 String json = NativePet.nativeWorldTeach(handle, taught, target, id);
-                world = WorldSnapshot.parse(json);
+                WorldSnapshot fresh = parseWorld(json);
+                if (fresh == null) {
+                    dialog.dismiss();
+                    return;
+                }
+                world = fresh;
                 hud.update(world);
                 WorldPet p = world.pet(all[0] ? 0 : target);
                 lastSay = "가르쳤어요: \"" + taught + "\" → " + states.get(id).name
@@ -658,10 +693,13 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             } else {
                 json = NativePet.nativeWorld(handle);
             }
-            world = WorldSnapshot.parse(json);
+            WorldSnapshot fresh = parseWorld(json);
+            if (fresh != null) {
+                world = fresh;
+                hud.update(world);
+                hud.setChrome(world.summary);
+            }
             rememberTick(System.currentTimeMillis());
-            hud.update(world);
-            hud.setChrome(world == null ? "" : world.summary);
         }
         ticker.removeCallbacks(tickTask);
         ticker.postDelayed(tickTask, TICK_MS);
