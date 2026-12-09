@@ -305,6 +305,39 @@
     });
   }
 
+  // ------------------------------------------------------------ 신호 빛 구슬
+  var orbPool = [];
+  function orbAt(i) {
+    if (orbPool[i]) return orbPool[i];
+    var m = new T.Mesh(new T.SphereGeometry(0.075, 8, 6),
+      new T.MeshStandardMaterial({ color: 0xfff0c0, emissive: 0xffc94e, emissiveIntensity: 1.6, roughness: 0.3 }));
+    m.visible = false;
+    scene.add(m);
+    orbPool[i] = m;
+    return m;
+  }
+  function animateTalks() {
+    var talks = (app.world && app.world.talk) || [];
+    var used = 0;
+    talks.forEach(function (t) {
+      var a = app.robots[t.fromId], b = app.robots[t.toId];
+      if (!a || !b || app.interior >= 0) return;
+      var p0 = a.group.position, p1 = b.group.position;
+      for (var k = 0; k < 3; k++) {
+        var u = clamp((t.progress || 0) - k * 0.11, 0, 1);
+        var orb = orbAt(used++);
+        orb.visible = true;
+        orb.position.set(
+          lerp(p0.x, p1.x, u),
+          lerp(p0.y + 1.25, p1.y + 1.25, u) + Math.sin(u * Math.PI) * 0.85,
+          lerp(p0.z, p1.z, u)
+        );
+        orb.material.emissive.setHex(t.replyType === 'comfort' ? 0x8fe8c4 : 0xffc94e);
+      }
+    });
+    for (var i = used; i < orbPool.length; i++) orbPool[i].visible = false;
+  }
+
   // ------------------------------------------------------------ 서킷 경로(화면용)
   var CIRCUIT_CTRL = [
     [-56, 74], [-26, 74], [4, 74], [34, 74], [56, 72.5], [74, 66], [81, 56], [72, 48],
@@ -877,6 +910,7 @@
     try {
       animateRides(dt);
       animatePets(dt);
+      animateTalks();
       updateCamera(dt);
       if (now - app.lastOverlay > 90) { app.lastOverlay = now; postOverlay(); }
       renderer.render(scene, camera);
