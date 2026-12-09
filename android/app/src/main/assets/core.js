@@ -11,7 +11,7 @@
   // 마을 전체를 클로드판 축척으로 키운다. 빌더는 모두 **설계 단위**(layout.rs 와 같은 값)로
   // 쓰고, 이 배율 하나로 화면에 옮긴다. `layout.rs` 의 LAYOUT_SCALE 과 같은 값이어야 하며
   // `layout::tests::the_js_village_uses_the_same_scale` 이 두 값을 묶어 둔다.
-  MV.S = 1.5;
+  MV.S = 1.0;
   // 배치 검사용 — 심은 소품의 자리를 기록한다(앱 동작에는 쓰지 않는다).
   MV.propLog = [];
   MV.logProp = function (kind, x, z, r) { MV.propLog.push([kind, x, z, r || 0.3]); };
@@ -404,7 +404,12 @@
     renderer.setPixelRatio(1);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
-    renderer.toneMapping = T.NoToneMapping;
+    // v3.3 — 클로드판처럼 따뜻하고 또렷한 색. ACES 필름 톤매핑으로 하이라이트를 부드럽게 누르고
+    // 노출을 살짝 올려 잔디·지붕·나무 채도를 살린다(밤 씬은 조명 값이 따로 있어 그대로 어둡다).
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.82;
+    // three r128 — 출력을 sRGB 로 맞춰야 색이 창백해지지 않는다(선형 출력이면 전체가 하얗게 뜬다).
+    if (T.sRGBEncoding !== undefined) renderer.outputEncoding = T.sRGBEncoding;
     MV.renderer = renderer;
     MV.dome = null;
 
@@ -442,6 +447,7 @@
       g.fillStyle = gr; g.fillRect(0, 0, 8, 512);
       var tex = new T.CanvasTexture(c);
       if (T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
+      else if (T.sRGBEncoding !== undefined) tex.encoding = T.sRGBEncoding;
       var dome = new T.Mesh(new T.SphereGeometry(1400, 32, 24),
         new T.MeshBasicMaterial({ map: tex, side: T.BackSide, fog: false, depthWrite: false }));
       scene.add(dome);
@@ -450,11 +456,11 @@
     })();
 
     // ---- 조명 (오후 햇빛, 남서쪽)
-    var hemi = new T.HemisphereLight(0xe8f6ff, 0x87a06e, 0.40);
+    var hemi = new T.HemisphereLight(0xf6f2e4, 0x8f9f62, 0.26);
     scene.add(hemi);
     MV.hemi = hemi;
     MV.fill = null;
-    var key = new T.DirectionalLight(0xfff6e2, 0.92);
+    var key = new T.DirectionalLight(0xfff1d6, 0.95);
     key.position.set(-225, 285, 225);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -472,11 +478,11 @@
     scene.add(key);
     MV.sun = key;
 
-    var fill = new T.DirectionalLight(0xbcd6ff, 0.16);
+    var fill = new T.DirectionalLight(0xbcd8ff, 0.06);
     fill.position.set(160, 90, -140);
     scene.add(fill);
     MV.fill = fill;
-    var amb = new T.AmbientLight(0xffffff, 0.07);
+    var amb = new T.AmbientLight(0xfff3df, 0.0);
     scene.add(amb);
 
     buildTerrain();
@@ -527,18 +533,19 @@
     var c = document.createElement('canvas');
     c.width = c.height = 512;
     var g = c.getContext('2d');
-    g.fillStyle = '#9ccb74'; g.fillRect(0, 0, 512, 512);
+    g.fillStyle = '#7cbc4e'; g.fillRect(0, 0, 512, 512);
     for (var i = 0; i < 5200; i++) {
       var x = Math.random() * 512, y = Math.random() * 512;
       var r = 0.8 + Math.random() * 3.4;
       var t = Math.random();
-      g.fillStyle = t < 0.42 ? 'rgba(126,181,102,0.50)' : (t < 0.78 ? 'rgba(176,214,142,0.46)' : 'rgba(213,232,176,0.38)');
+      g.fillStyle = t < 0.42 ? 'rgba(104,168,74,0.55)' : (t < 0.78 ? 'rgba(154,204,108,0.48)' : 'rgba(196,222,138,0.38)');
       g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
     }
     var tex = new T.CanvasTexture(c);
     tex.wrapS = tex.wrapT = T.RepeatWrapping;
     tex.repeat.set(7, 5.8);
     if (T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
+    else if (T.sRGBEncoding !== undefined) tex.encoding = T.sRGBEncoding;
     return tex;
   }
 
@@ -546,7 +553,7 @@
     var G = GROUND;
     // 바깥 들판
     var outer = new T.Mesh(new T.PlaneGeometry(5200, 5200),
-      MV.mat(0x9cc97a, { rough: 1 }));
+      MV.mat(0x7fb857, { rough: 1 }));
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -0.06;
     outer.receiveShadow = true;
@@ -590,15 +597,15 @@
       MV.inst(MV.root, plane, MV.mat(0xc3d194, { rough: 1 }), dry, { shadow: false });
     })();
 
-    // 공원 잔디(조금 더 진한 초록)
-    var lawn = new T.Mesh(new T.CircleGeometry(5.4, 72), MV.mat(0x8cc96e, { rough: 0.98 }));
+    // 공원 잔디(조금 더 진한 초록) — 가운데 공원 반지름 8.2m, 마을 가운데는 2m 동쪽
+    var lawn = new T.Mesh(new T.CircleGeometry(8.2, 96), MV.mat(0x74bb4f, { rough: 0.98 }));
     lawn.rotation.x = -Math.PI / 2;
-    lawn.position.y = 0.022;
+    lawn.position.set(2.0, 0.022, 0);
     lawn.receiveShadow = true;
     MV.root.add(lawn);
-    var lawnEdge = new T.Mesh(new T.TorusGeometry(5.4, 0.09, 6, 96), MV.mat(0x74ae5c, { rough: 0.98 }));
+    var lawnEdge = new T.Mesh(new T.TorusGeometry(8.2, 0.09, 6, 128), MV.mat(0x74ae5c, { rough: 0.98 }));
     lawnEdge.rotation.x = Math.PI / 2;
-    lawnEdge.position.y = 0.03;
+    lawnEdge.position.set(2.0, 0.03, 0);
     MV.root.add(lawnEdge);
   }
 

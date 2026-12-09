@@ -41,6 +41,7 @@ async function boot(browser, w, h, touch) {
 (async () => {
   copyAssets();
   const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME || undefined,
     headless: 'shell',
     args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
       '--disable-dev-shm-usage', '--allow-file-access-from-files'],
@@ -58,9 +59,15 @@ async function boot(browser, w, h, touch) {
     }
     return out;
   }, seq.frames);
-  let walkFrames = 0, peakSum = 0, peakN = 0, jump = 0, maxJump = 0;
+  let walkFrames = 0, peakSum = 0, peakN = 0, jump = 0, maxJump = 0, cars = 0;
   for (let k = 0; k + 30 < frames.length; k += 30) {
+    // 차를 몰고 가는 로봇은 '걷는 구간'이 아니다 — 시속 8m/s 라 프레임 이동이 크다.
+    const frameIdx = Math.floor(k / 30);
+    const snap = seq.frames[frameIdx];
     for (let r = 0; r < frames[k].length; r++) {
+      // 차를 몰거나 놀이기구를 탄 로봇은 '걷는 구간'이 아니다 — 프레임 이동이 설계상 크다.
+      const p0 = snap && snap.pets && snap.pets[r];
+      if (p0 && (p0.driving || p0.ride)) { cars++; continue; }
       const a = frames[k][r], b = frames[k + 29][r];
       if (!a || !b || !a.vis || !b.vis) continue;
       const move = Math.hypot(b.x - a.x, b.z - a.z);
@@ -79,7 +86,7 @@ async function boot(browser, w, h, touch) {
       if (mx > 0.05) jump++;
     }
   }
-  out.frames = { walkFrames, peakOverMean: +(peakSum / Math.max(1, peakN)).toFixed(2), jumpsOver50mm: jump, maxJump: +maxJump.toFixed(3) };
+  out.frames = { walkFrames, peakOverMean: +(peakSum / Math.max(1, peakN)).toFixed(2), jumpsOver50mm: jump, maxJump: +maxJump.toFixed(3), carSamples: cars };
   await page.close();
 
   // ---- 2) 손가락

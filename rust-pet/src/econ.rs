@@ -74,6 +74,108 @@ pub const HOUSE_NAMES: [&str; 10] = [
     "별장",
     "스마트 타워",
 ];
+/// 집 **모양** 템플릿 10종 — 단계(`house` 1..10)와 따로, 로봇이 성향에 맞는 모양을 고른다.
+/// 화면(`assets/houses.js`)의 10가지 빌더와 1:1로 맞춘다.
+pub const HOUSE_STYLES: [&str; 10] = [
+    "아담 오두막",
+    "기와집",
+    "다락방 2층집",
+    "테라스 하우스",
+    "유리 온실집",
+    "통나무 산장",
+    "돔 하우스",
+    "모던 큐브",
+    "한옥 처마집",
+    "시계탑 저택",
+];
+
+/// 집 모양 이름.
+pub fn house_style_name(style: u8) -> &'static str {
+    HOUSE_STYLES[(style as usize).min(HOUSE_STYLES.len() - 1)]
+}
+
+/// 가게(0..6)에서 **실제로 파는 품목** — 이름·값·효과. 로봇이 사는 값과 같은 표에서 만든다
+/// (화면의 상점 목록과 경제 데이터가 어긋나지 않게).
+pub fn shop_goods(shop: usize) -> Vec<(&'static str, i64, String)> {
+    let mut out: Vec<(&'static str, i64, String)> = Vec::new();
+    match shop {
+        // 씽씽 장비 — 맨몸 달리기 보조
+        0 => {
+            for g in 1..GEAR_NAMES.len() {
+                out.push((
+                    GEAR_NAMES[g],
+                    GEAR_COST[g],
+                    format!("맨몸 달리기 +{:.0}%", GEAR_SPEED[g] * 100.0),
+                ));
+            }
+        }
+        // 뚝딱 건축 — 집 단계 올리기
+        1 => {
+            for h in 2..=HOUSE_NAMES.len() {
+                out.push((
+                    HOUSE_NAMES[h - 1],
+                    HOUSE_COST[h - 1],
+                    format!("{}단계 · 방 {}칸", h, HOUSE_ROOM[h - 1]),
+                ));
+            }
+        }
+        // 포근 가구 — 집 안 활동
+        2 => {
+            for (name, key, price) in FURNITURE.iter() {
+                let what = match *key {
+                    "bed" => "푹 자서 기운이 빨리 찬다",
+                    "plants" => "화분에 물 주기 · 마음이 편안",
+                    "books" => "책 읽기 · 지식이 자란다",
+                    "kitchen" => "요리하기 · 냠냠",
+                    "tv" => "TV 보기 · 기분 좋아짐",
+                    "piano" => "피아노 치기 · 흥이 난다",
+                    "sofa" => "소파에서 쉬기",
+                    "lamp" => "노래 듣기",
+                    "aquarium" => "물고기 구경",
+                    "telescope" => "별 보기",
+                    "console" => "게임하기",
+                    "art" => "그림 그리기",
+                    _ => "집 안 활동",
+                };
+                out.push((name, *price, what.to_string()));
+            }
+        }
+        // 냠냠 마트 — 먹을거리 + 취미용품
+        3 => {
+            for (name, price, energy) in FOODS.iter() {
+                out.push((name, *price, format!("기운 +{:.0}%", energy * 100.0)));
+            }
+            for (name, price, _skill, mood) in HOBBIES.iter() {
+                out.push((name, *price, format!("기분 +{:.0}%", mood * 100.0)));
+            }
+        }
+        // 달콤 카페 — 음료·디저트
+        4 => {
+            for (name, price) in DRINKS.iter() {
+                out.push((name, *price, "기분이 좋아져요".to_string()));
+            }
+        }
+        // 번쩍 충전소
+        5 => out.push(("배터리 충전", CHARGE_PRICE, "배터리를 가득 채운다".to_string())),
+        _ => {}
+    }
+    out
+}
+
+/// 성향에 맞는 집 모양 고르기 — 집을 올릴 때마다 이 중 하나를 다시 고른다.
+/// 같은 성향이라도 `seed` 로 두 가지 중 하나가 나와 이웃집과 겹치지 않는다.
+pub fn pick_house_style(key: &str, seed: u32) -> u8 {
+    let pair: [u8; 2] = match key {
+        "sleepy" | "easygoing" => [0, 6],
+        "hungry" | "caring" | "affectionate" => [1, 8],
+        "lively" | "curious" => [7, 2],
+        "mischief" => [2, 9],
+        "strict" => [3, 9],
+        _ => [5, 4],
+    };
+    pair[(seed as usize) % 2]
+}
+
 /// 집을 다음 단계로 올리는 값 — `HOUSE_COST[i]` 는 i단계 집을 가진 로봇이 다음 단계로 가는 값.
 pub const HOUSE_COST: [i64; 10] = [
     0,
@@ -194,6 +296,8 @@ pub struct Wallet {
     pub money: i64,
     /// 1 = 텐트 … 10 = 스마트 타워
     pub house: u8,
+    /// 집 모양 템플릿 0..10 (`HOUSE_STYLES`) — 단계와 따로 고른다
+    pub style: u8,
     /// 0 = 없음, 1 = 운동화, 2 = 터보칩, 3 = 부스터, 4 = 워프코어 (맨몸 달리기 보조)
     pub gear: u8,
     /// 로봇 몸 부품 등급 0..4 (발·관절·모터) — 맨몸 달리기
@@ -223,6 +327,7 @@ impl Wallet {
         Wallet {
             money,
             house: 1,
+            style: 0,
             gear: 0,
             parts: 0,
             car: 0,

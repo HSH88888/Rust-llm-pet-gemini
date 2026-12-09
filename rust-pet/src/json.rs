@@ -274,7 +274,7 @@ pub fn world_json(w: &World) -> String {
             ));
         }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"tendency\":\"{}\",\"tendencyTag\":\"{}\",\"say\":\"{}\",\"ride\":\"{}\",\"rideLabel\":\"{}\",\"driving\":{},\"comfort\":{},\"voiceLines\":{},\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"houseStyle\":{},\"houseStyleName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"tendency\":\"{}\",\"tendencyTag\":\"{}\",\"say\":\"{}\",\"ride\":\"{}\",\"rideLabel\":\"{}\",\"driving\":{},\"comfort\":{},\"voiceLines\":{},\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             p.role,
@@ -303,6 +303,8 @@ pub fn world_json(w: &World) -> String {
             p.wallet.worth(),
             p.wallet.house,
             esc(p.wallet.house_name()),
+            p.wallet.style.min(9),
+            esc(crate::econ::house_style_name(p.wallet.style)),
             p.wallet.gear,
             esc(p.wallet.gear_name()),
             p.wallet.wins,
@@ -475,15 +477,29 @@ pub fn world_json(w: &World) -> String {
             .find(|d| d.shop == Some(k as u8))
             .map(|d| format!("{} · {}", w.pets[d.who.min(w.pets.len() - 1)].name, d.item))
             .unwrap_or_default();
+        // 가게에서 실제로 파는 품목 — 화면 목록과 경제 값이 같은 표에서 나온다.
+        let mut goods_list = String::new();
+        for (gi, (name, price, effect)) in crate::econ::shop_goods(k).into_iter().enumerate() {
+            if gi > 0 {
+                goods_list.push(',');
+            }
+            goods_list.push_str(&format!(
+                "{{\"name\":\"{}\",\"price\":{},\"effect\":\"{}\"}}",
+                esc(name),
+                price,
+                esc(&effect)
+            ));
+        }
         shops.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"kind\":\"{}\",\"revenue\":{},\"sales\":{},\"last\":\"{}\",\"open\":{}}}",
+            "{{\"id\":{},\"name\":\"{}\",\"kind\":\"{}\",\"revenue\":{},\"sales\":{},\"last\":\"{}\",\"open\":{},\"goods\":[{}]}}",
             k,
             esc(sp.name),
             sp.kind.key(),
             book.revenue,
             book.sales,
             esc(&last),
-            !night
+            !night,
+            goods_list
         ));
     }
     // ---- 마지막으로 들은 말과 그 이유

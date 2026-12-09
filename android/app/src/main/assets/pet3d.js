@@ -150,34 +150,30 @@
   var HOUSE_COLORS = [0xf4826a, 0x63c9a8, 0x6fa8f0, 0xb491e0, 0xf2c14e, 0xe98fb4, 0x7fd1d1, 0xf0b06a, 0x9fd16f, 0xc8a0e8];
   var BUILDINGS = [];
   (function () {
-    for (var i = 0; i < 10; i++) {
-      var a = 36 * i * D2R;
+    // v3.3 — 집 15채가 24° 고리 하나에(마을 10 + 역할 로봇 5). house 번호 = 로봇 번호.
+    for (var k = 0; k < 15; k++) {
+      var slot = MV.HOUSE_SLOTS[k];
+      var a = MV.slotAngle(slot);
       BUILDINGS.push({
-        id: BUILDINGS.length, kind: 'house', house: i,
-        name: '보금자리 ' + (i + 1) + '호', x: Math.sin(a) * 13.6, z: Math.cos(a) * 13.6,
-        w: 5.4, d: 4.6, yaw: a + Math.PI, color: HOUSE_COLORS[i]
-      });
-    }
-    for (var d = 0; d < 5; d++) {
-      BUILDINGS.push({
-        id: BUILDINGS.length, kind: 'house', house: 10 + d,
-        name: '보금자리 ' + (11 + d) + '호', x: 11.8 + (d - 2) * 4.6, z: 25.0,
-        w: 5.4, d: 4.6, yaw: Math.PI, color: HOUSE_COLORS[(d + 3) % 10]
+        id: BUILDINGS.length, kind: 'house', house: k,
+        name: '보금자리 ' + (k + 1) + '호',
+        x: MV.VILLAGE_CX + Math.sin(a) * MV.HOUSE_R, z: Math.cos(a) * MV.HOUSE_R,
+        w: 4.1, d: 3.7, yaw: a + Math.PI, color: HOUSE_COLORS[k % 10]
       });
     }
     for (var s = 0; s < 6; s++) {
       BUILDINGS.push({
         id: BUILDINGS.length, kind: 'shop', shop: s,
-        name: SHOP_NAMES[s], x: 23.4, z: (s - 2.5) * 4.9,
-        w: 3.5, d: 4.9, yaw: 0, color: 0xead9b8
+        name: SHOP_NAMES[s], x: 29.8, z: (s - 2.5) * 4.9,
+        w: 3.6, d: 4.9, yaw: 0, color: 0xead9b8
       });
     }
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'garage', name: '차고 · 자동차 판매', x: -47.6, z: 9.8, w: 6.8, d: 5.6, yaw: Math.PI / 2, color: 0xcfd6dc });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'repair', name: '수리소 · 튜닝', x: -47.6, z: -9.4, w: 7.2, d: 6.4, yaw: Math.PI / 2, color: 0xd8d0c0 });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'factory', name: '협동조합 공장', x: -76, z: -48, w: 12.8, d: 10.4, yaw: Math.PI, color: 0xd9c8a4 });
-    BUILDINGS.push({ id: BUILDINGS.length, kind: 'bank', name: '마을 은행', x: 31.5, z: 21.5, w: 8.4, d: 6.4, yaw: 0, color: 0xe8e2d0 });
+    BUILDINGS.push({ id: BUILDINGS.length, kind: 'bank', name: '마을 은행', x: 38.0, z: 21.2, w: 8.4, d: 6.4, yaw: 0, color: 0xe8e2d0 });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'ticket', name: '놀이공원 매표소', x: 8.6, z: -37.6, w: 3.2, d: 2.6, yaw: 0, color: 0xffd7b0 });
-    BUILDINGS.push({ id: BUILDINGS.length, kind: 'music', name: '마을 광장 · 음악당', x: 35.2, z: -15.4, w: 8.0, d: 6.0, yaw: 0, color: 0xf2e4c8 });
+    BUILDINGS.push({ id: BUILDINGS.length, kind: 'music', name: '마을 광장 · 음악당', x: 35.4, z: -23.6, w: 8.0, d: 6.0, yaw: 0, color: 0xf2e4c8 });
   })();
   var HOUSES = BUILDINGS.filter(function (b) { return b.kind === 'house'; });
 
@@ -209,7 +205,8 @@
     interior: -1,
     interiorGroup: null,
     interiorBuilding: null,
-    cam: { az: -0.30, el: 0.74, dist: 200, tx: -14, tz: 9 },
+    cam: { az: -0.30, el: 0.74, dist: 138, tx: -4, tz: 7 },
+    houseStyles: {},
     camGoal: null,
     night: false,
     lastOverlay: 0,
@@ -495,6 +492,14 @@
       // 보간용 표본 — 0.5초마다 오는 스냅샷 두 장 사이를 이어 그린다.
       // 엔진은 설계 단위로 말하고 마을은 ×LAYOUT_SCALE 로 그려진다 — 화면 좌표로 옮겨 적는다.
       if (r.track) r.track.push(nowSec, (p.x || 0) * MV.S, Math.max(0, p.y || 0) * MV.S, (p.z || 0) * MV.S, p.yaw || 0);
+      // 집 모양 — 로봇이 집을 올려 새 템플릿을 고르면 그 집만 다시 짓는다.
+      if (p.houseStyle !== undefined && MV.setHouseStyle) {
+        var slot = MV.HOUSE_SLOTS[i % 15];
+        if (app.houseStyles[slot] !== p.houseStyle) {
+          app.houseStyles[slot] = p.houseStyle;
+          MV.setHouseStyle(slot, p.houseStyle);
+        }
+      }
     });
     // 밤낮
     var hour = w.time ? w.time.hour : 12;
@@ -506,9 +511,10 @@
   function applyTime(hour, night, daylight) {
     app.night = !!night;
     var day = clamp(daylight === undefined ? 1 : daylight, 0, 1);
-    if (MV.sun) MV.sun.intensity = 0.14 + 0.80 * day;
-    if (MV.hemi) MV.hemi.intensity = 0.10 + 0.34 * day;
-    if (MV.fill) MV.fill.intensity = 0.03 + 0.13 * day;
+    // v3.3 — 클로드판처럼 따뜻하고 또렷하게. 광량 합이 1.0 안팎이 되게 낮춰 색이 창백해지지 않게 한다.
+    if (MV.sun) MV.sun.intensity = 0.10 + 0.72 * day;
+    if (MV.hemi) MV.hemi.intensity = 0.08 + 0.24 * day;
+    if (MV.fill) MV.fill.intensity = 0.02 + 0.07 * day;
     var bg = new T.Color(0xdcecf6).lerp(new T.Color(0x22314f), night ? 0.72 : 0.0);
     if (scene.background && scene.background.setHex) scene.background = bg;
     else scene.background = bg;
@@ -1054,19 +1060,26 @@
     home: function () {
       app.eye = -1;
       exitInterior();
-      app.cam.az = -0.30; app.cam.el = 0.74; app.cam.dist = 200; app.cam.tx = -14; app.cam.tz = 9;
+      app.cam.az = -0.30; app.cam.el = 0.74; app.cam.dist = 140; app.cam.tx = -4; app.cam.tz = 7;
     },
     look: function (name) { // front · side · top · park · circuit · coop
       app.eye = -1;
       exitInterior();
-      if (name === 'top') { app.cam.el = 1.38; app.cam.dist = 375; app.cam.tx = -15; app.cam.tz = 0; }
-      else if (name === 'park') { app.cam.el = 0.55; app.cam.dist = 135; app.cam.tx = 33; app.cam.tz = -81; }
-      else if (name === 'coop') { app.cam.el = 0.5; app.cam.dist = 90; app.cam.tx = -129; app.cam.tz = -57; }
-      else if (name === 'circuit') { app.cam.el = 0.6; app.cam.dist = 225; app.cam.tx = 0; app.cam.tz = 90; }
-      else { app.cam.el = 0.60; app.cam.dist = 144; app.cam.tx = -12; app.cam.tz = 3; }
+      if (name === 'top') { app.cam.el = 1.38; app.cam.dist = 280; app.cam.tx = -8; app.cam.tz = 0; }
+      else if (name === 'park') { app.cam.el = 0.55; app.cam.dist = 110; app.cam.tx = 33; app.cam.tz = -81; }
+      else if (name === 'coop') { app.cam.el = 0.5; app.cam.dist = 72; app.cam.tx = -129; app.cam.tz = -57; }
+      else if (name === 'circuit') { app.cam.el = 0.6; app.cam.dist = 180; app.cam.tx = 0; app.cam.tz = 90; }
+      else { app.cam.el = 0.60; app.cam.dist = 112; app.cam.tx = -2; app.cam.tz = 2; }
     },
     pause: function () {},
     resume: function () { last = performance.now(); }
+  };
+
+  // 디버그(헤드리스 검사용) — 궤도 카메라를 직접 세운다.
+  window.__cam = function (az, el, dist, tx, tz) {
+    app.cam.az = az; app.cam.el = el; app.cam.dist = dist; app.cam.tx = tx; app.cam.tz = tz;
+    app.camGoal = null;
+    return [az, el, dist, tx, tz];
   };
 
   window.__screen = function (i) {
@@ -1200,6 +1213,41 @@
   app.cam.dist = 200;
   updateCamera(0.016);
   // 화면이 준비됐다고 알린다 — Java 가 마지막 스냅샷을 다시 밀어 준다.
+  // ------------------------------------------------------------ 상점 진열장
+  function won(n) {
+    var v = Math.round(n || 0);
+    return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원';
+  }
+  function showGoods(idx) {
+    var el = document.getElementById('goods');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'goods';
+      el.className = 'panel';
+      document.body.appendChild(el);
+    }
+    var sh = (app.world && app.world.shops && app.world.shops[idx]) || null;
+    var name = sh ? sh.name : (SHOP_NAMES[idx] || '상점');
+    var kinds = { gear: '달리기 장비', build: '집 짓기', furniture: '집 안 가구', food: '먹을거리', cafe: '카페 · 디저트', charge: '배터리 충전' };
+    var head = kinds[sh ? sh.kind : ''] || '상점';
+    var list = (sh && sh.goods) || [];
+    var rows = list.map(function (g) {
+      return '<li><span class="n">' + g.name + '</span><span class="e">' + g.effect + '</span><span class="p">' + won(g.price) + '</span></li>';
+    }).join('');
+    el.innerHTML = '<div class="hd"><div><b>' + name + '</b><i>' + head + (sh && sh.open === false ? ' · 지금은 문 닫음' : '') + '</i></div>' +
+      '<button id="goodsX">닫기</button></div>' +
+      (sh && sh.last ? '<div class="last">최근 거래 · ' + sh.last + '</div>' : '') +
+      (rows ? '<ul>' + rows + '</ul>' : '<div class="empty">아직 진열한 물건이 없어요</div>') +
+      '<div class="tip">로봇들이 실제로 사는 값이에요 · ' + list.length + '가지</div>';
+    el.hidden = false;
+    var x = document.getElementById('goodsX');
+    if (x) x.onclick = function () { el.hidden = true; };
+    bridge('goods', idx);
+    return list.length;
+  }
+  window.__showGoods = showGoods;
+  window.__goodsOpen = function () { var e = document.getElementById('goods'); return !!(e && !e.hidden); };
+
   setTimeout(function () { bridge('ready'); }, 0);
   requestAnimationFrame(frame);
 })();

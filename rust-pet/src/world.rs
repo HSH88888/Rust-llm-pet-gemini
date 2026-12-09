@@ -54,7 +54,7 @@ pub const WORLD_MAGIC: &[u8; 8] = b"RUSTWLD1";
 /// v4: 큰 마을·가구·거래 장부·마을 지원금 / v5: 마을 가운데 + 서쪽 트랙 + 동쪽 상가 6칸(충전소)
 /// v6: 집 10단계·예금/대출·협동조합 공장·은행장·신규 주거 단지(로봇 15마리)
 /// v7: 로봇 부품·자동차·차량 튜닝·LLM 숙련도·놀이공원·자동차 S자 서킷
-pub const WORLD_VERSION: u32 = 8;
+pub const WORLD_VERSION: u32 = 9;
 /// 서로 인식하는 거리
 pub const MEET_DISTANCE: f32 = 1.0;
 /// 한 번의 신호 대화가 이어지는 시간(초) — 이 동안 둘은 마주 서서 움직이지 않는다.
@@ -430,9 +430,10 @@ pub struct Pet {
     pub driving: bool,
     /// 벽에 막혀 거의 못 움직인 시간(초) — 길을 비켜 갈 때 쓴다(저장하지 않음)
     pub blocked: f32,
-    /// 잠깐 옆으로 비켜 갈 임시 목표와 남은 시간(저장하지 않음)
-    pub detour: [f32; 2],
-    pub detour_t: f32,
+    /// 지금 따라가는 길(경유점들, 마지막이 목표) — 저장하지 않는다
+    pub path: Vec<(f32, f32)>,
+    /// 그 길을 잡은 목표 — 목표가 바뀌면 다시 잡는다
+    pub path_goal: (f32, f32),
     /// 지금 타고 있는 놀이기구와 좌석 — 저장하지 않는다(앱을 다시 켜면 내린 것으로 본다)
     pub ride: Option<Ride>,
     pub seat: u8,
@@ -640,41 +641,17 @@ fn avoid(p: &mut [f32; 3]) {
     layout::push_out(p);
 }
 
-/// 집 고리를 건너야 하면(마을 안 ↔ 트랙·숲) 집 사이 빈 길목을 먼저 지난다.
-fn waypoint(from: (f32, f32), to: (f32, f32)) -> Option<(f32, f32)> {
-    let rf = (from.0 * from.0 + from.1 * from.1).sqrt();
-    let rt = (to.0 * to.0 + to.1 * to.1).sqrt();
-    let inner = HOUSE_RADIUS - 2.5;
-    let outer = HOUSE_RADIUS + 2.5;
-    let crossing = (rf < inner && rt > outer) || (rf > outer && rt < inner);
-    if !crossing {
-        return None;
-    }
-    let mut best = (f32::MAX, (0.0f32, 0.0f32));
-    for i in 0..PET_COUNT {
-        let g = layout::polar(home_angle(i) + 18f32.to_radians(), HOUSE_RADIUS);
-        let d = ((from.0 - g.0).powi(2) + (from.1 - g.1).powi(2)).sqrt()
-            + ((g.0 - to.0).powi(2) + (g.1 - to.1).powi(2)).sqrt();
-        if d < best.0 {
-            best = (d, g);
-        }
-    }
-    Some(best.1)
-}
-
 /// 건물 안으로 들어가야 하면 문 앞을 먼저 지난다(벽에 막혀 서성이는 일이 없다).
 fn door_waypoint(from: (f32, f32), to: (f32, f32)) -> Option<(f32, f32)> {
-    let doors: [((f32, f32), fn(f32, f32) -> bool); 5] = [
+    let doors: [((f32, f32), fn(f32, f32) -> bool); 4] = [
         (layout::bank_door(), layout::bank_inside),
         (layout::factory_door(), layout::factory_inside),
         (layout::shop_door(), layout::shop_inside),
         (layout::garage_door(), layout::garage_inside),
-        (layout::shop_door(), layout::shop_inside),
     ];
     for (door, inside) in doors {
         if inside(to.0, to.1) && !inside(from.0, from.1) {
-            // 문 바로 **바깥**(로봇이 오는 쪽)을 먼저 거친다. 예전엔 목표 쪽(건물 안)으로
-            //  0.4m 밀어 둬서, 벽에 부딪혀 문 앞에서 서성였다(v3.2에서 잡음).
+            // 문 바로 **바깥**(로봇이 오는 쪽)을 먼저 거친다.
             let (dx, dz) = (from.0 - door.0, from.1 - door.1);
             let d = (dx * dx + dz * dz).sqrt().max(1e-3);
             return Some((door.0 + dx / d * 1.0, door.1 + dz / d * 1.0));
@@ -683,122 +660,104 @@ fn door_waypoint(from: (f32, f32), to: (f32, f32)) -> Option<(f32, f32)> {
     None
 }
 
+/// 목표가 바뀌었으면 도로 경유점으로 길을 다시 잡는다.
+fn replan(pet: &mut Pet, goal: (f32, f32)) {
+    let from = (pet.pos[0], pet.pos[2]);
+    let path = if let Some(d) = door_waypoint(from, goal) {
+        let mut p = layout::route(from, d);
+        p.push(goal);
+        p
+    } else {
+        layout::route(from, goal)
+    };
+    pet.path = path;
+    pet.path_goal = goal;
+    pet.blocked = 0.0;
+}
+
 /// 한 걸음 걸어 목표에 닿았는지 돌려준다. `speed` 는 초당 거리.
-/// 건물에 들어가야 하면 문을, 집 고리를 넘어가야 하면 길목을 먼저 거친다.
+///
+/// v3.3 — 벽에 막히면 옆으로 2.5m 튀던 우회를 걷어내고, `layout::route` 가 도로 경유점으로
+/// 잡아 준 길을 한 걸음씩 따라간다(순간이동 없음 — 화면 프레임 사이 이동이 매끄럽다).
 fn step_toward(pet: &mut Pet, tx: f32, tz: f32, speed: f32, dt: f32) -> bool {
-    let (mx, mz) = door_waypoint((pet.pos[0], pet.pos[2]), (tx, tz))
-        .or_else(|| waypoint((pet.pos[0], pet.pos[2]), (tx, tz)))
-        .unwrap_or((tx, tz));
-    let dx = tx - pet.pos[0];
-    let dz = tz - pet.pos[2];
-    let d = (dx * dx + dz * dz).sqrt();
+    let goal = (tx, tz);
     pet.target = [tx, 0.0, tz];
-    // 도착 판정 — 0.5m 안이면 도착으로 본다(문 앞·카운터 앞에서 마지막 반걸음에
-    //  걸려 영원히 서성이는 일을 막는다. 도착 자리는 트여 있는 자리다).
-    if d < 0.5 {
+    let from = (pet.pos[0], pet.pos[2]);
+    let d_goal = ((tx - from.0).powi(2) + (tz - from.1).powi(2)).sqrt();
+    // 도착 판정 — 0.3m. 마지막 반걸음에서 서성이는 일은 경유점 길이 막는다.
+    if d_goal < 0.3 {
         pet.vel = [0.0; 3];
         pet.pos[0] = tx;
         pet.pos[2] = tz;
+        pet.path.clear();
+        pet.path_goal = goal;
         return true;
     }
-    let (mut gx, mut gz) = (mx, mz);
-    if pet.detour_t > 0.0 {
-        pet.detour_t -= dt;
-        let ddx = pet.detour[0] - pet.pos[0];
-        let ddz = pet.detour[1] - pet.pos[2];
-        if (ddx * ddx + ddz * ddz).sqrt() < 0.5 {
-            pet.detour_t = 0.0;
-        } else {
-            gx = pet.detour[0];
-            gz = pet.detour[1];
-        }
+    let stale = (goal.0 - pet.path_goal.0).abs() > 0.7
+        || (goal.1 - pet.path_goal.1).abs() > 0.7
+        || pet.path.is_empty();
+    if stale {
+        replan(pet, goal);
     }
-    let sx = gx - pet.pos[0];
-    let sz = gz - pet.pos[2];
-    let sd = (sx * sx + sz * sz).sqrt();
-    if sd < 0.05 {
-        // 이미 경유점 위에 서 있다 — 이제 진짜 목표로 곧장 간다.
-        //  (예전에는 여기서 영원히 return 해 그 자리에 굳었다.)
-        let dx = tx - pet.pos[0];
-        let dz = tz - pet.pos[2];
-        let d2 = (dx * dx + dz * dz).sqrt();
-        if d2 < 1e-4 {
-            return true;
+    // 지금 향할 경유점 — 닿았거나 곧장 보이면 건너뛴다.
+    let mut guard = 0;
+    while guard < 12 {
+        guard += 1;
+        let Some(&wp) = pet.path.first() else {
+            // 경유점을 다 지났다 — 목표로 곧장.
+            pet.path.push(goal);
+            break;
+        };
+        let dw = ((wp.0 - from.0).powi(2) + (wp.1 - from.1).powi(2)).sqrt();
+        if dw < 0.42 {
+            pet.path.remove(0);
+            continue;
         }
-        let step = (speed * dt).min(d2).min(2.5);
-        pet.pos[0] += dx / d2 * step;
-        pet.pos[2] += dz / d2 * step;
-        pet.vel[0] = dx / d2 * speed;
-        pet.vel[2] = dz / d2 * speed;
-        pet.yaw = dz.atan2(dx) + std::f32::consts::FRAC_PI_2;
-        avoid(&mut pet.pos);
-        return false;
+        if pet.path.len() > 1 {
+            let nxt = pet.path[1];
+            let dn = ((nxt.0 - from.0).powi(2) + (nxt.1 - from.1).powi(2)).sqrt();
+            if dn > 0.6 && layout::clear_line(from, nxt) {
+                pet.path.remove(0);
+                continue;
+            }
+        }
+        break;
     }
-    // 차를 몬 채 한 틱에 7m 씩 건너뛰면 벽을 통과한다 — 틱당 2.5m 로 제한한다.
-    let step = (speed * dt).min(sd).min(2.5);
-    let (px, pz) = (pet.pos[0], pet.pos[2]);
+    let wp = *pet.path.first().unwrap_or(&goal);
+    let sx = wp.0 - from.0;
+    let sz = wp.1 - from.1;
+    let sd = (sx * sx + sz * sz).sqrt().max(1e-4);
+    // 한 틱에 1.2m 넘게 건너뛰지 않는다(벽을 통과하지 않게 · 화면이 튀지 않게).
+    let step = (speed * dt).min(sd).min(1.2);
     pet.pos[0] += sx / sd * step;
     pet.pos[2] += sz / sd * step;
-    pet.vel[0] = sx / sd * speed;
-    pet.vel[2] = sz / sd * speed;
+    pet.vel[0] = speed * sx / sd;
+    pet.vel[2] = speed * sz / sd;
     pet.yaw = sz.atan2(sx) + std::f32::consts::FRAC_PI_2;
-    // 목표가 코앞이면 벽 밀어내기를 건너뛴다 — 도착 자리는 원래 트여 있는 자리다.
-    if d > 0.9 {
+    // 목표가 코앞이면 밀어내기를 건너뛴다 — 도착 자리는 트여 있는 자리다.
+    if d_goal > 0.9 {
         avoid(&mut pet.pos);
     }
-    // 벽·건물 모서리에 막혀 제자리걸음하면 잠깐 옆으로 비켜 간다.
-    //  (건물이 커진 v3.2 에서 상가 벽 앞에서 오래 서성이는 일을 막는다.)
-    // 목표에 **가까워지고 있는가**로 막힘을 센다 — 벽을 따라 미끄러지기만 해도 막힌 것이다.
-    let _ = (px, pz);
-    let d_after = ((tx - pet.pos[0]).powi(2) + (tz - pet.pos[2]).powi(2)).sqrt();
-    if d_after > d - step * 0.4 {
+    // 벽·모서리에 걸려 못 나아가면 길을 다시 잡는다(튀지 않고 다시 걷는다).
+    let after = ((wp.0 - pet.pos[0]).powi(2) + (wp.1 - pet.pos[2]).powi(2)).sqrt();
+    if after > sd - step * 0.35 {
         pet.blocked += dt;
     } else {
         pet.blocked = (pet.blocked - dt * 1.5).max(0.0);
     }
-    // 목표가 코앞(1.2m)인데 벽 모서리에 걸려 못 들어가면 그 자리로 살짝 옮겨 준다.
-    //  (문 앞·카운터 앞에서 마지막 0.5m 를 못 넘어 영원히 서성이는 일을 막는다.)
-    if pet.blocked > 0.6 && d < 1.2 {
-        pet.pos[0] = tx;
-        pet.pos[2] = tz;
+    // 같은 자리를 여러 로봇이 노리면(서로 밀어내며) 1m 안에서 더 못 들어간다 —
+    //  그때는 그 자리에 선 것으로 본다(순간이동 없이 도착 처리).
+    if pet.blocked > 1.0 && d_goal < 1.2 {
+        pet.vel = [0.0; 3];
+        pet.path.clear();
+        pet.path_goal = goal;
         pet.blocked = 0.0;
-        pet.detour_t = 0.0;
         return true;
     }
-    if pet.blocked > 0.6 && pet.detour_t <= 0.0 {
-        let dx = tx - pet.pos[0];
-        let dz = tz - pet.pos[2];
-        let l = (dx * dx + dz * dz).sqrt().max(1e-3);
-        // 좌·우·뒤좌·뒤우 네 방향 중 장애물이 밀어내지 않는 쪽으로 비켜 간다.
-        //  (나무·벽 사이, 좁은 모서리에서 서성이는 것을 막는다.)
-        let mut best = (f32::MAX, [pet.pos[0], 0.0, pet.pos[2]]);
-        let dirs = [
-            (pet.pos[0] - dz / l * 2.5, pet.pos[2] + dx / l * 2.5),
-            (pet.pos[0] + dz / l * 2.5, pet.pos[2] - dx / l * 2.5),
-            (pet.pos[0] - dx / l * 2.5, pet.pos[2] - dz / l * 2.5),
-            (pet.pos[0] + dx / l * 2.5, pet.pos[2] + dz / l * 2.5),
-        ];
-        for (k, raw) in dirs.iter().enumerate() {
-            let mut q = [raw.0, 0.0, raw.1];
-            avoid(&mut q);
-            let disp = ((q[0] - raw.0).powi(2) + (q[2] - raw.1).powi(2)).sqrt();
-            let tie = if (k % 2) == (pet.id % 2) { 0.0 } else { 0.05 };
-            if disp + tie < best.0 {
-                best = (disp + tie, q);
-            }
-        }
-        pet.detour = [best.1[0], best.1[2]];
-        pet.detour_t = 2.4;
-        // 오래 막히면 그 방향으로 **한 걸음만** 밀어 준다(2.5m 순간이동 대신 1.1m).
-        if pet.blocked > 2.0 {
-            let mut q = [best.1[0], pet.pos[1], best.1[2]];
-            layout::clamp_ground(&mut q);
-            pet.pos[0] = q[0];
-            pet.pos[2] = q[2];
-            pet.blocked = 0.0;
-        } else {
-            pet.blocked = 0.3;
-        }
+    if pet.blocked > 1.6 {
+        pet.blocked = 0.0;
+        pet.path_goal = (f32::MAX, f32::MAX);   // 다음 틱에 다시 잡는다
+        pet.path.clear();
     }
     false
 }
@@ -807,7 +766,7 @@ fn step_toward(pet: &mut Pet, tx: f32, tz: f32, speed: f32, dt: f32) -> bool {
 pub fn job_point(kind: u8, who: usize) -> (f32, f32) {
     match Job::from_u8(kind) {
         Job::Delivery => layout::shop_backyard(),
-        Job::Park => (2.6, 4.6),
+        Job::Park => (layout::VILLAGE_CX + 0.6, 4.6),
         Job::Track => {
             let (x, z) = layout::finish_point();
             (x + layout::TRACK_HALF_WIDTH + 1.0, z + 7.5)
@@ -975,12 +934,12 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         ([post[0], 0.0, post[1]], false)
     } else {
         match id {
-            0 => ([2.26, 0.0, 1.77], false),
-            1 => ([3.43, 0.0, 2.64], false),
-            2 => ([6.28, 0.0, 3.48], false),
-            3 => ([-6.39, 0.0, 3.37], false),
-            4 => ([-2.86, 0.0, -2.86], false),
-            5 => ([-4.15, 0.0, 2.26], false),
+            0 => ([layout::VILLAGE_CX + 2.26, 0.0, 1.77], false),
+            1 => ([layout::VILLAGE_CX + 3.43, 0.0, 2.64], false),
+            2 => ([layout::VILLAGE_CX + 6.28, 0.0, 3.48], false),
+            3 => ([layout::VILLAGE_CX - 6.39, 0.0, 3.37], false),
+            4 => ([layout::VILLAGE_CX - 2.86, 0.0, -2.86], false),
+            5 => ([layout::VILLAGE_CX - 4.15, 0.0, 2.26], false),
             6 => {
                 let (px, pz) = playground_world(-0.05, -1.12);
                 ([px, 0.0, pz], false)
@@ -1000,12 +959,14 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         .unwrap_or(11);
     let mut affinity = [0.25f32; ACTOR_COUNT];
     affinity[id] = 0.0;
-    let wallet = match d.role {
+    let mut wallet = match d.role {
         "referee" => Wallet::new(econ::REFEREE_START),
         "merchant" => Wallet::new(econ::MERCHANT_START),
         "banker" => Wallet::new(econ::BANK_START),
         _ => Wallet::new(econ::START_MONEY),
     };
+    // v3.3 — 집 모양 템플릿 10종 중 성향에 맞는 하나를 골라 둔다(집을 올릴 때 다시 고른다).
+    wallet.style = econ::pick_house_style(d.key, id as u32);
     Pet {
         id,
         name: d.name,
@@ -1047,8 +1008,8 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         skill: 0.05 + rng.f32() * 0.10,
         driving: false,
         blocked: 0.0,
-        detour: [0.0; 2],
-        detour_t: 0.0,
+        path: Vec::new(),
+        path_goal: (f32::MAX, f32::MAX),
         ride: None,
         seat: 0,
         last_ride: None,
@@ -1159,7 +1120,8 @@ impl World {
         let clock = self.clock;
         let name = self.pets[i].name;
         let p = &mut self.pets[i];
-        p.stay_until = p.stay_until.max(clock + 50.0);
+        // 집이 반대편이면 걸어서 1분 넘게 걸린다 — 도착한 뒤에도 손님이 보는 동안 머문다.
+        p.stay_until = p.stay_until.max(clock + 150.0);
         if p.at_home {
             return true;
         }
@@ -2106,20 +2068,21 @@ impl World {
             // 분수 광장 둘레
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             let r = self.rng.range(1.95, 3.4);
-            return [a.sin() * r, 0.0, a.cos() * r];
+            return [layout::VILLAGE_CX + a.sin() * r, 0.0, a.cos() * r];
         }
         if roll < 0.58 {
             // 벤치 앞
             let benches = &layout::scenery().benches;
             let (x, z, _) = benches[self.rng.below(benches.len())];
-            let r = (x * x + z * z).sqrt().max(1e-3);
-            let k = if r < PARK_RADIUS { (r - 0.75) / r } else { (r - 0.75) / r };
-            return [x * k, 0.0, z * k];
+            let (dx, dz) = (x - layout::VILLAGE_CX, z);
+            let r = (dx * dx + dz * dz).sqrt().max(1e-3);
+            let k = (r - 0.75) / r;
+            return [layout::VILLAGE_CX + dx * k, 0.0, dz * k];
         }
         if roll < 0.70 {
             // 산책로 한 바퀴
             let a = self.rng.range(0.0, std::f32::consts::TAU);
-            return [a.sin() * layout::WALKWAY_RADIUS, 0.0, a.cos() * layout::WALKWAY_RADIUS];
+            return [layout::VILLAGE_CX + a.sin() * layout::WALKWAY_RADIUS, 0.0, a.cos() * layout::WALKWAY_RADIUS];
         }
         if roll < 0.80 {
             // 상가 거리 구경 — 진열창 앞
@@ -2148,7 +2111,7 @@ impl World {
         // 공원 잔디
         let a = self.rng.range(0.0, std::f32::consts::TAU);
         let r = self.rng.range(3.4, PARK_RADIUS + 0.6);
-        [a.sin() * r, 0.0, a.cos() * r]
+        [layout::VILLAGE_CX + a.sin() * r, 0.0, a.cos() * r]
     }
 
     /// 성향에 이 기구가 얼마나 맞는가 0..1 — 탑승 기분·대사 고르기에 쓴다.
@@ -2234,9 +2197,10 @@ impl World {
                 let dx = self.pets[b].pos[0] - self.pets[a].pos[0];
                 let dz = self.pets[b].pos[2] - self.pets[a].pos[2];
                 let d2 = dx * dx + dz * dz;
-                if d2 > 0.0001 && d2 < 1.0 {
+                // 0.88m 까지만 벌린다 — 서로 인사하는 거리(1.0m) 안에 들어올 수 있게.
+                if d2 > 0.0001 && d2 < 0.7744 {
                     let d = d2.sqrt();
-                    let push = (1.0 - d) * 0.5;
+                    let push = (0.88 - d) * 0.5;
                     let ux = dx / d;
                     let uz = dz / d;
                     self.pets[a].pos[0] -= ux * push;
@@ -3114,6 +3078,16 @@ impl World {
         p.energy = (p.energy + purchase.energy()).min(1.0);
         let big = matches!(purchase, Purchase::Gear(_) | Purchase::House(_) | Purchase::Furniture(_));
         p.shop_ready = self.clock + if big { 45.0 + self.rng.range(0.0, 90.0) } else { 25.0 + self.rng.range(0.0, 40.0) };
+        let new_style = match purchase {
+            // 집을 올리면 **모양도 새로 고른다** — 성향에 맞는 템플릿(10종) 중 하나.
+            Purchase::House(_) => {
+                let seed = self.rng.below(2) as u32 + (p.wallet.house as u32);
+                let style = econ::pick_house_style(p.key, seed);
+                p.wallet.style = style;
+                Some(econ::house_style_name(style))
+            }
+            _ => None,
+        };
         match purchase {
             // 집을 올리면 뿌듯함, 먹으면 기쁨, 카페에서는 평온
             Purchase::House(_) => set_state(p, 4 * VARIANT_COUNT + 3, 0.75),
@@ -3126,7 +3100,11 @@ impl World {
         p.hint = format!("{}는 {}에서 '{}'을 샀어요", name, SHOPS[shop].name, purchase.name());
         self.record(DealKind::Buy, i, MERCHANT, Some(shop as u8), purchase.name().to_string(), -price);
         let extra = match purchase {
-            Purchase::House(h) => format!(" — 집이 {}으로 바뀌었어요!", econ::HOUSE_NAMES[(h - 1) as usize]),
+            Purchase::House(h) => format!(
+                " — 집이 {}으로 바뀌었어요! ({} 모양)",
+                econ::HOUSE_NAMES[(h - 1) as usize],
+                new_style.unwrap_or("새")
+            ),
             _ => String::new(),
         };
         self.push_log(
@@ -4001,7 +3979,8 @@ mod tests {
         let mut seen: Vec<(i32, i32)> = Vec::new();
         for i in 0..PET_COUNT {
             let ([x, z], yaw) = home_point(i);
-            let r = (x * x + z * z).sqrt();
+            let (dx, dz) = (x - layout::VILLAGE_CX, z);
+            let r = (dx * dx + dz * dz).sqrt();
             assert!(
                 (r - HOUSE_STAND_RADIUS).abs() < 0.8,
                 "{i}번 집 반경 {r}"
@@ -4010,7 +3989,7 @@ mod tests {
             // 마을 가운데를 바라본다.
             let fx = (yaw - std::f32::consts::FRAC_PI_2).cos();
             let fz = (yaw - std::f32::consts::FRAC_PI_2).sin();
-            let dot = (fx * -x + fz * -z) / r;
+            let dot = (fx * -dx + fz * -dz) / r;
             assert!(dot > 0.999, "{i}번 집이 밖을 본다: {dot}");
             let key = ((x * 10.0) as i32, (z * 10.0) as i32);
             assert!(!seen.contains(&key), "{i}번 집이 겹친다");
@@ -4085,13 +4064,13 @@ mod tests {
                 last[i] = [p.pos[0], p.pos[2]];
                 assert!(
                     still[i] < 5.0,
-                    "{i}번이 {:?} 로 {:?} 에서 {:.1}초째 멈춰 있다 target={:?} blocked={} detour={} — {}",
+                    "{i}번이 {:?} 로 {:?} 에서 {:.1}초째 멈춰 있다 target={:?} blocked={} path={} — {}",
                     p.mode,
                     p.pos,
                     still[i],
                     p.target,
                     p.blocked,
-                    p.detour_t,
+                    p.path.len(),
                     p.hint
                 );
             }
@@ -4317,8 +4296,10 @@ mod tests {
         w.pets[5].pos = [0.0, 0.0, 0.0];
         w.pets[5].energy = 0.9;
         w.tick(0.2);
-        let r = (w.pets[5].pos[0] * w.pets[5].pos[0] + w.pets[5].pos[2] * w.pets[5].pos[2]).sqrt();
-        assert!(r > 1.4, "분수 안으로 들어갔다: {r}");
+        // 분수는 마을 가운데(VILLAGE_CX, 0) — 그 중심에서 잰다.
+        let dx = w.pets[5].pos[0] - layout::VILLAGE_CX;
+        let r = (dx * dx + w.pets[5].pos[2] * w.pets[5].pos[2]).sqrt();
+        assert!(r > layout::FOUNTAIN_RADIUS + 0.3, "분수 안으로 들어갔다: {r}");
     }
 
     #[test]
@@ -4330,12 +4311,7 @@ mod tests {
             w.pets[0].pos = [0.0, 0.0, 0.0];
             w.pets[1].pos = [0.35, 0.0, 0.0];
             // 알바·은행에 나서지 않게 붙잡아 두고 신호 교류만 본다.
-            for i in [0, 1] {
-                w.pets[i].mode = Mode::Idle;
-                w.pets[i].energy = 0.9;
-                w.pets[i].job_ready = 1e9;
-                w.pets[i].shop_ready = 1e9;
-            }
+
             w.race_cool = 1e9; // 내기가 끼어들지 않게
             w.tick(0.5);
             if w.log.last().map(|l| l.text.contains("신호 '")).unwrap_or(false) {
@@ -4652,26 +4628,34 @@ mod tests {
     #[test]
     fn a_tired_robot_rests_eats_or_charges_by_itself() {
         let mut ways = std::collections::HashSet::new();
+        let mut all: Vec<&str> = Vec::new();
         for id in 0..PET_COUNT {
             let mut w = World::new();
             w.pets[id].energy = 0.3;
             w.pets[id].mode = Mode::Idle;
             w.pets[id].at_home = false;
+            // 상가 거리(집에서 먼 곳)에 서 있다고 두고 본다 — 집은 멀고 가게는 코앞.
+            w.pets[id].pos = [layout::STREET_X0 + 2.1, 0.0, 0.5];
             for _ in 0..3 {
                 w.tick(0.5);
                 let p = &w.pets[id];
-                if p.homebound || p.at_home {
-                    ways.insert("home");
+                let way = if p.homebound || p.at_home {
+                    "home"
+                } else {
+                    match p.errand {
+                        Some(Purchase::Charge) => "charge",
+                        Some(Purchase::Food(_)) => "food",
+                        _ => "",
+                    }
+                };
+                if !way.is_empty() {
+                    ways.insert(way);
+                    all.push(way);
                     break;
-                }
-                match p.errand {
-                    Some(Purchase::Charge) => { ways.insert("charge"); break; }
-                    Some(Purchase::Food(_)) => { ways.insert("food"); break; }
-                    _ => {}
                 }
             }
         }
-        assert!(ways.len() >= 2, "성격마다 다른 회복 방법을 골라야 한다: {ways:?}");
+        assert!(ways.len() >= 2, "성격마다 다른 회복 방법을 골라야 한다: {all:?}");
     }
 
     #[test]
@@ -4702,7 +4686,8 @@ mod tests {
         let i = 3;
         w.pets[i].energy = 0.95;
         assert!(w.call_home(i));
-        for _ in 0..120 {
+        // 마을이 커져(v3.3 반지름 20m) 집이 반대편이면 걸어서 1분 넘게 걸린다.
+        for _ in 0..300 {
             w.tick(0.5);
             if w.pets[i].at_home {
                 break;
@@ -4750,7 +4735,8 @@ mod tests {
             .iter()
             .filter(|&&b| {
                 let p = w.pets[b].pos;
-                (p[0] * p[0] + p[2] * p[2]).sqrt() > HOUSE_RADIUS + 2.0
+                let dx = p[0] - layout::VILLAGE_CX;
+                (dx * dx + p[2] * p[2]).sqrt() > HOUSE_STAND_RADIUS + 1.0
             })
             .count();
         assert!(near * 2 >= bettors.len(), "응원하는 로봇들이 관중석 쪽으로 가야 한다");
@@ -4943,7 +4929,12 @@ mod tests {
             assert!(post_point(id).is_some(), "일할 자리가 있어야 한다");
         }
         assert_eq!(w.pets[RESIDENT_A].role, "villager");
-        assert!(layout::district_center(4).0 > layout::district_center(0).0);
+        // 단지 집들은 한 고리에 마을 집 사이사이로 앉는다(v3.3).
+        for i in 0..layout::DISTRICT_COUNT {
+            let (x, z) = layout::district_center(i);
+            let r = ((x - layout::VILLAGE_CX).powi(2) + z * z).sqrt();
+            assert!((r - layout::HOUSE_RADIUS).abs() < 1e-3, "단지 {i}");
+        }
         assert!(layout::DISTRICT_CAPACITY > layout::DISTRICT_COUNT, "더 늘어날 로봇도 받는다");
     }
 
@@ -5121,3 +5112,6 @@ mod solar_tests {
         assert!(w.coop_dividends > 0);
     }
 }
+
+
+

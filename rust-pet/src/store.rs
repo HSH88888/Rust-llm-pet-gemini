@@ -276,6 +276,10 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
             out.extend_from_slice(&p.souvenirs.to_le_bytes());
             out.extend_from_slice(&p.skill.clamp(0.0, 1.0).to_le_bytes());
         }
+        // v9: 집 모양 템플릿(10종) — 단계와 따로 고른다
+        if version >= 9 {
+            out.push(p.wallet.style.min(9));
+        }
     }
     out.extend_from_slice(&(w.log.len() as u32).to_le_bytes());
     for l in &w.log {
@@ -528,6 +532,13 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
             p.souvenirs = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
             at += 2;
             p.skill = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
+        }
+        if version >= 9 {
+            p.wallet.style = (*bytes.get(at)?).min(9);
+            at += 1;
+        } else {
+            // 옛 저장 — 성향에 맞는 모양을 새로 골라 준다(세이브가 깨지지 않게).
+            p.wallet.style = crate::econ::pick_house_style(p.key, p.id as u32);
         }
     }
     let n = read_u32(bytes, &mut at)? as usize;

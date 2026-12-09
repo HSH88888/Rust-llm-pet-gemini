@@ -1,6 +1,6 @@
 [package]
 name = "rust-pet"
-version = "3.2.0"
+version = "3.3.0"
 edition = "2021"
 rust-version = "1.70"
 description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 v3.0.0 — Three.js 마을 · 새 뇌(n-gram 표·Sparse Attention·로봇별 MoE) · 태양광 협동조합 경제, 외부 크레이트 0개"
