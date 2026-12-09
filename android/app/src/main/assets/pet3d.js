@@ -373,24 +373,24 @@
     });
     // 밤낮
     var hour = w.time ? w.time.hour : 12;
-    applyTime(hour, w.time ? w.time.night : false);
+    applyTime(hour, w.time ? w.time.night : false, w.time && w.time.daylight !== undefined ? w.time.daylight : 1);
     // 운동장 HUD 정보
     app.summary = w.summary || '';
   }
 
-  function applyTime(hour, night) {
+  function applyTime(hour, night, daylight) {
     app.night = !!night;
-    var day = clamp(MV.daylight ? MV.daylight(hour) : 1, 0, 1);
-    if (MV.sun) MV.sun.intensity = 0.55 + 0.4 * day;
-    if (MV.hemi) MV.hemi.intensity = 0.28 + 0.18 * day;
-    if (MV.fill) MV.fill.intensity = 0.10 + 0.10 * day;
+    var day = clamp(daylight === undefined ? 1 : daylight, 0, 1);
+    if (MV.sun) MV.sun.intensity = 0.14 + 0.80 * day;
+    if (MV.hemi) MV.hemi.intensity = 0.10 + 0.34 * day;
+    if (MV.fill) MV.fill.intensity = 0.03 + 0.13 * day;
     var bg = new T.Color(0xdcecf6).lerp(new T.Color(0x22314f), night ? 0.72 : 0.0);
     if (scene.background && scene.background.setHex) scene.background = bg;
     else scene.background = bg;
     if (scene.fog) scene.fog.color.copy(bg);
     var dome = MV.dome;
     if (dome && dome.material) {
-      dome.material.color.setRGB(night ? 0.42 : 1, night ? 0.48 : 1, night ? 0.72 : 1);
+      dome.material.color.setRGB(night ? 0.26 : 1, night ? 0.31 : 1, night ? 0.52 : 1);
     }
   }
 
