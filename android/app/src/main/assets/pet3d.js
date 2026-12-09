@@ -656,6 +656,30 @@
     return null;
   }
 
+  // 경기 중인 두 로봇의 자리 — 타원 트랙(맨몸)·그랑프리 서킷(자동차)
+  function racePose(id) {
+    var r = app.world && app.world.race;
+    if (!r || r.phase === 'idle' || r.phase === 'call') return null;
+    var slot = -1;
+    if (id === r.aId) slot = 0;
+    else if (id === r.bId) slot = 1;
+    if (slot < 0) return null;
+    var prog = slot === 0 ? (r.progressA || 0) : (r.progressB || 0);
+    var laps = Math.max(1, r.laps || 1);
+    var p = clamp(prog / laps, 0, 1);
+    if (r.kind === 'car') {
+      var q = circuitPoint(p);
+      var d = circuitDir(p);
+      var lane = slot === 0 ? 1 : -1;
+      return { x: q[0] + d[1] * 1.25 * lane, z: q[1] - d[0] * 1.25 * lane, yaw: Math.atan2(d[0], d[1]) };
+    }
+    var lane2 = slot === 0 ? 0.45 : -0.45;
+    var a = p * Math.PI * 2;
+    var x = -33 + Math.cos(a) * (11 + lane2);
+    var z = Math.sin(a) * (19 + lane2);
+    return { x: x, z: z, yaw: Math.atan2(-Math.sin(a) * 11, Math.cos(a) * 19) };
+  }
+
   function animatePets(dt) {
     app.pets.forEach(function (p, i) {
       var r = app.robots[i];
@@ -664,13 +688,20 @@
       // 1인칭이면 그 로봇 몸은 감춘다.
       g.visible = !(app.eye === i);
       var seat = p.ride ? seatFor(p, r) : null;
+      var racing = (!seat && app.interior < 0) ? racePose(p.id) : null;
       var inRoom = null;
       if (app.interior >= 0 && app.interiorSeats) {
         for (var k = 0; k < app.interiorSeats.length; k++) {
           if (app.interiorSeats[k].pet === i) inRoom = app.interiorSeats[k];
         }
       }
-      if (seat) {
+      if (racing) {
+        g.visible = (app.eye !== i);
+        g.position.set(racing.x, 0, racing.z);
+        g.rotation.y = racing.yaw;
+        g.scale.setScalar(1.0);
+        r.target.set(racing.x, 0, racing.z);
+      } else if (seat) {
         r.seated = true;
         g.visible = (app.eye !== i);
         g.position.set(seat.pos.x, seat.pos.y, seat.pos.z);
