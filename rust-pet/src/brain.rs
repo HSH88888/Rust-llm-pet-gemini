@@ -11,12 +11,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::brainstore as store;
 use crate::corpus::corpus_stats;
-use crate::encoder::{encode, DIM};
+use crate::encoder::DIM;
 use crate::model::{emotion_sums, Config, OUT};
 use crate::states::{default_state, EMOTION_COUNT, STATE_COUNT, VARIANT_COUNT};
-use crate::tokens::tokenize;
 
 /// 새 뇌 전체 파라미터 수(옛 뇌 64,248).
 pub const PARAM_COUNT: usize = 374_768;
@@ -470,7 +468,5 @@ mod tests {
         assert_eq!(r.mood_state, b.mood_state());
         assert_eq!(all_names().len(), 120);
         assert!(!b.describe().is_empty());
-        assert_eq!(tokenize("안녕").len(), 1);
-        let _ = encode("안녕");
     }
 }

@@ -27,7 +27,6 @@ use crate::rng::Rng;
 use crate::signals::{self, Signal};
 use crate::states::{state, EMOTION_COUNT, STATE_COUNT, VARIANT_COUNT};
 use crate::store;
-use crate::teacher;
 use crate::voice::{self, Voice};
 
 pub use crate::layout::{
@@ -1256,13 +1255,24 @@ impl World {
             None if self.night() => " · 밤이라 모두 자는 중".to_string(),
             None => String::new(),
         };
+        let solar = if self.solar_enabled {
+            let supply = if self.power_samples > 0 { self.power_ratio_sum / self.power_samples as f64 } else { 1.0 };
+            format!(
+                " · ☀ 자급 {:.0}% ({}kW)",
+                supply.min(1.0) * 100.0,
+                self.power_kw.round() as i64
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "{}마리 생활 중 · 가장 신난 펫: {} · 1위 {} {}{}",
+            "{}마리 생활 중 · 가장 신난 펫: {} · 1위 {} {}{}{}",
             self.pets.len(),
             self.pets[h].name,
             self.pets[rich].name,
             econ::short_money(worth),
-            race
+            race,
+            solar
         )
     }
 
@@ -1278,8 +1288,6 @@ impl World {
         let mut ns = overall.infer_ns;
         let _ = &mut ns;
         let sums = emotion_sums(&probs);
-        let x = encode(text);
-        let prior = teacher::variant_prior(&x);
         let needle = crate::encoder::normalize(text);
         // 가르친 문장을 떠올린다 — 똑같은 말은 물론, 충분히 비슷한 말이어도.
         let recall = |list: &[(String, u16)]| -> Option<(usize, f32, String)> {
@@ -4872,5 +4880,56 @@ mod tests {
             .any(|p| p.wallet.house >= 2 || p.wallet.car >= 1 || p.wallet.parts >= 1 || p.wallet.gear >= 1));
         assert!(w.races_run >= 1, "경기가 돌아가야 한다");
         assert!(!w.summary().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod solar_tests {
+    use super::*;
+
+    #[test]
+    fn daylight_makes_power_and_night_uses_the_battery() {
+        let mut w = World::new();
+        w.time_override = Some(12.5);
+        for _ in 0..20 {
+            w.tick(1.0);
+        }
+        assert!(w.power_kw > 100.0, "한낮 발전 {}kW", w.power_kw);
+        assert!(w.power_gen > 0.0);
+        assert!(w.power_stored > 0.0 || w.power_sold > 0.0, "남는 전기를 축전·판매해야 한다");
+        w.time_override = Some(23.0);
+        let before = w.power_discharged;
+        for _ in 0..20 {
+            w.tick(1.0);
+        }
+        assert_eq!(w.power_kw, 0.0, "밤에는 발전이 없다");
+        assert!(w.power_discharged >= before);
+    }
+
+    #[test]
+    fn coop_dividend_is_spread_not_piled_on_one_robot() {
+        let mut w = World::new();
+        w.time_override = Some(13.0);
+        // 노동 기여를 로봇마다 다르게 쌓아 둔다.
+        for (i, h) in w.solar_hours.iter_mut().enumerate() {
+            *h = 60.0 + i as f32 * 20.0;
+        }
+        w.coop_vault = 3_000_000;
+        w.next_coop_at = 0.0;
+        let before: Vec<i64> = w.pets.iter().map(|p| p.wallet.money).collect();
+        w.tick(0.5);
+        let gave: Vec<i64> = w
+            .pets
+            .iter()
+            .zip(before.iter())
+            .map(|(p, b)| p.wallet.money - *b)
+            .filter(|v| *v > 0)
+            .collect();
+        assert!(gave.len() >= 10, "12마리 모두에게 배당: {}", gave.len());
+        let total: i64 = gave.iter().sum();
+        assert!(total > 0);
+        let top = *gave.iter().max().unwrap();
+        assert!(top as f32 <= total as f32 * 0.30, "한 로봇에 몰렸다: {top}/{total}");
+        assert!(w.coop_dividends > 0);
     }
 }
