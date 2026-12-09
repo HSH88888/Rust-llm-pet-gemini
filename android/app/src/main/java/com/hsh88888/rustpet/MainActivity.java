@@ -29,9 +29,9 @@ import java.util.List;
 /**
  * 펫 화면 — 순수 러스트 OpenGL ES 3.0 마을이 화면 전체를 채운다.
  *
- * <p>3D 와 카메라·레이캐스트는 러스트({@link PetGlView} → `gles.rs`), 화면 위 UI 는
- * 안드로이드 View({@link PetHud})가 맡는다. 이 액티비티는 말하기(음성 인식)·가르치기·
- * 24시간 백그라운드·시스템 바 숨김만 이어 붙인다.</p>
+ * <p>3D 마을은 Three.js WebView({@link Pet3DView}), 화면 위 UI 는 안드로이드
+ * View({@link PetHud})가 맡는다. 이 액티비티는 0.5초 생활 틱·말하기(음성 인식)·
+ * 가르치기·24시간 백그라운드·시스템 바 숨김을 이어 붙인다.</p>
  */
 public class MainActivity extends android.app.Activity implements RecognitionListener, PetHud.Host, PetHud.Glue {
     private static final int REQ_AUDIO = 401;

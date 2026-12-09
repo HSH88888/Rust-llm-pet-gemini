@@ -62,7 +62,9 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setTextZoom(100);
         web.setBackgroundColor(Color.rgb(220, 236, 246));
-        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setFocusable(false);
+        web.setFocusableInTouchMode(false);
         web.setWebViewClient(new WebViewClient());
         web.addJavascriptInterface(new Bridge(), "Android");
         web.setWebChromeClient(new WebChromeClient() {
