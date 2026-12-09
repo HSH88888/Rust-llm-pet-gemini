@@ -4448,6 +4448,52 @@ mod tests {
         assert_eq!(w.deals.last().unwrap().kind, DealKind::Support);
     }
 
+    /// 30분을 굴려도 로봇이 건물·울타리·가구 같은 충돌체 안에 서 있으면 안 된다.
+    /// (화면은 이 좌표를 0.5초 간격으로 보간해 그리므로, 여기서 어긋나면 벽을 지나가듯 보인다.)
+    #[test]
+    fn nobody_stands_inside_a_building_for_half_an_hour() {
+        use crate::layout::{inside_rect, scenery};
+        let sc = scenery();
+        let mut w = World::new();
+        let mut bad: Vec<(usize, f32, f32, f32, f32)> = Vec::new();
+        let mut checked = 0usize;
+        // 검사기 자체가 도는지 — 집 한가운데는 반드시 사각형 안이다.
+        let h = crate::layout::house_center(0);
+        assert!(sc.rects.iter().any(|r| inside_rect(h.0, h.1, r)), "검사기 오류");
+        for step in 0..3600 {
+            w.tick(0.5);
+            if step % 5 != 0 {
+                continue;   // 2.5초마다 한 번씩만 본다(30분 = 720번)
+            }
+            for (i, p) in w.pets.iter().enumerate() {
+                if p.at_home {
+                    continue;   // 집 안에서 쉬는 중 — 밖에서는 보이지 않는다
+                }
+                checked += 1;
+                for r in sc.rects.iter() {
+                    if !inside_rect(p.pos[0], p.pos[2], r) {
+                        continue;
+                    }
+                    // 상점은 카운터가 건물 안이라 들어가는 것이 정상 — 상점 사각형은 뺀다.
+                    let mut shop = false;
+                    for k in 0..crate::layout::SHOPS.len() {
+                        let (sx, sz) = crate::layout::shop_center(k);
+                        if (r.cx - sx).abs() < 0.6 && (r.cz - sz).abs() < 0.6 {
+                            shop = true;
+                            break;
+                        }
+                    }
+                    if shop {
+                        continue;
+                    }
+                    bad.push((i, p.pos[0], p.pos[2], r.cx, r.cz));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "건물을 통과했다: {:?}", &bad[..bad.len().min(5)]);
+        assert!(checked > 5000, "표본이 너무 적다: {checked}");
+    }
+
     #[test]
     fn there_is_no_night_robots_stay_out_at_any_hour() {
         let mut w = World::new();

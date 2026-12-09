@@ -98,6 +98,10 @@ public class PetHud {
     private final List<int[]> labelSize = new ArrayList<>();
     private final List<int[]> bubbleSize = new ArrayList<>();
 
+    /** 전체 화면 — 위·아래 바를 모두 감춘다(다시 누르면 돌아온다). 기본은 꺼짐. */
+    private boolean full;
+    private TextView fullExit;
+
     private View panelAsset;
     private View panelLedger;
     private View panelInfo;
@@ -222,9 +226,9 @@ public class PetHud {
         addIcon(icons, "💰", "자산", iconSize, iconGap, v -> togglePanel(panelAsset));
         addIcon(icons, "📒", "장부", iconSize, iconGap, v -> togglePanel(panelLedger));
         addIcon(icons, "👁", "로봇 뷰", iconSize, iconGap, v -> toggleEyeView());
-        addIcon(icons, "🏘", "마을 전체", iconSize, iconGap, v -> villageView());
+        addIcon(icons, "🏠", "마을 전체", iconSize, iconGap, v -> villageView());
         addIcon(icons, "🚗", "차고·수리소", iconSize, iconGap, v -> togglePanel(panelGarage));
-        addIcon(icons, "🫥", "관찰자 모드", iconSize, iconGap, v -> setObserver(true));
+        addIcon(icons, "⛶", "전체 화면", iconSize, iconGap, v -> setFullscreen(!full));
         top.addView(icons, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         topBar = top;
@@ -334,6 +338,22 @@ public class PetHud {
         panelLedger = buildLedgerPanel();
         panelInfo = buildPanel("🤖 로봇 정보", body -> infoBody = body);
         panelGarage = buildPanel("🚗 차고 · 수리소 · 공장", body -> garageBody = body);
+
+        // ---- 전체 화면에서만 보이는 [돌아오기] 단추(오른쪽 위)
+        fullExit = new TextView(ctx);
+        fullExit.setText("⛶");
+        fullExit.setTextSize(15f);
+        fullExit.setGravity(Gravity.CENTER);
+        fullExit.setTextColor(0xF2FFFFFF);
+        fullExit.setBackground(pill(0x66000000, dp(18)));
+        int fe = dp(38);
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(fe, fe,
+                Gravity.TOP | Gravity.END);
+        flp.topMargin = dp(10);
+        flp.rightMargin = dp(10);
+        fullExit.setVisibility(View.GONE);
+        fullExit.setOnClickListener(v -> setFullscreen(false));
+        root.addView(fullExit, flp);
 
         toast = new TextView(ctx);
         toast.setTextColor(Color.WHITE);
@@ -701,7 +721,8 @@ public class PetHud {
         for (int i = 0; i < labels.size() && i < snapshot.pets.size(); i++) {
             WorldPet p = snapshot.pets.get(i);
             TextView t = labels.get(i);
-            t.setText(p.name);
+            // 이름표는 3D(머리 위 스프라이트)가 이름+금액으로 그린다 — 여기서는 겹치지 않게 뺀다.
+            t.setText("");
             boolean on = i == selected;
             t.setTextSize(on ? 11f : 9.5f);
             t.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -840,8 +861,8 @@ public class PetHud {
             int[] ls = i < labelSize.size() ? labelSize.get(i) : null;
             int lw = ls == null || ls[0] == 0 ? t.getMeasuredWidth() : ls[0];
             int lh = ls == null || ls[1] == 0 ? t.getMeasuredHeight() : ls[1];
-            t.setVisibility(View.VISIBLE);
-            place(t, px - lw * 0.5f, py - dp(18) - lh);
+            // 이름표는 3D 스프라이트가 그린다 — 여기서는 자리만 계산하고 띄우지 않는다.
+            t.setVisibility(View.GONE);
             // 말풍선 — 이름표 위
             if (b != null) {
                 String text = i < bubbleText.size() ? bubbleText.get(i) : "";
@@ -873,7 +894,7 @@ public class PetHud {
 
     public void setChrome(String line) {
         // 건물 실내에서는 위쪽 막대가 이름·상태를 보여 주므로 요약 줄은 감춘다.
-        if (line == null || line.isEmpty() || inBuilding()) {
+        if (line == null || line.isEmpty() || inBuilding() || full) {
             chromeText.setVisibility(View.GONE);
             return;
         }
@@ -924,7 +945,42 @@ public class PetHud {
         return listening;
     }
 
-    /** 관찰자 모드 — UI 를 전부 숨긴다(안내 알약 없음). */
+    /**
+     * 전체 화면 — 위·아래 바를 감추고 3D 만 남긴다.
+     *
+     * 규칙(사용자 지시): 기본 화면에서는 두 바가 **항상** 보인다(저절로 숨지 않는다).
+     * 전체 화면 버튼을 눌렀을 때만 사라지고, 다시 누르면 돌아온다. 시점(카메라)은 그대로 두며,
+     * 앱을 다시 열면 언제나 기본(꺼짐)으로 시작한다.
+     */
+    public void setFullscreen(boolean on) {
+        if (full == on) return;
+        full = on;
+        int vis = on ? View.GONE : View.VISIBLE;
+        topBar.setVisibility(vis);
+        bottomBar.setVisibility(vis);
+        if (on) {
+            chromeText.setVisibility(View.GONE);
+            hidePanels();
+        } else {
+            if (world != null && !inBuilding()) chromeText.setVisibility(View.VISIBLE);
+        }
+        if (eyeBar != null) {
+            if (on) eyeBar.setVisibility(View.GONE);
+            else refreshEyeBar();
+        }
+        if (buildingBar != null) {
+            if (on) buildingBar.setVisibility(View.GONE);
+            else if (inBuilding()) buildingBar.setVisibility(View.VISIBLE);
+        }
+        if (fullExit != null) fullExit.setVisibility(on ? View.VISIBLE : View.GONE);
+        host.onObserver(on);
+    }
+
+    public boolean isFullscreen() {
+        return full;
+    }
+
+    /** 관찰자 모드(예전 이름) — 이제 전체 화면과 같다. */
     public void setObserver(boolean on) {
         if (observer == on) return;
         observer = on;
@@ -1000,6 +1056,10 @@ public class PetHud {
 
     /** 뒤로 가기 — 열린 패널/건물 실내/관찰자 모드를 먼저 닫는다. */
     public boolean back() {
+        if (full) {
+            setFullscreen(false);
+            return true;
+        }
         if (observer) {
             setObserver(false);
             return true;

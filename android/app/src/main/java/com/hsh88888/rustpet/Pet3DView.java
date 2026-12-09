@@ -208,6 +208,12 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
         @JavascriptInterface
         public void ready() {
             pageReady = true;
+            // 가슴 LED 프레임 표(러스트 chest.rs)를 한 번 넘긴다 — 로봇 가슴 도트매트릭스가 이걸로 움직인다.
+            try {
+                String sc = NativePet.nativeScene();
+                if (sc != null && !sc.isEmpty()) js("window.PetApp && PetApp.chest(" + quote(sc) + ")");
+            } catch (Throwable ignored) {
+            }
             if (!lastJson.isEmpty()) push(lastJson);
         }
 

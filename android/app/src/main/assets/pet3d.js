@@ -1,5 +1,5 @@
 /*!
- * 러스트 펫 3D 마을 — v3.0.0 (Three.js 복귀)
+ * 러스트 펫 3D 마을 — v3.1.0 (클로드판 로봇 리그 · 0.5초 보간)
  *
  * · 승인 시안(core/town/works/fun/solar)의 마을을 그대로 쓴다:
  *   북쪽 3배 놀이공원 · 남쪽 그랑프리 서킷 · 북서 협동조합 공장 · 서쪽 태양광 11열.
@@ -36,6 +36,84 @@
   function approach(cur, target, rate, dt) { return cur + (target - cur) * (1 - Math.exp(-rate * dt)); }
   function wrapPi(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
   function hexColor(c) { return (clamp(c[0] | 0, 0, 255) << 16) | (clamp(c[1] | 0, 0, 255) << 8) | clamp(c[2] | 0, 0, 255); }
+
+  // ------------------------------------------------------------ 스냅샷 보간
+  // 자바가 0.5초마다 스냅샷을 밀어 준다. 두 장을 들고 **0.5초 늦춰** 그 사이를 이어 그리면
+  // 로봇이 프레임마다 같은 속도로 계속 걷는다(예전엔 0.11초에 목표를 다 먹고 나머지 0.39초를
+  // 얼음처럼 서 있었다). 패킷이 늦으면 짧게 외삽하고, 순간이동(집 귀가·기구 탑승·경기 배치)은
+  // 이동 구간을 그리지 않고 그 자리에서 옮긴다.
+  var LAG = 0.5;        // 초 — 그리는 시각 = 지금 - LAG
+  var EXTRAP = 0.30;    // 패킷이 늦을 때 앞으로 이어 그리는 한계
+  var SNAP_DIST = 4.0;  // 한 틱(0.5초)에 이만큼 뛰면 순간이동으로 본다
+
+  function Track() {
+    var cap = 8;
+    this.cap = cap;
+    this.n = 0;
+    this.w = 0;
+    this.t = new Float64Array(cap);
+    this.x = new Float64Array(cap);
+    this.y = new Float64Array(cap);
+    this.z = new Float64Array(cap);
+    this.yaw = new Float64Array(cap);
+    this.snap = new Uint8Array(cap);
+    this.out = { x: 0, y: 0, z: 0, yaw: 0, snap: false, empty: true };
+  }
+  Track.prototype.push = function (t, x, y, z, yaw) {
+    var cap = this.cap, i = this.w, q = (this.w - 1 + cap) % cap;
+    var jump = false;
+    if (this.n > 0) {
+      var gap = t - this.t[q];
+      var dx = x - this.x[q], dz = z - this.z[q];
+      if (gap > 1.6) jump = true;                                // 화면 복귀·일시정지
+      else if (Math.sqrt(dx * dx + dz * dz) > SNAP_DIST) jump = true;  // 텔레포트
+      else if (Math.abs(y - this.y[q]) > 1.2) jump = true;        // 기구 탑승·하차
+    }
+    this.yaw[i] = this.n > 0 ? this.yaw[q] + wrapPi(yaw - this.yaw[q]) : yaw;
+    this.t[i] = t; this.x[i] = x; this.y[i] = y; this.z[i] = z;
+    this.snap[i] = jump ? 1 : 0;
+    this.w = (i + 1) % cap;
+    if (this.n < cap) this.n++;
+    return this;
+  };
+  /** rt 초에 보일 좌표 — out 객체를 그대로 돌려준다(프레임당 할당 없음). */
+  Track.prototype.at = function (rt) {
+    var o = this.out, cap = this.cap;
+    o.empty = true;
+    if (this.n === 0) return o;
+    o.empty = false;
+    var newest = (this.w - 1 + cap) % cap;
+    if (rt >= this.t[newest]) {
+      var p2 = (newest - 1 + cap) % cap;
+      var dtv = this.n > 1 ? this.t[newest] - this.t[p2] : 0;
+      var ahead = rt - this.t[newest];
+      o.x = this.x[newest]; o.y = this.y[newest]; o.z = this.z[newest]; o.yaw = this.yaw[newest];
+      if (this.n > 1 && dtv > 0.02 && ahead <= EXTRAP && !this.snap[newest]) {
+        o.x += (this.x[newest] - this.x[p2]) / dtv * ahead;
+        o.y += (this.y[newest] - this.y[p2]) / dtv * ahead;
+        o.z += (this.z[newest] - this.z[p2]) / dtv * ahead;
+      }
+      o.snap = false;
+      return o;
+    }
+    var older = newest, newer = newest, found = false;
+    for (var k = 1; k < this.n; k++) {
+      newer = (newest - k + 1 + cap) % cap;
+      older = (newest - k + cap) % cap;
+      if (this.t[older] <= rt) { found = true; break; }
+    }
+    if (!found) { older = newer = (newest - this.n + 1 + cap * 2) % cap; }
+    var span = this.t[newer] - this.t[older];
+    var u = span > 0.0001 ? (rt - this.t[older]) / span : 1;
+    if (u < 0) u = 0; else if (u > 1) u = 1;
+    if (this.snap[newer]) u = 0;   // 순간이동 — 이전 자리에 머물다 다음 장에서 옮긴다
+    o.x = this.x[older] + (this.x[newer] - this.x[older]) * u;
+    o.y = this.y[older] + (this.y[newer] - this.y[older]) * u;
+    o.z = this.z[older] + (this.z[newer] - this.z[older]) * u;
+    o.yaw = this.yaw[older] + (this.yaw[newer] - this.yaw[older]) * u;
+    o.snap = false;
+    return o;
+  };
 
   // ------------------------------------------------------------ 마을 짓기
   try {
@@ -131,7 +209,10 @@
     camGoal: null,
     night: false,
     lastOverlay: 0,
+    vnow: 0,
     ready: false,
+    listening: false,
+    glanceUntil: 0,
     parked: []
   };
 
@@ -180,18 +261,27 @@
   }
 
   function panCamera(dx, dy) {
-    // 화면에서 손가락이 흐른 방향으로 지도가 따라온다(1:1 감각).
+    // 지도 앱과 같은 1:1 감각 — 손가락이 흐른 방향·거리만큼 마을이 따라온다.
+    //  화면 1px 이 마을 몇 단위인지: 2·tan(fov/2)·dist / 화면높이 (원근 그대로)
+    //  땅을 비스듬히 내려다보므로 세로는 1/sin(고도) 만큼 더 늘인다.
     var c = app.cam;
-    var scale = c.dist * 0.0022;
+    var hPx = Math.max(1, window.innerHeight);
+    var k = 2 * Math.tan((camera.fov * D2R) / 2) * c.dist / hPx;
+    var kd = k / Math.max(0.30, Math.sin(c.el));
+    // 화면 오른쪽 = (cos az, -sin az) · 화면 안쪽(멀어지는 쪽) = (sin az, cos az)
     var rightX = Math.cos(c.az), rightZ = -Math.sin(c.az);
-    var fwdX = Math.sin(c.az), fwdZ = Math.cos(c.az);
+    var inX = Math.sin(c.az), inZ = Math.cos(c.az);
+    // (sin az, cos az) 는 시점에서 **카메라 쪽**으로 향하는 벡터다. 손가락을 아래로 밀면(dy>0)
+    // 마을이 아래로 흐르도록 시점을 카메라 반대쪽(멀어지는 쪽)으로 옮긴다.
     if (app.interior >= 0) {
-      c.tx += dx * scale;
-      c.tz += dy * scale;
+      c.tx -= rightX * dx * k + inX * dy * kd;
+      c.tz -= rightZ * dx * k + inZ * dy * kd;
       return;
     }
-    c.tx -= (rightX * dx + fwdX * dy) * scale;
-    c.tz -= (rightZ * dx + fwdZ * dy) * scale;
+    c.tx -= rightX * dx * k + inX * dy * kd;
+    c.tz -= rightZ * dx * k + inZ * dy * kd;
+    c.tx = clamp(c.tx, -150, 140);
+    c.tz = clamp(c.tz, -120, 120);
   }
 
   // ------------------------------------------------------------ 로봇
@@ -230,33 +320,28 @@
   }
 
   function makeRobot(p, i) {
-    var col = hexColor(p.color || [200, 200, 200]);
-    var g = MV.makeRobot({ x: p.x, z: p.z, face: 0, color: col, led: hexColor(p.state ? p.state.color : p.color) });
-    if (!g) return null;
-    var parts = g.userData.parts || {};
-    g.userData.armsBase = parts.arms ? parts.arms.map(function (a) { return a.rotation.z; }) : [];
-    var icon = emotionIcon(p.state ? p.state.emotionKey : 'calm', (p.state ? hexColor(p.state.color) : col));
+    // 클로드판 로봇 리그(robot.js) 그대로 — 트레드·집게 팔·쌍안경 헤드·가슴 도트 LED·이름표.
+    if (!window.PetRig) return null;
+    var r = new PetRig.Robot(p, MV.root);
+    if (!r || !r.group) return null;
+    r.group.userData.petIndex = i;
+    r.group.traverse(function (o) { o.userData.petIndex = i; });
+    r.pet = p;
+    r.track = new Track();
+    // 머리 위 이모지 표정 — 이름표 오른쪽 위에 둥실 (v3 방식 그대로)
+    var icon = emotionIcon(p.state ? p.state.emotionKey : 'calm', (p.state ? hexColor(p.state.color) : hexColor(p.color)));
     var holder = new T.Group();
-    holder.position.set(0, 1.42, 0);
+    holder.position.set(0.40, 1.95, 0);
     holder.add(icon);
-    g.add(holder);
-    // 탭하기 쉽게 — 눈에 보이지 않는 넉넉한 집기 상자.
-    var pick = new T.Mesh(new T.SphereGeometry(0.72, 8, 6),
-      new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
-    pick.position.set(0, 0.55, 0);
-    g.add(pick);
-    var r = {
-      group: g, parts: parts, icon: icon, iconHolder: holder,
-      target: new T.Vector3(p.x, 0, p.z), yaw: p.yaw || 0,
-      hop: 0, wave: 0, nod: 0, tilt: 0, spinWheel: 0, seated: false, lastState: -1,
-      hideAtHome: false, iconOn: 1
-    };
+    r.group.add(holder);
+    r.icon = icon;
+    r.iconHolder = holder;
     app.robots[i] = r;
     return r;
   }
 
   function rebuildRobots() {
-    app.robots.forEach(function (r) { if (r && r.group) scene.remove(r.group); });
+    app.robots.forEach(function (r) { if (r && r.group) MV.root.remove(r.group); });
     app.robots = [];
     app.pets.forEach(function (p, i) { makeRobot(p, i); });
   }
@@ -296,12 +381,14 @@
       });
     }
     // 서킷 위 자동차 2대 — 트랙을 천천히 돈다.
+    // 규약: MV.makeCar 차체는 **+x 가 정면**이다(로봇은 +z 정면). 그래서 요 = atan2(-dz, dx).
+    // r = atan2(-dz, dx) 로 두면 차체 +x 가 (cos r, -sin r) = 진행 방향 (dx, dz) 을 그대로 본다.
     app.parked.forEach(function (car, k) {
       var p = (c * 0.012 + k * 0.5) % 1;
       var q = circuitPoint(p);
       var d = circuitDir(p);
       car.position.set(q[0], 0, q[1]);
-      car.rotation.y = Math.atan2(d[0], d[1]);
+      car.rotation.y = Math.atan2(-d[1], d[0]);
     });
   }
 
@@ -383,6 +470,7 @@
     app.selected = w.selected | 0;
     app.pets = w.pets || [];
     if (app.robots.length !== app.pets.length) rebuildRobots();
+    var nowSec = (app.vnow || performance.now()) / 1000;
     app.pets.forEach(function (p, i) {
       var r = app.robots[i];
       if (!r) { r = makeRobot(p, i); if (!r) return; }
@@ -393,16 +481,10 @@
         r.iconHolder.remove(r.icon);
         r.icon = emotionIcon(p.state.emotionKey, hexColor(p.state.color || p.color));
         r.iconHolder.add(r.icon);
-        // 몸짓 — 감정이 바뀔 때 한 번
-        var e = p.state.emotionKey;
-        if (e === 'joy' || e === 'excited' || e === 'cheer') { r.hop = 1.0; r.wave = 1.0; }
-        else if (e === 'proud' || e === 'grateful') { r.nod = 1.0; }
-        else if (e === 'curious' || e === 'bewildered') { r.tilt = 1.0; }
-        else if (e === 'sleepy' || e === 'languid') { r.tilt = 0.8; }
       }
-      if (r.parts && r.parts.led && r.parts.led.material && p.state) {
-        r.parts.led.material.emissive.setHex(hexColor(p.state.color || p.color));
-      }
+      r.apply(p, true);
+      // 보간용 표본 — 0.5초마다 오는 스냅샷 두 장 사이를 이어 그린다.
+      if (r.track) r.track.push(nowSec, p.x || 0, Math.max(0, p.y || 0), p.z || 0, p.yaw || 0);
     });
     // 밤낮
     var hour = w.time ? w.time.hour : 12;
@@ -656,121 +738,87 @@
     return null;
   }
 
-  // 경기 중인 두 로봇의 자리 — 타원 트랙(맨몸)·그랑프리 서킷(자동차)
-  function racePose(id) {
-    var r = app.world && app.world.race;
-    if (!r || r.phase === 'idle' || r.phase === 'call') return null;
-    var slot = -1;
-    if (id === r.aId) slot = 0;
-    else if (id === r.bId) slot = 1;
-    if (slot < 0) return null;
-    var prog = slot === 0 ? (r.progressA || 0) : (r.progressB || 0);
-    var laps = Math.max(1, r.laps || 1);
-    var p = clamp(prog / laps, 0, 1);
-    if (r.kind === 'car') {
-      var q = circuitPoint(p);
-      var d = circuitDir(p);
-      var lane = slot === 0 ? 1 : -1;
-      return { x: q[0] + d[1] * 1.25 * lane, z: q[1] - d[0] * 1.25 * lane, yaw: Math.atan2(d[0], d[1]) };
-    }
-    var lane2 = slot === 0 ? 0.45 : -0.45;
-    var a = p * Math.PI * 2;
-    var x = -33 + Math.cos(a) * (11 + lane2);
-    var z = Math.sin(a) * (19 + lane2);
-    return { x: x, z: z, yaw: Math.atan2(-Math.sin(a) * 11, Math.cos(a) * 19) };
-  }
+  // 경기 중 두 로봇의 자리 — 이제 엔진(world.rs)이 pos·yaw 를 직접 밀어 준다(보간이 그대로 먹는다).
 
-  function animatePets(dt) {
+  var tmpTalk = null;
+  function animatePets(dt, nowMs) {
+    var rt = nowMs / 1000 - LAG;
+    var talks = (app.world && app.world.talk) || [];
+    var looks = app.listening || nowMs < app.glanceUntil;
     app.pets.forEach(function (p, i) {
       var r = app.robots[i];
       if (!r) return;
       var g = r.group;
-      // 1인칭이면 그 로봇 몸은 감춘다.
-      g.visible = !(app.eye === i);
-      var seat = p.ride ? seatFor(p, r) : null;
-      var racing = (!seat && app.interior < 0) ? racePose(p.id) : null;
       var inRoom = null;
       if (app.interior >= 0 && app.interiorSeats) {
         for (var k = 0; k < app.interiorSeats.length; k++) {
-          if (app.interiorSeats[k].pet === i) inRoom = app.interiorSeats[k];
+          if (app.interiorSeats[k].pet === i) { inRoom = app.interiorSeats[k]; break; }
         }
       }
-      if (racing) {
-        g.visible = (app.eye !== i);
-        g.position.set(racing.x, 0, racing.z);
-        g.rotation.y = racing.yaw;
-        g.scale.setScalar(1.0);
-        r.target.set(racing.x, 0, racing.z);
+      var seat = (app.interior < 0 && !p.atHome && p.ride) ? seatFor(p, r) : null;
+      var visible = app.eye !== i;
+      var hidden = false;
+
+      if (app.interior >= 0) {
+        if (inRoom) {
+          var base = interiorOrigin(app.interiorBuilding);
+          r.driven = false;
+          g.position.set(base.x + inRoom.x, base.y + 0.13, base.z + inRoom.z);
+          r.cur.x = g.position.x; r.cur.y = g.position.y; r.cur.z = g.position.z;
+          r.target.x = r.cur.x; r.target.y = r.cur.y; r.target.z = r.cur.z;
+          r.targetFace = Math.atan2(base.x - g.position.x, base.z - g.position.z);
+          r.face = r.targetFace;
+          r.seated = true;
+        } else {
+          hidden = true;
+        }
       } else if (seat) {
+        // 놀이기구 — 기구 메시가 계산한 자리에 그대로 앉힌다(바퀴·관람차 회전과 어긋나지 않게).
+        r.driven = false;
         r.seated = true;
-        g.visible = (app.eye !== i);
-        g.position.set(seat.pos.x, seat.pos.y, seat.pos.z);
-        g.rotation.y = seat.yaw;
+        r.cur.x = seat.pos.x; r.cur.y = seat.pos.y; r.cur.z = seat.pos.z;
+        r.target.x = r.cur.x; r.target.y = r.cur.y; r.target.z = r.cur.z;
+        r.targetFace = Math.PI - seat.yaw;
         g.scale.setScalar(0.86);
-        r.target.set(seat.pos.x, seat.pos.y, seat.pos.z);
-      } else if (inRoom) {
-        g.visible = (app.eye !== i);
-        var base = interiorOrigin(app.interiorBuilding);
-        g.position.set(base.x + inRoom.x, base.y + 0.13, base.z + inRoom.z);
-        g.rotation.y = Math.atan2(base.x - g.position.x, base.z - g.position.z);
-        g.scale.setScalar(1.0);
-        r.seated = false;
-        r.target.copy(g.position);
+      } else if (p.atHome) {
+        // 집에 들어가 쉬는 로봇 — 마을에서는 보이지 않는다(집 안은 따로 그린다).
+        hidden = true;
       } else {
-        // 집에 들어가 쉬는 로봇은 마을에서 보이지 않는다.
-        var hide = p.atHome;
         r.seated = false;
-        if (hide) {
-          g.visible = false;
-          if (p.homeX !== undefined) r.target.set(p.homeX, 0, p.homeZ);
-        } else if (app.interior < 0) {
-          r.target.set(p.x, Math.max(0, p.y || 0), p.z);
+        var s = r.track.at(rt);
+        if (!s.empty) {
+          r.driven = true;
+          r.follow(s.x, s.y, s.z);
+          r.targetFace = Math.PI - s.yaw;
+          if (s.snap) r.face = r.targetFace;
+        } else {
+          r.driven = true;
         }
-        if (!hide) {
-          g.scale.setScalar(1.0);
-          var speed = Math.hypot(r.target.x - g.position.x, r.target.z - g.position.z) / Math.max(dt, 0.001);
-          g.position.x = approach(g.position.x, r.target.x, 9, dt);
-          g.position.z = approach(g.position.z, r.target.z, 9, dt);
-          g.position.y = approach(g.position.y, r.target.y, 9, dt);
-          var want = p.yaw || 0;
-          g.rotation.y += wrapPi(want - g.rotation.y) * (1 - Math.exp(-8 * dt));
-          // 바퀴·걸음
-          if (r.parts && r.parts.wheels) {
-            var roll = speed * dt * 2.2;
-            r.parts.wheels.forEach(function (w) { w.rotation.y += roll; });
-          }
-          r.walk = clamp(speed * 0.5, 0, 1);
+        if (g.scale.x !== 1) g.scale.setScalar(1);
+      }
+      if (hidden || !visible) {
+        g.visible = false;
+      } else {
+        g.visible = true;
+      }
+      // 대화 중이면 상대를 마주 본다(엔진도 고정하지만, 걸어오는 사이에도 시선이 먼저 간다).
+      var talk = null, other = null;
+      for (var t = 0; t < talks.length; t++) {
+        var ex = talks[t];
+        if (ex.fromId === p.id || ex.toId === p.id) {
+          talk = ex;
+          var o = app.robots[ex.fromId === p.id ? ex.toId : ex.fromId];
+          if (o) other = { x: o.group.position.x, z: o.group.position.z };
+          break;
         }
       }
-      // 몸짓·숨쉬기
-      var bob = r.parts && r.parts.bob;
-      if (bob) {
-        r.hop = Math.max(0, r.hop - dt * 2.6);
-        r.wave = Math.max(0, r.wave - dt * 1.4);
-        r.nod = Math.max(0, r.nod - dt * 1.8);
-        r.tilt = Math.max(0, r.tilt - dt * 1.4);
-        var hopY = Math.abs(Math.sin((1 - r.hop) * Math.PI)) * 0.34 * r.hop;
-        var breathe = Math.sin(app.clock * 2.2 + i) * 0.012;
-        bob.position.y = breathe + hopY + (r.walk ? Math.abs(Math.sin(app.clock * 9 + i)) * 0.03 : 0);
-        if (r.parts.arms) {
-          r.parts.arms.forEach(function (arm, k) {
-            var base = (r.group.userData.armsBase || [])[k] || 0;
-            arm.rotation.z = base + (k === 0 ? -1 : 1) * (r.wave * 0.9 + Math.sin(app.clock * 7) * 0.06 * r.walk);
-          });
-        }
-        if (r.parts.head) {
-          r.parts.head.rotation.x = r.nod * Math.sin(app.clock * 9) * 0.25;
-          r.parts.head.rotation.z = r.tilt * 0.28;
-        }
-      }
-      // 감정 아이콘 — 가끔 보이고 위아래로 떠 있다.
-      if (r.iconHolder) {
-        var show = !p.atHome && app.interior < 0 && !p.ride;
-        r.iconHolder.visible = show;
-        if (show) {
-          r.iconHolder.position.y = 1.44 + Math.sin(app.clock * 2.4 + i * 1.3) * 0.04;
-          r.iconHolder.rotation.y = -g.rotation.y + app.cam.az * 0.0;
-        }
+      r.update(dt, nowMs, i === app.selected, talk, other, looks);
+      // 이름표·이모지는 로봇이 설 때만, 화면을 향하게
+      var showLabel = !hidden && visible && app.interior < 0 && !p.ride;
+      r.label.visible = showLabel;
+      r.iconHolder.visible = showLabel;
+      if (showLabel) {
+        r.iconHolder.position.y = 1.95 + Math.sin(nowMs * 0.0024 + i * 1.3) * 0.045;
       }
     });
   }
@@ -812,12 +860,12 @@
       }
       var da = wrapPi(a - touch.ang);
       if (Math.abs(da) > 0.004 && Math.abs(da) < 0.6 && app.eye < 0) {
-        app.cam.az -= da;
+        app.cam.az += da;
       }
       if (Math.abs(mx - touch.mx) > 0.5 || Math.abs(my - touch.my) > 0.5) {
         if (app.eye >= 0) {
           app.eyeLookYaw -= (mx - touch.mx) * 0.005;
-          app.eyePitch = clamp(app.eyePitch - (my - touch.my) * 0.004, -0.9, 0.7);
+          app.eyePitch = clamp(app.eyePitch + (my - touch.my) * 0.004, -0.9, 0.7);
         } else {
           panCamera(mx - touch.mx, my - touch.my);
         }
@@ -832,10 +880,10 @@
     if (Math.abs(t.clientX - touch.startX) > 8 || Math.abs(t.clientY - touch.startY) > 8) touch.moved = true;
     if (app.eye >= 0) {
       app.eyeLookYaw -= dx * 0.005;
-      app.eyePitch = clamp(app.eyePitch - dy * 0.004, -0.9, 0.7);
+      app.eyePitch = clamp(app.eyePitch + dy * 0.004, -0.9, 0.7);
     } else {
       app.cam.az -= dx * 0.006;
-      app.cam.el = clamp(app.cam.el + dy * 0.004, 0.12, 1.42);
+      app.cam.el = clamp(app.cam.el - dy * 0.004, 0.12, 1.42);
     }
   }, { passive: false });
   canvas.addEventListener('touchend', function (e) {
@@ -856,8 +904,8 @@
     var dx = e.clientX - mouse.x, dy = e.clientY - mouse.y;
     mouse.x = e.clientX; mouse.y = e.clientY;
     if (Math.abs(e.clientX - mouse.sx) > 6 || Math.abs(e.clientY - mouse.sy) > 6) mouse.moved = true;
-    if (app.eye >= 0) { app.eyeLookYaw -= dx * 0.005; app.eyePitch = clamp(app.eyePitch - dy * 0.004, -0.9, 0.7); }
-    else { app.cam.az -= dx * 0.006; app.cam.el = clamp(app.cam.el + dy * 0.004, 0.12, 1.42); }
+    if (app.eye >= 0) { app.eyeLookYaw -= dx * 0.005; app.eyePitch = clamp(app.eyePitch + dy * 0.004, -0.9, 0.7); }
+    else { app.cam.az -= dx * 0.006; app.cam.el = clamp(app.cam.el - dy * 0.004, 0.12, 1.42); }
   });
   canvas.addEventListener('mouseup', function (e) {
     if (mouse.down && !mouse.moved && Date.now() - mouse.at < 340) tapAt(mouse.sx, mouse.sy);
@@ -911,7 +959,7 @@
     } else if (p && p.atHome) {
       return null;
     }
-    tmpV.set(r.group.position.x, r.group.position.y + 1.18, r.group.position.z);
+    tmpV.set(r.group.position.x, r.group.position.y + 2.02, r.group.position.z);
     tmpV.project(camera);
     if (tmpV.z < -1 || tmpV.z > 1) return null;
     var rect = canvas.getBoundingClientRect();
@@ -937,10 +985,11 @@
   function frame(now) {
     var dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
     last = now;
+    app.vnow = now;
     app.clock += dt;
     try {
       animateRides(dt);
-      animatePets(dt);
+      animatePets(dt, now);
       animateTalks();
       updateCamera(dt);
       if (now - app.lastOverlay > 90) { app.lastOverlay = now; postOverlay(); }
@@ -953,6 +1002,13 @@
 
   // ------------------------------------------------------------ Java → JS
   window.PetApp = {
+    /** Java 가 처음 한 번 넘기는 장면 정보 — 가슴 LED 프레임 표를 받아 둔다. */
+    chest: function (json) {
+      try {
+        var sc = JSON.parse(json);
+        if (sc && sc.chest) window.__CHEST__ = sc.chest;
+      } catch (e) {}
+    },
     push: function (json) {
       try {
         var w = JSON.parse(json);
@@ -995,6 +1051,100 @@
   window.__screen = function (i) {
     var q = headPoint(app.pets[i], i);
     return q ? [q[0] / (window.devicePixelRatio || 1), q[1] / (window.devicePixelRatio || 1)] : null;
+  };
+
+  // 디버그(헤드리스 검사용) — 로봇 한 마리를 코앞에서 본다.
+  window.__focus = function (i, dist, az) {
+    var r = app.robots[i | 0];
+    if (!r) return null;
+    app.eye = -1;
+    app.cam.tx = r.group.position.x;
+    app.cam.tz = r.group.position.z;
+    app.cam.dist = dist || 4.0;
+    app.cam.az = (az === undefined ? -0.3 : az);
+    app.cam.el = 0.35;
+    return [r.group.position.x, r.group.position.y, r.group.position.z];
+  };
+  window.__rigs = function () {
+    return app.robots.map(function (r) {
+      return r ? { pos: r.group.position.toArray(), face: r.face, vis: r.group.visible,
+        label: r.label ? r.label.visible : null, name: r.data && r.data.name } : null;
+    });
+  };
+
+  // 디버그(헤드리스 검사용) — 측정 도구가 마을·로봇·차를 직접 본다.
+  window.__step = function (dtMs) {
+    // 렌더 없이 한 프레임 진행 — 헤드리스에서 60fps 등가 측정을 하기 위한 것(앱 동작에는 쓰지 않는다).
+    if (!app.vnow) app.vnow = performance.now();
+    app.vnow += dtMs;
+    var dt = dtMs / 1000;
+    app.clock += dt;
+    animateRides(dt);
+    animatePets(dt, app.vnow);
+    animateTalks();
+    return app.robots.map(function (r) {
+      return r ? { x: r.group.position.x, z: r.group.position.z, face: r.face, vis: r.group.visible } : null;
+    });
+  };
+
+  window.__debug = {
+    buildings: BUILDINGS,
+    world: function () { return app.world; },
+    rigs: function () {
+      return app.robots.map(function (r) {
+        return r ? { x: r.group.position.x, y: r.group.position.y, z: r.group.position.z,
+          face: r.face, vis: r.group.visible, name: r.data && r.data.name,
+          home: !!(r.data && r.data.atHome), ride: r.data && r.data.ride } : null;
+      });
+    },
+    cam: function () { return { tx: app.cam.tx, tz: app.cam.tz, az: app.cam.az, el: app.cam.el, dist: app.cam.dist }; },
+    parked: function () {
+      return app.parked.map(function (c) {
+        var v = new T.Vector3(1, 0, 0).applyQuaternion(c.quaternion);
+        return { x: c.position.x, z: c.position.z, fx: v.x, fz: v.z, ry: c.rotation.y };
+      });
+    },
+    project: function (x, y, z) {
+      var v = new T.Vector3(x, y, z).project(camera);
+      return [(v.x * 0.5 + 0.5) * canvas.clientWidth, (-v.y * 0.5 + 0.5) * canvas.clientHeight];
+    },
+    carCheck: function (clock) {
+      // 서킷 위 차체(+x 정면)와 길의 진행 방향이 이루는 각 — 차가 옆으로 가면 90° 가 된다.
+      app.clock = clock;
+      animateRides(0.016);
+      var out = [];
+      var n = CIRCUIT_PTS.length;
+      app.parked.forEach(function (c) {
+        var best = 0, bd = 1e9;
+        for (var i = 0; i < n; i++) {
+          var ddx = CIRCUIT_PTS[i][0] - c.position.x, ddz = CIRCUIT_PTS[i][1] - c.position.z;
+          var d = ddx * ddx + ddz * ddz;
+          if (d < bd) { bd = d; best = i; }
+        }
+        var a = CIRCUIT_PTS[(best - 2 + n) % n], b = CIRCUIT_PTS[(best + 2) % n];
+        var tx = b[0] - a[0], tz = b[1] - a[1];
+        var L = Math.hypot(tx, tz) || 1;
+        tx /= L; tz /= L;
+        var v = new T.Vector3(1, 0, 0).applyQuaternion(c.quaternion);
+        var dot = v.x * tx + v.z * tz;
+        out.push({ x: +c.position.x.toFixed(2), z: +c.position.z.toFixed(2),
+          errDeg: +(Math.acos(clamp(dot, -1, 1)) * 180 / Math.PI).toFixed(2) });
+      });
+      return out;
+    },
+    setCam: function (o) {
+      if (o.tx !== undefined) app.cam.tx = o.tx;
+      if (o.tz !== undefined) app.cam.tz = o.tz;
+      if (o.dist !== undefined) app.cam.dist = o.dist;
+      if (o.el !== undefined) app.cam.el = o.el;
+      if (o.az !== undefined) app.cam.az = o.az;
+      app.eye = -1; app.interior = -1;
+      updateCamera(0.016);
+      return app.cam;
+    },
+    pan: function (dx, dy) { panCamera(dx, dy); updateCamera(0.016); },
+    twist: function (da) { app.cam.az += da; updateCamera(0.016); },
+    pinch: function (scale) { app.cam.dist = clamp(app.cam.dist / scale, 2.0, 260); updateCamera(0.016); }
   };
 
   // 디버그(헤드리스 검사용) — 앱 동작에는 쓰지 않는다.

@@ -47,6 +47,9 @@ public final class NativePet {
 
     public static native String nativeStates();
 
+    /** 마을 배치 + 가슴 LED 120상태 프레임 표(화면이 처음 한 번 받는다). */
+    public static native String nativeScene();
+
     public static native String nativeNames();
 
     public static native String nativeStats(long handle);
