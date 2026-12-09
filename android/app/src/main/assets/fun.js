@@ -273,6 +273,14 @@
       });
     });
     MV.box(g, 1.4, 0.5, 8.6, null, 0, 0.24, 0, { material: MV.mat(0xbfc7cc, { rough: 0.9 }) });
+    // 보조 기둥·가새 — 원경에서 성기지 않게
+    [-1, 1].forEach(function (sx) {
+      [-4.0, -1.4, 1.4, 4.0].forEach(function (z) {
+        beam(g, [sx * 2.6, 0.2, z], [sx * 0.9, FERRIS.hub * 0.55, z * 0.5], 0.07, 0xe4e8ec, { material: steel, seg: 5 });
+      });
+      beam(g, [sx * 2.6, 0.4, -4.0], [sx * 2.6, 0.4, 4.0], 0.06, 0xdfe4e8, { seg: 5, shadow: false });
+      beam(g, [sx * 2.2, FERRIS.hub * 0.75, -2.2], [sx * 2.2, FERRIS.hub * 0.75, 2.2], 0.05, 0xdfe4e8, { seg: 5, shadow: false });
+    });
     // 바퀴 테 2개 (양쪽) — 회전하는 wheel 그룹에 담는다(앱이 돌린다).
     var wheel = MV.group(g, 0, FERRIS.hub, 0, 0);
     [-0.75, 0.75].forEach(function (dz) {
@@ -285,6 +293,7 @@
       wheel.add(rim2);
     });
     MV.cyl(g, 0.55, 0.55, 1.9, null, 0, FERRIS.hub, 0, { material: steel, seg: 14, rx: Math.PI / 2 });
+    var cabs = [];
     for (var i = 0; i < FERRIS.cabins; i++) {
       var a = i / FERRIS.cabins * Math.PI * 2;
       var px = Math.cos(a) * FERRIS.r, py = FERRIS.hub + Math.sin(a) * FERRIS.r;
@@ -292,6 +301,7 @@
         var spoke = beam(wheel, [0, 0, dz * 0.35], [px, py - FERRIS.hub, dz], 0.07, 0xe4e8ec, { material: steel, seg: 6 });
       });
       var cab = MV.group(wheel, px, py - FERRIS.hub, 0, 0);
+      cabs.push(cab);
       MV.cyl(cab, 0.035, 0.035, 0.6, 0x8d949b, 0, -0.32, 0, { seg: 6 });
       var col = [0xff8f7a, 0xffd166, 0x8fd6b4, 0x9fc2f2, 0xc7a9ef][i % 5];
       MV.rbox(cab, 1.35, 1.15, 1.35, 0.2, null, 0, -1.12, 0, { material: MV.mat(col, { rough: 0.55 }) });
@@ -312,7 +322,7 @@
       MV.cyl(q, 0.06, 0.06, 1.0, 0xf4efe2, 1.4, 0.5, z, { seg: 6 });
     });
     rideSign(FERRIS.cx - 11.0, FERRIS.cz + 2.0, 0.4, '대관람차', 3.2);
-    RIDES.ferris = { wheel: wheel, g: g, hub: FERRIS.hub, r: FERRIS.r, cabins: FERRIS.cabins };
+    RIDES.ferris = { wheel: wheel, g: g, hub: FERRIS.hub, r: FERRIS.r, cabins: FERRIS.cabins, cabs: cabs };
   }
 
   // ---------------------------------------------------------------- 회전목마
@@ -372,8 +382,8 @@
     spine.castShadow = true;
     g.add(spine);
     // 지지 기둥 — 트랙이 높은 곳마다 바닥까지
-    for (var i = 0; i < 40; i++) {
-      var t = i / 40;
+    for (var i = 0; i < 72; i++) {
+      var t = i / 72;
       var p = curve.getPointAt(t);
       if (p.y < 2.2) continue;
       beam(g, [p.x, 0, p.z], [p.x, p.y - 0.5, p.z], 0.09, 0xb2bcc4, { seg: 5, rough: 0.8, shadow: false });
@@ -714,6 +724,25 @@
         MV.sph(g, 0.3, cols[i], Math.cos(a) * 0.32, 2.2 + (i % 2) * 0.3, Math.sin(a) * 0.32, { wseg: 8, hseg: 6 });
       }
     });
+    // 정문 밖 버스 정류장 · 관광 안내
+    (function busStop() {
+      var g = MV.group(MV.root, 14.5, 0, -28.5, 0.2);
+      MV.box(g, 4.2, 0.12, 1.9, null, 0, 0.06, 0, { material: MV.mat(0xd9cdb2, { rough: 0.92 }), shadow: false });
+      [-2.0, 2.0].forEach(function (x) { MV.box(g, 0.12, 2.6, 0.12, null, x, 1.3, -0.8, { material: MV.mat(0x6f7a80, { metal: 0.5, rough: 0.5 }) }); });
+      MV.box(g, 4.6, 0.14, 2.2, null, 0, 2.62, -0.5, { material: MV.mat(0xd35a42, { rough: 0.8 }) });
+      MV.box(g, 4.2, 0.5, 0.1, null, 0, 2.3, 0.4, { material: MV.mat(0xf4efe2, { rough: 0.85 }) });
+      MV.textPlane(g, ['놀이공원 · 버스'], 3.6, 0, 2.3, 0.46, { px: 120, color: '#fff8e8', pad: 0.2, bg: 'rgba(150,70,54,0.9)' });
+      MV.box(g, 2.2, 0.08, 0.42, null, 0, 0.52, -0.55, { material: MV.mat(0xc08a55, { rough: 0.88 }) });
+      MV.box(g, 0.9, 1.6, 0.06, null, 1.4, 1.0, 0.55, { material: MV.mat(0x9fd4e0, { metal: 0.4, rough: 0.2 }) });
+      MV.flatten(g);
+    })();
+    // 중앙 대로변 벤치·화분
+    [[8.5, -46.5], [15.5, -47.5]].forEach(function (p, k) {
+      MV.bench(p[0], p[1], -0.7);
+      MV.cyl(MV.root, 0.26, 0.2, 0.4, 0xb98a62, p[0] + 0.9, 0.2, p[1] + 0.6, { seg: 12, rough: 0.9 });
+      MV.flowers(MV.root, p[0] + 0.9, p[1] + 0.6, 0.26, 6, [0xff9db5, 0xffd166, 0xfff3e2], k + 3);
+    });
+
     // 동쪽·남동쪽 빈 광장에 그늘 벤치와 화단
     [[44.5, -36.6, 0.4], [55.0, -43.5, -1.2], [48.4, -56.4, 2.0], [33.6, -35.2, 0.2]].forEach(function (b, i) {
       MV.bench(b[0], b[1], b[2]);

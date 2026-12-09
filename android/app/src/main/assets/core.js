@@ -1,5 +1,5 @@
 /* 러스트 LLM 펫 — 3D 마을 리빌딩 시안 (Three.js)
- * core.js : 렌더러·하늘·조명·대지·강·산·구름·기본 도구
+ * core.js : 렌더러·하늘·조명·대지·강·산·구름·기본 도구 · v3.2 축척(MV.S)
  */
 (function () {
   'use strict';
@@ -7,15 +7,35 @@
   var MV = window.MV = window.MV || {};
   MV.T = T;
 
+  // ---------------------------------------------------------------- 축척
+  // 마을 전체를 클로드판 축척으로 키운다. 빌더는 모두 **설계 단위**(layout.rs 와 같은 값)로
+  // 쓰고, 이 배율 하나로 화면에 옮긴다. `layout.rs` 의 LAYOUT_SCALE 과 같은 값이어야 하며
+  // `layout::tests::the_js_village_uses_the_same_scale` 이 두 값을 묶어 둔다.
+  MV.S = 1.5;
+  // 배치 검사용 — 심은 소품의 자리를 기록한다(앱 동작에는 쓰지 않는다).
+  MV.propLog = [];
+  MV.logProp = function (kind, x, z, r) { MV.propLog.push([kind, x, z, r || 0.3]); };
+
   // ---------------------------------------------------------------- 도구
   var geoCache = {};
   function key(a) { return a.join('/'); }
 
+  // 같은 색·재질은 한 머티리얼을 같이 쓴다(병합·굽기 전에 같은 것끼리 묶이도록).
+  var matCache = {};
+  function matKey(color, o) {
+    return [color, o.rough, o.metal, o.emissive, o.emissiveIntensity, o.transparent ? 1 : 0,
+      o.opacity, o.flat ? 1 : 0, o.side || 0, o.vertexColors ? 1 : 0].join('|');
+  }
   MV.mat = function (color, o) {
     o = o || {};
     var c = color;
     if (typeof color === 'function') c = color();
-    return new T.MeshStandardMaterial({
+    if (typeof c === 'number') {
+      var k = matKey(c, o);
+      var hit = matCache[k];
+      if (hit) return hit;
+    }
+    var m = new T.MeshStandardMaterial({
       color: c,
       roughness: o.rough !== undefined ? o.rough : 0.85,
       metalness: o.metal !== undefined ? o.metal : 0.03,
@@ -24,8 +44,11 @@
       transparent: !!o.transparent,
       opacity: o.opacity !== undefined ? o.opacity : 1,
       flatShading: !!o.flat,
+      vertexColors: !!o.vertexColors,
       side: o.side || T.FrontSide
     });
+    if (typeof c === 'number') matCache[matKey(c, o)] = m;
+    return m;
   };
   MV.basic = function (color, o) {
     o = o || {};
@@ -147,6 +170,77 @@
     if (ry) g.rotation.y = ry;
     (parent || MV.scene).add(g);
     return g;
+  };
+
+  // ---------------------------------------------------------------- 병합(그리기 호출 줄이기)
+  // 한 그룹(집·가게·소품 묶음) 안의 **불투명 기본 재질** 조각들을 정점 색으로 구워
+  // 하나의 메시로 합친다. 유리·금속·발광·투명·글자판은 그대로 둔다(빛･반짝임 유지).
+  // 합친 뒤에도 모양·색은 같고, 그리기 호출만 줄어든다.
+  MV.flatten = function (group, opt) {
+    opt = opt || {};
+    if (!group) return 0;
+    group.updateMatrixWorld(true);
+    var inv = new T.Matrix4().copy(group.matrixWorld).invert();
+    var meshes = [];
+    group.traverse(function (m) {
+      if (m === group || !m.isMesh || m.isInstancedMesh) return;
+      var mt = m.material;
+      if (!mt || !mt.isMeshStandardMaterial || mt.map || mt.transparent) return;
+      if (mt.emissive && mt.emissive.getHex() !== 0) return;
+      if (mt.metalness >= 0.25) return;
+      if (mt.vertexColors) return;
+      if (m.children.length) return;
+      if (m.userData.noMerge) return;
+      meshes.push(m);
+    });
+    if (meshes.length < 2) return 0;
+    var buckets = {};
+    meshes.forEach(function (m) {
+      var k = (m.castShadow ? 1 : 0) + '|' + (m.receiveShadow ? 1 : 0);
+      (buckets[k] = buckets[k] || []).push(m);
+    });
+    var made = 0;
+    Object.keys(buckets).forEach(function (k) {
+      var list = buckets[k];
+      if (list.length < 2) return;
+      var pos = [], nor = [], uv = [], col = [];
+      var mm = new T.Matrix4();
+      var nm = new T.Matrix3();
+      var v = new T.Vector3();
+      list.forEach(function (m) {
+        var g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        mm.multiplyMatrices(inv, m.matrixWorld);
+        nm.getNormalMatrix(mm);
+        g.applyMatrix4(mm);
+        var p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+        var c = m.material.color;
+        for (var i = 0; i < p.count; i++) {
+          pos.push(p.getX(i), p.getY(i), p.getZ(i));
+          if (n) nor.push(n.getX(i), n.getY(i), n.getZ(i));
+          else nor.push(0, 1, 0);
+          if (u) uv.push(u.getX(i), u.getY(i));
+          else uv.push(0, 0);
+          col.push(c.r, c.g, c.b);
+        }
+        g.dispose();
+      });
+      if (!pos.length) return;
+      var geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
+      geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+      geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
+      geo.computeBoundingSphere();
+      var flat = MV.mat(0xffffff, { vertexColors: true, rough: opt.rough !== undefined ? opt.rough : 0.88, metal: 0.02 });
+      var merged = new T.Mesh(geo, flat);
+      var parts = k.split('|');
+      merged.castShadow = parts[0] === '1';
+      merged.receiveShadow = parts[1] === '1';
+      group.add(merged);
+      list.forEach(function (m) { if (m.parent) m.parent.remove(m); });
+      made++;
+    });
+    return made;
   };
 
   // ---------------------------------------------------------------- 글자 텍스처
@@ -317,13 +411,22 @@
     var scene = new T.Scene();
     MV.scene = scene;
     scene.background = new T.Color(0xdcecf6);
-    scene.fog = new T.Fog(0xd8e7ef, 260, 1100);
+    scene.fog = new T.Fog(0xd8e7ef, 400, 1700);
 
     var camera = new T.PerspectiveCamera(34, 1.6, 1, 3000);
     MV.camera = camera;
 
+    // 마을은 설계 단위 그대로 짓고 이 그룹 하나로 클로드 축척(×1.5)에 맞춰 그린다.
     MV.root = new T.Group();
+    MV.root.scale.setScalar(MV.S);
     scene.add(MV.root);
+    // 로봇은 모델 크기를 그대로 두어야 해서 배율 없는 그룹에 따로 산다.
+    MV.actors = new T.Group();
+    scene.add(MV.actors);
+    // 먼 들판·강·다리도 같은 배율로(아니면 마을 안으로 들어온다).
+    MV.far = new T.Group();
+    MV.far.scale.setScalar(MV.S);
+    scene.add(MV.far);
 
     // ---- 하늘 그라디언트
     (function sky() {
@@ -351,21 +454,20 @@
     scene.add(hemi);
     MV.hemi = hemi;
     MV.fill = null;
-    var key = new T.DirectionalLight(0xfff4dc, 0.88);
-    key.position.set(-150, 190, 150);
+    var key = new T.DirectionalLight(0xfff6e2, 0.92);
+    key.position.set(-225, 285, 225);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.left = -150;
-    key.shadow.camera.right = 150;
-    key.shadow.camera.top = 150;
-    key.shadow.camera.bottom = -150;
-    key.shadow.camera.far = 620;
-    key.shadow.camera.near = 20;
-    key.shadow.camera.far = 760;
+    key.shadow.camera.left = -230;
+    key.shadow.camera.right = 230;
+    key.shadow.camera.top = 230;
+    key.shadow.camera.bottom = -230;
+    key.shadow.camera.near = 30;
+    key.shadow.camera.far = 1150;
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 0.03;
     key.shadow.radius = 2.0;
-    key.target.position.set(-6, 0, 0);
+    key.target.position.set(-9, 0, 0);
     scene.add(key.target);
     scene.add(key);
     MV.sun = key;
@@ -444,7 +546,7 @@
     var G = GROUND;
     // 바깥 들판
     var outer = new T.Mesh(new T.PlaneGeometry(5200, 5200),
-      MV.mat(0xa6cb83, { rough: 1 }));
+      MV.mat(0x9cc97a, { rough: 1 }));
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -0.06;
     outer.receiveShadow = true;
@@ -465,6 +567,28 @@
     plate.position.y = 0.01;
     plate.receiveShadow = true;
     MV.root.add(plate);
+
+    // 잔디 얼룩 — 큰 판 위에 옅은 초록·노란 반점을 흩어 자연스럽게
+    (function patches() {
+      var seed = 5;
+      function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+      var light = [], dark = [], dry = [];
+      for (var i = 0; i < 120; i++) {
+        var x = G.X0 + rnd() * (G.X1 - G.X0);
+        var z = -G.Z + rnd() * (G.Z * 2);
+        var r = 2.5 + rnd() * 6.5;
+        var item = { x: x, y: 0.014, z: z, rx: -Math.PI / 2, ry: rnd() * 3, sx: 1, sy: 1 };
+        item.sx = 0.75 + rnd() * 0.6;
+        var t = rnd();
+        if (t < 0.36) light.push(item);
+        else if (t < 0.72) dark.push(item);
+        else dry.push(item);
+      }
+      var plane = new T.CircleGeometry(1, 18);
+      MV.inst(MV.root, plane, MV.mat(0xb2d98a, { rough: 1 }), light, { shadow: false });
+      MV.inst(MV.root, plane, MV.mat(0x83bd63, { rough: 1 }), dark, { shadow: false });
+      MV.inst(MV.root, plane, MV.mat(0xc3d194, { rough: 1 }), dry, { shadow: false });
+    })();
 
     // 공원 잔디(조금 더 진한 초록)
     var lawn = new T.Mesh(new T.CircleGeometry(5.4, 72), MV.mat(0x8cc96e, { rough: 0.98 }));
@@ -549,7 +673,7 @@
     var m2 = new T.Mesh(new T.IcosahedronGeometry(0.7, 0), leaf);
     m2.position.set(0.6, 0.95, 0.3);
     g.add(m2);
-    MV.scene.add(g);
+    MV.far.add(g);
     return g;
   }
 
@@ -564,7 +688,7 @@
     for (var i = 1; i < riverPts.length - 1; i++) waterLine(riverPts[i], riverPts[i + 1], 22 - i * 1.2);
     // 다리 (마을 북쪽 길)
     (function bridge() {
-      var g = MV.group(MV.scene, 50, 0, -107.5, -0.16);
+      var g = MV.group(MV.far, 50, 0, -107.5, -0.16);
       MV.box(g, 50, 0.5, 5.0, null, 0, 1.4, 0, { material: MV.mat(0xcdbb98, { rough: 0.9 }) });
       for (var k = 0; k < 4; k++) {
         MV.box(g, 0.7, 1.6, 0.7, null, -19 + k * 13, 0.8, 0, { material: MV.mat(0xb8a684, { rough: 0.9 }) });
@@ -574,13 +698,13 @@
       });
     })();
     // 마을 북쪽 길 (대지 → 다리)
-    MV.ribbon(MV.scene, [[50, -60], [50, -88], [50, -104], [48, -140], [40, -200]], 2.2, 0.02, 0xdcc9a6, { rough: 0.96 });
+    MV.ribbon(MV.far, [[50, -60], [50, -88], [50, -104], [48, -140], [40, -200]], 2.2, 0.02, 0xdcc9a6, { rough: 0.96 });
     // 마을 남쪽 길 (서킷 동쪽을 돌아 나간다)
-    MV.ribbon(MV.scene, [[95, 6], [104, 40], [116, 84], [136, 132]], 2.4, 0.02, 0xdcc9a6, { rough: 0.96 });
+    MV.ribbon(MV.far, [[95, 6], [104, 40], [116, 84], [136, 132]], 2.4, 0.02, 0xdcc9a6, { rough: 0.96 });
 
     // 밭 — 이랑 무늬 원판 대신 줄무늬 판
     function farmPlot(cx, cz, w, d, rot, colA, colB) {
-      var g = MV.group(MV.scene, cx, 0, cz, rot);
+      var g = MV.group(MV.far, cx, 0, cz, rot);
       MV.box(g, w, 0.06, d, null, 0, 0.03, 0, { material: MV.mat(colA, { rough: 1 }), shadow: false });
       var n = Math.floor(w / 1.6);
       for (var i = 0; i < n; i++) {
@@ -654,26 +778,79 @@
   }
 
   // ---------------------------------------------------------------- 나무
+  // 종류: round(둥근) · pine(뾰족) · blossom(꽃나무) · autumn(가을색)
   MV.tree = function (x, z, s, o) {
     o = o || {};
+    MV.logProp('tree', x, z, 0.55 * (s || 1));
+    var kind = o.kind || 'round';
     var g = new T.Group();
     g.position.set(x, 0, z);
     g.scale.setScalar(s || 1);
     g.rotation.y = (x * 1.7 + z * 0.9) % 3.14;
-    MV.cyl(g, 0.1, 0.16, 1.0, o.trunk || 0x9a6a45, 0, 0.5, 0, { seg: 8, rough: 0.95 });
-    var leafA = MV.mat(o.leaf || 0x5fae5a, { flat: true, rough: 0.92 });
-    var leafB = MV.mat(o.leaf2 || 0x4f9c4c, { flat: true, rough: 0.92 });
-    var l1 = new T.Mesh(new T.IcosahedronGeometry(0.82, 0), leafA);
-    l1.position.set(0, 1.5, 0); l1.castShadow = true; l1.receiveShadow = true; g.add(l1);
-    var l2 = new T.Mesh(new T.IcosahedronGeometry(0.6, 0), leafB);
-    l2.position.set(0.42, 1.22, 0.18); l2.castShadow = true; g.add(l2);
-    var l3 = new T.Mesh(new T.IcosahedronGeometry(0.55, 0), leafA);
-    l3.position.set(-0.38, 1.25, -0.24); l3.castShadow = true; g.add(l3);
+    var trunkCol = kind === 'blossom' ? 0x9a6a55 : 0x8d6444;
+    MV.cyl(g, 0.13, 0.2, 1.5, o.trunk || trunkCol, 0, 0.75, 0, { seg: 7, rough: 0.95 });
+    // 뿌리 플레어
+    MV.cone(g, 0.34, 0.32, null, 0, 0.14, 0, { material: MV.mat(trunkCol, { rough: 0.95 }), seg: 7 });
+    var leafA, leafB, leafC;
+    if (kind === 'blossom') {
+      leafA = MV.mat(0xf7b6cb, { flat: true, rough: 0.9 });
+      leafB = MV.mat(0xee9dbb, { flat: true, rough: 0.9 });
+      leafC = MV.mat(0xffe0ea, { flat: true, rough: 0.9 });
+    } else if (kind === 'autumn') {
+      leafA = MV.mat(0xe8a33c, { flat: true, rough: 0.92 });
+      leafB = MV.mat(0xd07a34, { flat: true, rough: 0.92 });
+      leafC = MV.mat(0xf2c24e, { flat: true, rough: 0.92 });
+    } else if (kind === 'pine') {
+      leafA = MV.mat(0x3f7f4a, { flat: true, rough: 0.95 });
+      leafB = MV.mat(0x356f42, { flat: true, rough: 0.95 });
+      leafC = MV.mat(0x4a8f52, { flat: true, rough: 0.95 });
+    } else {
+      leafA = MV.mat(o.leaf || 0x5fae5a, { flat: true, rough: 0.92 });
+      leafB = MV.mat(o.leaf2 || 0x4f9c4c, { flat: true, rough: 0.92 });
+      leafC = MV.mat(0x74bd65, { flat: true, rough: 0.92 });
+    }
+    if (kind === 'pine') {
+      var hs = [1.35, 1.1, 0.82];
+      for (var i = 0; i < 3; i++) {
+        var m = new T.Mesh(MV.coneGeo(hs[i], 1.15, 7), i === 1 ? leafB : leafA);
+        m.position.y = 1.5 + i * 0.68;
+        m.castShadow = true; m.receiveShadow = true;
+        g.add(m);
+      }
+      // 남은 눈·열매 같은 포인트
+      var pn = new T.Mesh(MV.coneGeo(0.5, 0.9, 6), leafC);
+      pn.position.y = 3.35;
+      g.add(pn);
+    } else {
+      var big = new T.Mesh(new T.IcosahedronGeometry(0.96, 0), leafA);
+      big.position.set(0, 2.2, 0);
+      big.castShadow = true; big.receiveShadow = true;
+      g.add(big);
+      [[0.66, 1.86, 0.3, 0.68, leafB], [-0.62, 1.9, -0.26, 0.64, leafC],
+        [0.26, 1.66, -0.64, 0.56, leafB], [-0.28, 2.44, 0.54, 0.52, leafC],
+        [0.56, 2.5, -0.34, 0.48, leafA]].forEach(function (p, i2) {
+        var m = new T.Mesh(new T.IcosahedronGeometry(p[3], 0), p[4]);
+        m.position.set(p[0], p[1], p[2]);
+        m.castShadow = true; m.receiveShadow = true;
+        g.add(m);
+      });
+      if (kind === 'blossom') {
+        // 떨어진 꽃잎
+        var petals = [];
+        for (var k = 0; k < 7; k++) {
+          var a = k * 2.4;
+          petals.push({ x: Math.cos(a) * (0.5 + (k % 3) * 0.4), y: 0.03, z: Math.sin(a) * (0.5 + (k % 2) * 0.5), s: 0.8 });
+        }
+        MV.inst(g, MV.sphGeo(0.08, 5, 4), MV.mat(0xfbd0dd, { rough: 0.9 }), petals, { shadow: false });
+      }
+    }
+    MV.flatten(g);
     MV.root.add(g);
     return g;
   };
 
   MV.bench = function (x, z, ry) {
+    MV.logProp('bench', x, z, 0.75);
     var g = MV.group(MV.root, x, 0, z, ry);
     var wood = MV.mat(0xc08a55, { rough: 0.88 });
     var wood2 = MV.mat(0xa97745, { rough: 0.9 });
@@ -689,15 +866,178 @@
 
   MV.lamp = function (x, z, h) {
     h = h || 2.3;
+    MV.logProp('lamp', x, z, 0.22);
     var g = MV.group(MV.root, x, 0, z, 0);
-    var pole = MV.mat(0x6b5a49, { metal: 0.6, rough: 0.45 });
-    MV.cyl(g, 0.06, 0.085, h, null, 0, h / 2, 0, { material: pole, seg: 8 });
-    MV.cyl(g, 0.14, 0.18, 0.1, null, 0, 0.05, 0, { material: pole, seg: 10 });
-    var globe = new T.Mesh(MV.sphGeo(0.21, 12, 10),
-      new T.MeshStandardMaterial({ color: 0xfff6de, emissive: 0xffca6e, emissiveIntensity: 1.1, roughness: 0.35 }));
-    globe.position.y = h + 0.12;
-    g.add(globe);
-    MV.cone(g, 0.22, 0.14, null, 0, h + 0.34, 0, { material: pole });
+    var pole = MV.mat(0x4d4238, { metal: 0.55, rough: 0.5 });
+    // 화강석 기단 → 홈 파인 기둥 → 팔 → 등롱 → 꼭지
+    MV.cyl(g, 0.17, 0.21, 0.16, null, 0, 0.08, 0, { material: MV.mat(0xbdb6a8, { rough: 0.9 }), seg: 10 });
+    MV.cyl(g, 0.055, 0.085, h - 0.1, null, 0, h / 2 + 0.06, 0, { material: pole, seg: 10 });
+    MV.cyl(g, 0.085, 0.075, 0.1, null, 0, 0.36, 0, { material: pole, seg: 10 });
+    MV.cyl(g, 0.075, 0.085, 0.1, null, 0, h - 0.42, 0, { material: pole, seg: 10 });
+    // 등 아래 빛 웅덩이 — 밤에만 보이게 applyTime 이 켠다.
+    var pool = new T.Mesh(new T.CircleGeometry(1.55, 24),
+      new T.MeshBasicMaterial({ color: 0xffd88a, transparent: true, opacity: 0, depthWrite: false }));
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.y = 0.035;
+    pool.renderOrder = 1;
+    g.add(pool);
+    MV.pools = MV.pools || [];
+    MV.pools.push(pool);
+    // 등롱 — 유리 4면 + 쇠 틀
+    var lantern = MV.group(g, 0, h + 0.02, 0, 0);
+    MV.cyl(lantern, 0.19, 0.19, 0.03, null, 0, -0.16, 0, { material: pole, seg: 6 });
+    var bulb = new T.Mesh(MV.sphGeo(0.17, 12, 10),
+      new T.MeshStandardMaterial({ color: 0xfff8e0, emissive: 0xffca6e, emissiveIntensity: 1.3, roughness: 0.3 }));
+    bulb.position.y = 0.03;
+    lantern.add(bulb);
+    var cage = new T.Mesh(MV.cylGeo(0.2, 0.2, 0.36, 4), MV.mat(0x6b5a49, { metal: 0.6, rough: 0.4, transparent: true, opacity: 0.16 }));
+    cage.position.y = 0.03;
+    lantern.add(cage);
+    MV.cone(lantern, 0.27, 0.18, null, 0, 0.27, 0, { material: pole, seg: 4, ry: Math.PI / 4 });
+    MV.sph(lantern, 0.045, null, 0, 0.39, 0, { material: MV.mat(0xffd166, { metal: 0.6, rough: 0.4 }) });
+    MV.lampGlass = MV.lampGlass || [];
+    MV.lampGlass.push(bulb);
     return g;
+  };
+
+  // ---------------------------------------------------------------- 반복 소품(인스턴싱)
+  // 같은 지오메트리·재질의 작은 소품을 InstancedMesh 하나로 묶는다 — 그리기 호출을 아낀다.
+  // items: [{x,y,z,rx,ry,rz,sx,sy,sz}] (부모 그룹의 지역 좌표)
+  var _im = new T.Matrix4(), _iq = new T.Quaternion(), _ie = new T.Euler(), _iv = new T.Vector3(), _is = new T.Vector3();
+  MV.inst = function (parent, geo, mat, items, o) {
+    o = o || {};
+    if (!items || !items.length) return null;
+    var m = new T.InstancedMesh(geo, mat, items.length);
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      _ie.set(it.rx || 0, it.ry || 0, it.rz || 0);
+      _iq.setFromEuler(_ie);
+      _iv.set(it.x || 0, it.y || 0, it.z || 0);
+      var s = it.s === undefined ? 1 : it.s;
+      _is.set(it.sx === undefined ? s : it.sx, it.sy === undefined ? s : it.sy, it.sz === undefined ? s : it.sz);
+      _im.compose(_iv, _iq, _is);
+      m.setMatrixAt(i, _im);
+    }
+    m.instanceMatrix.needsUpdate = true;
+    m.castShadow = o.shadow !== false;
+    m.receiveShadow = o.receive !== false;
+    parent.add(m);
+    return m;
+  };
+
+  // 덤불 — 낮은 잎 덩어리 몇 개(서로 다른 초록).
+  MV.bush = function (parent, x, z, s, col) {
+    s = s || 1;
+    MV.logProp('bush', x, z, 0.4 * s);
+    var g = MV.group(parent, x, 0, z, (x + z) % 3);
+    var cA = MV.mat(col || 0x63a858, { flat: true, rough: 0.95 });
+    var cB = MV.mat(0x54994c, { flat: true, rough: 0.95 });
+    [[0, 0.26, 0, 1], [0.3, 0.2, 0.16, 0.72], [-0.26, 0.2, -0.1, 0.66], [0.05, 0.22, -0.28, 0.6]].forEach(function (p, i) {
+      var m = new T.Mesh(new T.IcosahedronGeometry(0.34, 0), i % 2 ? cB : cA);
+      m.position.set(p[0] * s, p[1] * s, p[2] * s);
+      m.scale.setScalar(p[3] * s);
+      m.castShadow = true; m.receiveShadow = true;
+      g.add(m);
+    });
+    return g;
+  };
+
+  // 꽃밭 — 작은 꽃 송이를 인스턴싱 하나로.
+  MV.flowers = function (parent, x, z, r, n, cols, seed) {
+    MV.logProp('flower', x, z, r);
+    var items = [], stems = [];
+    seed = seed || 1;
+    for (var i = 0; i < n; i++) {
+      var a = (i * 2.399 + seed) % (Math.PI * 2);
+      var rr = r * Math.sqrt((i + 0.5) / n);
+      items.push({ x: Math.cos(a) * rr, y: 0.11 + (i % 3) * 0.02, z: Math.sin(a) * rr });
+      stems.push({ x: Math.cos(a) * rr, y: 0.05, z: Math.sin(a) * rr, sx: 1, sy: 1, sz: 1 });
+    }
+    var g = MV.group(parent, x, 0, z, 0);
+    MV.inst(g, MV.sphGeo(0.055, 6, 5), MV.mat(cols[0], { rough: 0.85 }), items, { shadow: false });
+    // 색을 섞기 위해 두세 색은 따로 묶는다.
+    for (var c = 1; c < cols.length; c++) {
+      var pick = items.filter(function (it, k) { return k % cols.length === c; });
+      if (pick.length) MV.inst(g, MV.sphGeo(0.055, 6, 5), MV.mat(cols[c], { rough: 0.85 }), pick, { shadow: false });
+    }
+    return g;
+  };
+
+  // 낮은 울타리(울타리 안 집 마당) — 기둥·가로대·넬판.
+  MV.fence = function (parent, x, z, w, d, col, o) {
+    o = o || {};
+    var g = MV.group(parent, x, 0, z, o.ry || 0);
+    var wood = MV.mat(col || 0xf6ecd8, { rough: 0.85 });
+    var n = Math.max(2, Math.round(w / 0.34));
+    var items = [];
+    for (var i = 0; i <= n; i++) {
+      items.push({ x: -w / 2 + i * (w / n), y: 0.26, z: 0 });
+      items.push({ x: -w / 2 + i * (w / n), y: 0.26, z: d });
+    }
+    MV.inst(g, MV.boxGeo(0.07, 0.52, 0.07), wood, items, { shadow: false });
+    [0, d].forEach(function (zz) {
+      MV.box(g, w + 0.08, 0.055, 0.05, null, 0, 0.4, zz, { material: wood, shadow: false });
+      MV.box(g, w + 0.08, 0.05, 0.045, null, 0, 0.14, zz, { material: wood, shadow: false });
+    });
+    [-w / 2, w / 2].forEach(function (xx) {
+      MV.box(g, 0.05, 0.055, d, null, xx, 0.4, d / 2, { material: wood, shadow: false });
+    });
+    return g;
+  };
+
+  // 길가 연석 — 띠를 따라 돌을 일정 간격으로.
+  MV.curbs = function (points, halfW, y, col, step) {
+    step = step || 0.42;
+    var geo = MV.boxGeo(0.34, 0.11, 0.16);
+    var mat = MV.mat(col || 0xd8c8a8, { rough: 0.92 });
+    var sides = [1, -1], made = 0;
+    for (var s = 0; s < 2; s++) {
+      var items = [];
+      for (var i = 0; i < points.length - 1; i++) {
+        var p = points[i], q = points[i + 1];
+        var dx = q[0] - p[0], dz = q[1] - p[1];
+        var L = Math.hypot(dx, dz);
+        if (L < 0.01) continue;
+        var nx = -dz / L, nz = dx / L;
+        var n = Math.max(1, Math.round(L / step));
+        var ry = -Math.atan2(dz, dx);
+        for (var k = 0; k < n; k++) {
+          var t = (k + 0.5) / n;
+          items.push({ x: p[0] + dx * t + nx * halfW * sides[s], y: y, z: p[1] + dz * t + nz * halfW * sides[s], ry: ry });
+        }
+      }
+      if (items.length) { MV.inst(MV.root, geo, mat, items, { shadow: false }); made++; }
+    }
+    return made;
+  };
+
+  MV.manhole = function (x, z) {
+    MV.logProp('manhole', x, z, 0.36);
+    var m = new T.Mesh(new T.CircleGeometry(0.36, 18), MV.mat(0x6a6b66, { metal: 0.5, rough: 0.7 }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, 0.03, z);
+    m.receiveShadow = true;
+    MV.root.add(m);
+    var ring = new T.Mesh(new T.TorusGeometry(0.36, 0.035, 5, 18), MV.mat(0x55564f, { metal: 0.5, rough: 0.7 }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(x, 0.035, z);
+    MV.root.add(ring);
+    return m;
+  };
+
+  MV.puddle = function (x, z, r) {
+    var m = new T.Mesh(new T.CircleGeometry(r, 20),
+      new T.MeshStandardMaterial({ color: 0xa8d8e0, roughness: 0.08, metalness: 0.45, transparent: true, opacity: 0.55 }));
+    m.rotation.x = -Math.PI / 2;
+    m.scale.set(1, 0.62, 1);
+    m.position.set(x, 0.028, z);
+    MV.root.add(m);
+    return m;
+  };
+
+  // 밤이 되면 가로등 아래 빛 웅덩이를 켠다(applyTime 이 부른다).
+  MV.setNight = function (night, k) {
+    k = k === undefined ? (night ? 1 : 0) : k;
+    if (MV.pools) MV.pools.forEach(function (p) { p.material.opacity = 0.30 * k; p.visible = k > 0.02; });
   };
 })();

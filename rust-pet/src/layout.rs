@@ -19,6 +19,16 @@
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
+// ---------------------------------------------------------------- 축척
+
+/// 마을 전체를 그리는 배율 — v3.2 에서 클로드판 축척(집 8×7m · 마을 반지름 25.5m)으로 키웠다.
+///
+/// 엔진은 계속 **설계 단위**로 계산하고(`layout.rs` 의 모든 좌표·거리), WebView 는 마을 그룹
+/// 하나(`MV.root`)에 이 배율을 걸어 그린다(`assets/core.js` 의 `MV.S`). 로봇은 모델 크기를
+/// 그대로 두어야 해서 배율 없는 그룹(`MV.actors`)에 살고, 스냅샷 좌표를 이 값으로 곱해 옮긴다.
+/// 두 값이 어긋나면 로봇이 건물 속을 걷게 되므로 테스트가 둘을 묶어 둔다.
+pub const LAYOUT_SCALE: f32 = 1.5;
+
 // ---------------------------------------------------------------- 대지
 
 /// 대지(둥근 사각형) — 왼쪽 자동차 서킷부터 오른쪽 놀이공원, 아래 신규 주거 단지까지.
@@ -44,10 +54,10 @@ pub const WALKWAY_RADIUS: f32 = 6.8;
 /// 집 10채가 놓이는 반지름(36°×i — 동·서 90°/270° 는 길목으로 비워 둔다).
 pub const HOUSE_RADIUS: f32 = 13.6;
 /// 집 앞마당(현관 앞)에서 쉬는 자리의 반지름.
-pub const HOUSE_STAND_RADIUS: f32 = 12.0;
+pub const HOUSE_STAND_RADIUS: f32 = 10.5;
 /// 집 기단의 반폭(옆 방향)·반깊이(안쪽 방향) — 충돌 상자.
-pub const HOUSE_HALF_W: f32 = 1.2;
-pub const HOUSE_HALF_D: f32 = 1.14;
+pub const HOUSE_HALF_W: f32 = 2.45;
+pub const HOUSE_HALF_D: f32 = 2.0;
 /// 마을에서 트랙(서)·상가(동)로 나가는 길목 방위.
 pub const EAST_GATE: f32 = PI / 2.0;
 pub const WEST_GATE: f32 = 1.5 * PI;
@@ -58,18 +68,18 @@ pub const SHOP_COUNT: usize = 6;
 /// 상점 건물 중심의 x — 상점 5칸 + 충전소가 z 방향으로 한 줄로 붙어 있다.
 pub const SHOP_X: f32 = 23.4;
 /// 이웃한 상점 사이 간격(= 상점 폭).
-pub const SHOP_STEP: f32 = 3.2;
+pub const SHOP_STEP: f32 = 4.9;
 /// 상점 건물 반폭·반깊이.
-pub const SHOP_HALF_W: f32 = 1.58;
-pub const SHOP_HALF_D: f32 = 1.1;
+pub const SHOP_HALF_W: f32 = 2.45;
+pub const SHOP_HALF_D: f32 = 1.75;
 /// 상점 정면이 바라보는 쪽(마을 쪽 = 서쪽). Rect 규약의 방위.
 pub const SHOP_FACING: f32 = PI / 2.0;
 /// 손님이 서는 카운터 앞 x.
-pub const SHOP_COUNTER_X: f32 = 21.0;
+pub const SHOP_COUNTER_X: f32 = 21.3;
 /// 상가 앞 광장(둥근 사각형) 범위.
-pub const STREET_X0: f32 = 17.2;
-pub const STREET_X1: f32 = 25.8;
-pub const STREET_Z: f32 = 10.2;
+pub const STREET_X0: f32 = 17.6;
+pub const STREET_X1: f32 = 27.0;
+pub const STREET_Z: f32 = 16.2;
 /// 예전 이름 호환.
 pub const SHOP_STREET_ANGLE: f32 = EAST_GATE;
 
@@ -179,7 +189,7 @@ pub const PARKING_Z1: f32 = -32.0;
 // ---------------------------------------------------------------- 마을 은행(상가 아래)
 
 pub const BANK_CX: f32 = 31.5;
-pub const BANK_CZ: f32 = 15.0;
+pub const BANK_CZ: f32 = 21.5;
 pub const BANK_HALF_W: f32 = 4.2;
 pub const BANK_HALF_D: f32 = 3.2;
 pub const BANK_DOOR: f32 = 2.4;
@@ -196,7 +206,9 @@ pub fn bank_door() -> (f32, f32) {
 
 /// 은행 창구 앞 줄서는 자리.
 pub fn bank_queue(k: usize) -> (f32, f32) {
-    (BANK_CX - 1.4 + 1.4 * (k.min(3)) as f32, BANK_CZ - 0.5)
+    // 은행 문 **앞**에 줄을 선다 — 예전엔 건물 안(창구)이라, 벽을 통과하지 못한 로봇이
+    //  문 앞에서 맴돌았다(v3.2). 창구 앞에 서면 은행장이 바로 응대한다.
+    (BANK_CX - 1.4 + 1.4 * (k.min(3)) as f32, BANK_CZ - BANK_HALF_D - 1.1)
 }
 
 /// 은행장이 서는 자리 — 창구 옆 데스크(손님이 들어오면 바로 보인다).
@@ -212,13 +224,16 @@ pub const DISTRICT_COUNT: usize = 5;
 pub const DISTRICT_CAPACITY: usize = 8;
 /// 단지 집 중심 z(남쪽)과 집 사이 간격.
 pub const DISTRICT_Z: f32 = 25.0;
-pub const DISTRICT_STEP: f32 = 4.6;
-pub const DISTRICT_HALF_W: f32 = 1.55;
-pub const DISTRICT_HALF_D: f32 = 1.3;
+pub const DISTRICT_STEP: f32 = 5.7;
+pub const DISTRICT_HALF_W: f32 = 2.45;
+pub const DISTRICT_HALF_D: f32 = 2.0;
 
 /// 단지 집 i 의 중심 — 가운데(x=12)를 기준으로 좌우로 늘어선다.
 pub fn district_center(i: usize) -> (f32, f32) {
-    (11.8 + (i.min(DISTRICT_COUNT - 1) as f32 - 2.0) * DISTRICT_STEP, DISTRICT_Z)
+    let i = i.min(DISTRICT_COUNT - 1);
+    // v3.2 — 집이 커져 두 줄로 살짝 엇갈리게 놓는다(서로 지붕이 닿지 않게).
+    let z = DISTRICT_Z + if i % 2 == 1 { 1.6 } else { -0.4 };
+    (9.2 + (i as f32 - 2.0) * DISTRICT_STEP, z)
 }
 
 /// 단지 집 i 의 현관 앞(북쪽).
@@ -477,6 +492,16 @@ pub fn car_lap_length() -> f32 {
 pub fn circuit_point(p: f32) -> (f32, f32) {
     let c = circuit();
     let p = p.rem_euclid(1.0);
+    // 마지막 표본 → 첫 점으로 닫는 구간은 s[] 에 없어서, 예전에는 여기서 f 가 폭발해
+    // 차가 트랙 밖 200m 로 튀었다(v3.2 에서 잡음). 닫는 호 길이로 따로 잇는다.
+    let last = c.s.len() - 1;
+    if p >= c.s[last] {
+        let tail = (1.0 - c.s[last]).max(1e-6);
+        let f = ((p - c.s[last]) / tail).clamp(0.0, 1.0);
+        let a = c.pts[last];
+        let b = c.pts[0];
+        return (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+    }
     let (mut lo, mut hi) = (0usize, c.s.len());
     while hi - lo > 1 {
         let mid = (lo + hi) / 2;
@@ -487,7 +512,7 @@ pub fn circuit_point(p: f32) -> (f32, f32) {
         }
     }
     let span = (c.s[hi.min(c.s.len() - 1)] - c.s[lo]).max(1e-6);
-    let f = (p - c.s[lo]) / span;
+    let f = ((p - c.s[lo]) / span).clamp(0.0, 1.0);
     let a = c.pts[lo];
     let b = c.pts[hi % c.pts.len()];
     (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)
@@ -1050,7 +1075,7 @@ pub fn scenery() -> &'static Scenery {
             x += 4.3;
             j += 1;
         }
-        for (x, z) in [(18.6, -15.5), (21.5, 14.0), (17.8, 21.0), (-19.5, 15.0), (-19.8, -15.5), (39.9, 3.0), (8.0, -24.5)] {
+        for (x, z) in [(17.4, -16.6), (18.2, 16.0), (17.8, 21.0), (-19.5, 15.0), (-19.8, -15.5), (39.9, 3.0), (8.0, -24.5)] {
             trees.push((x, z, 0.76));
         }
         for x in [3.0f32, 20.6] {
@@ -1119,7 +1144,7 @@ pub fn scenery() -> &'static Scenery {
         lamps.push((27.0, 6.0));
         lamps.push((36.0, 6.0));
         for k in 0..4 {
-            lamps.push((4.0 + k as f32 * 5.2, DISTRICT_Z - 3.4));
+            lamps.push((4.0 + k as f32 * 5.2, DISTRICT_Z - 4.6));
         }
         for d in 0..6 {
             let a = d as f32 / 6.0 * TAU;
@@ -1252,10 +1277,8 @@ pub fn push_out(p: &mut [f32; 3]) {
             push_out_rect(p, r);
         }
     }
-    if let Some((x, z)) = in_infield(p[0], p[2]) {
-        p[0] = x;
-        p[2] = z;
-    }
+    // 트랙 인필드(가운데 잔디)는 막지 않는다 — 예전엔 경계로 되밀어 넣어
+    //  그 앞에서 굳는 로봇이 있었다(v3.2). 경기 중 좌표는 경기 로직이 따로 잡는다.
     clamp_ground(p);
 }
 
@@ -1708,6 +1731,45 @@ mod tests {
     }
 
     #[test]
+    fn the_js_village_uses_the_same_scale() {
+        // 화면(WebView)은 `MV.S` 하나로 마을을 키운다 — 엔진의 LAYOUT_SCALE 과 어긋나면
+        // 로봇이 건물 속을 걷는다. 두 값을 여기서 묶어 둔다.
+        let core = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../android/app/src/main/assets/core.js"
+        ))
+        .expect("core.js");
+        let line = core
+            .lines()
+            .find(|l| l.trim_start().starts_with("MV.S ="))
+            .expect("core.js 에 MV.S 가 없다");
+        let v: f32 = line
+            .split('=')
+            .nth(1)
+            .unwrap()
+            .trim()
+            .trim_end_matches(';')
+            .trim()
+            .parse()
+            .expect("MV.S 숫자");
+        assert_eq!(v, LAYOUT_SCALE, "core.js MV.S 와 layout.rs LAYOUT_SCALE");
+    }
+
+    #[test]
+    fn the_circuit_wraps_without_jumping_off_ground() {
+        // v3.2 — 마지막 표본→첫 점 구간에서 f 가 폭발해 차가 200m 밖으로 튀었다.
+        let mut prev = circuit_point(0.0);
+        for k in 1..=4000 {
+            let p = k as f32 / 4000.0;
+            let q = circuit_point(p);
+            assert!(on_ground([q.0, 0.0, q.1]), "p={p} ({},{})", q.0, q.1);
+            let gap = ((q.0 - prev.0).powi(2) + (q.1 - prev.1).powi(2)).sqrt();
+            assert!(gap < 2.0, "p={p} 구간 점프 {gap}");
+            prev = q;
+        }
+    }
+
+    #[test]
     fn shops_stand_side_by_side_in_one_row() {
         for k in 1..SHOP_COUNT {
             let gap = dist(shop_center(k - 1), shop_center(k));
@@ -1808,7 +1870,8 @@ mod tests {
         let mut prev = f32::MIN;
         for i in 0..DISTRICT_COUNT {
             let (x, z) = district_center(i);
-            assert!((z - DISTRICT_Z).abs() < 1e-4);
+            // v3.2 — 집이 8×7m 로 커져 두 줄로 살짝 엇갈린다(지붕이 닿지 않게).
+            assert!((z - DISTRICT_Z).abs() < 2.0, "{i} z={z}");
             assert!(x > prev, "{i}");
             prev = x;
             let (sx, sz) = district_stand(i);
@@ -1840,5 +1903,25 @@ mod tests {
         }
         assert!(j.contains("심판집") && j.contains("은행장집") && j.contains("새 이웃 A동"));
         assert!(scenery().trees.len() > 30, "{}", scenery().trees.len());
+    }
+}
+
+#[cfg(test)]
+mod dbg_tmp3 {
+    #[test]
+    fn probe_stand() {
+        for (name, pt) in [("shop_stand", super::shop_stand()), ("garage_stand", super::garage_stand())] {
+            let mut p = [pt.0, 0.0, pt.1];
+            super::push_out(&mut p);
+            println!("{name} raw={pt:?} pushed=({:.2},{:.2}) moved={:.2}", p[0], p[2],
+                ((p[0]-pt.0).powi(2)+(p[2]-pt.1).powi(2)).sqrt());
+            for r in super::scenery().rects.iter() {
+                if super::inside_rect(pt.0, pt.1, r) { println!("  inside RECT cx={:.2} cz={:.2} hw={:.2} hd={:.2} ang={:.2}", r.cx, r.cz, r.half_w, r.half_d, r.angle); }
+            }
+            for c in super::scenery().circles.iter() {
+                let d = ((c.0-pt.0).powi(2)+(c.1-pt.1).powi(2)).sqrt();
+                if d < c.2 + 0.5 { println!("  near CIRCLE {c:?} d={d:.2}"); }
+            }
+        }
     }
 }

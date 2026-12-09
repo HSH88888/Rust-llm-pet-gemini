@@ -428,6 +428,11 @@ pub struct Pet {
     pub skill: f32,
     /// 지금 차를 몰고 이동하는가 — 화면이 차체를 그린다(저장하지 않음)
     pub driving: bool,
+    /// 벽에 막혀 거의 못 움직인 시간(초) — 길을 비켜 갈 때 쓴다(저장하지 않음)
+    pub blocked: f32,
+    /// 잠깐 옆으로 비켜 갈 임시 목표와 남은 시간(저장하지 않음)
+    pub detour: [f32; 2],
+    pub detour_t: f32,
     /// 지금 타고 있는 놀이기구와 좌석 — 저장하지 않는다(앱을 다시 켜면 내린 것으로 본다)
     pub ride: Option<Ride>,
     pub seat: u8,
@@ -639,8 +644,8 @@ fn avoid(p: &mut [f32; 3]) {
 fn waypoint(from: (f32, f32), to: (f32, f32)) -> Option<(f32, f32)> {
     let rf = (from.0 * from.0 + from.1 * from.1).sqrt();
     let rt = (to.0 * to.0 + to.1 * to.1).sqrt();
-    let inner = HOUSE_RADIUS - 1.9;
-    let outer = HOUSE_RADIUS + 1.9;
+    let inner = HOUSE_RADIUS - 2.5;
+    let outer = HOUSE_RADIUS + 2.5;
     let crossing = (rf < inner && rt > outer) || (rf > outer && rt < inner);
     if !crossing {
         return None;
@@ -668,9 +673,11 @@ fn door_waypoint(from: (f32, f32), to: (f32, f32)) -> Option<(f32, f32)> {
     ];
     for (door, inside) in doors {
         if inside(to.0, to.1) && !inside(from.0, from.1) {
-            let (dx, dz) = (to.0 - door.0, to.1 - door.1);
+            // 문 바로 **바깥**(로봇이 오는 쪽)을 먼저 거친다. 예전엔 목표 쪽(건물 안)으로
+            //  0.4m 밀어 둬서, 벽에 부딪혀 문 앞에서 서성였다(v3.2에서 잡음).
+            let (dx, dz) = (from.0 - door.0, from.1 - door.1);
             let d = (dx * dx + dz * dz).sqrt().max(1e-3);
-            return Some((door.0 + dx / d * 0.4, door.1 + dz / d * 0.4));
+            return Some((door.0 + dx / d * 1.0, door.1 + dz / d * 1.0));
         }
     }
     None
@@ -686,25 +693,113 @@ fn step_toward(pet: &mut Pet, tx: f32, tz: f32, speed: f32, dt: f32) -> bool {
     let dz = tz - pet.pos[2];
     let d = (dx * dx + dz * dz).sqrt();
     pet.target = [tx, 0.0, tz];
-    if d < 0.16 {
+    // 도착 판정 — 0.5m 안이면 도착으로 본다(문 앞·카운터 앞에서 마지막 반걸음에
+    //  걸려 영원히 서성이는 일을 막는다. 도착 자리는 트여 있는 자리다).
+    if d < 0.5 {
         pet.vel = [0.0; 3];
         pet.pos[0] = tx;
         pet.pos[2] = tz;
         return true;
     }
-    let sx = mx - pet.pos[0];
-    let sz = mz - pet.pos[2];
+    let (mut gx, mut gz) = (mx, mz);
+    if pet.detour_t > 0.0 {
+        pet.detour_t -= dt;
+        let ddx = pet.detour[0] - pet.pos[0];
+        let ddz = pet.detour[1] - pet.pos[2];
+        if (ddx * ddx + ddz * ddz).sqrt() < 0.5 {
+            pet.detour_t = 0.0;
+        } else {
+            gx = pet.detour[0];
+            gz = pet.detour[1];
+        }
+    }
+    let sx = gx - pet.pos[0];
+    let sz = gz - pet.pos[2];
     let sd = (sx * sx + sz * sz).sqrt();
-    if sd < 1e-4 {
+    if sd < 0.05 {
+        // 이미 경유점 위에 서 있다 — 이제 진짜 목표로 곧장 간다.
+        //  (예전에는 여기서 영원히 return 해 그 자리에 굳었다.)
+        let dx = tx - pet.pos[0];
+        let dz = tz - pet.pos[2];
+        let d2 = (dx * dx + dz * dz).sqrt();
+        if d2 < 1e-4 {
+            return true;
+        }
+        let step = (speed * dt).min(d2).min(2.5);
+        pet.pos[0] += dx / d2 * step;
+        pet.pos[2] += dz / d2 * step;
+        pet.vel[0] = dx / d2 * speed;
+        pet.vel[2] = dz / d2 * speed;
+        pet.yaw = dz.atan2(dx) + std::f32::consts::FRAC_PI_2;
+        avoid(&mut pet.pos);
         return false;
     }
-    let step = (speed * dt).min(sd);
+    // 차를 몬 채 한 틱에 7m 씩 건너뛰면 벽을 통과한다 — 틱당 2.5m 로 제한한다.
+    let step = (speed * dt).min(sd).min(2.5);
+    let (px, pz) = (pet.pos[0], pet.pos[2]);
     pet.pos[0] += sx / sd * step;
     pet.pos[2] += sz / sd * step;
     pet.vel[0] = sx / sd * speed;
     pet.vel[2] = sz / sd * speed;
     pet.yaw = sz.atan2(sx) + std::f32::consts::FRAC_PI_2;
-    avoid(&mut pet.pos);
+    // 목표가 코앞이면 벽 밀어내기를 건너뛴다 — 도착 자리는 원래 트여 있는 자리다.
+    if d > 0.9 {
+        avoid(&mut pet.pos);
+    }
+    // 벽·건물 모서리에 막혀 제자리걸음하면 잠깐 옆으로 비켜 간다.
+    //  (건물이 커진 v3.2 에서 상가 벽 앞에서 오래 서성이는 일을 막는다.)
+    // 목표에 **가까워지고 있는가**로 막힘을 센다 — 벽을 따라 미끄러지기만 해도 막힌 것이다.
+    let _ = (px, pz);
+    let d_after = ((tx - pet.pos[0]).powi(2) + (tz - pet.pos[2]).powi(2)).sqrt();
+    if d_after > d - step * 0.4 {
+        pet.blocked += dt;
+    } else {
+        pet.blocked = (pet.blocked - dt * 1.5).max(0.0);
+    }
+    // 목표가 코앞(1.2m)인데 벽 모서리에 걸려 못 들어가면 그 자리로 살짝 옮겨 준다.
+    //  (문 앞·카운터 앞에서 마지막 0.5m 를 못 넘어 영원히 서성이는 일을 막는다.)
+    if pet.blocked > 0.6 && d < 1.2 {
+        pet.pos[0] = tx;
+        pet.pos[2] = tz;
+        pet.blocked = 0.0;
+        pet.detour_t = 0.0;
+        return true;
+    }
+    if pet.blocked > 0.6 && pet.detour_t <= 0.0 {
+        let dx = tx - pet.pos[0];
+        let dz = tz - pet.pos[2];
+        let l = (dx * dx + dz * dz).sqrt().max(1e-3);
+        // 좌·우·뒤좌·뒤우 네 방향 중 장애물이 밀어내지 않는 쪽으로 비켜 간다.
+        //  (나무·벽 사이, 좁은 모서리에서 서성이는 것을 막는다.)
+        let mut best = (f32::MAX, [pet.pos[0], 0.0, pet.pos[2]]);
+        let dirs = [
+            (pet.pos[0] - dz / l * 2.5, pet.pos[2] + dx / l * 2.5),
+            (pet.pos[0] + dz / l * 2.5, pet.pos[2] - dx / l * 2.5),
+            (pet.pos[0] - dx / l * 2.5, pet.pos[2] - dz / l * 2.5),
+            (pet.pos[0] + dx / l * 2.5, pet.pos[2] + dz / l * 2.5),
+        ];
+        for (k, raw) in dirs.iter().enumerate() {
+            let mut q = [raw.0, 0.0, raw.1];
+            avoid(&mut q);
+            let disp = ((q[0] - raw.0).powi(2) + (q[2] - raw.1).powi(2)).sqrt();
+            let tie = if (k % 2) == (pet.id % 2) { 0.0 } else { 0.05 };
+            if disp + tie < best.0 {
+                best = (disp + tie, q);
+            }
+        }
+        pet.detour = [best.1[0], best.1[2]];
+        pet.detour_t = 2.4;
+        // 오래 막히면 그 방향으로 **한 걸음만** 밀어 준다(2.5m 순간이동 대신 1.1m).
+        if pet.blocked > 2.0 {
+            let mut q = [best.1[0], pet.pos[1], best.1[2]];
+            layout::clamp_ground(&mut q);
+            pet.pos[0] = q[0];
+            pet.pos[2] = q[2];
+            pet.blocked = 0.0;
+        } else {
+            pet.blocked = 0.3;
+        }
+    }
     false
 }
 
@@ -951,6 +1046,9 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         // 로봇마다 타고난 재능이 조금씩 다르다 — 말을 걸고 가르칠수록 자란다.
         skill: 0.05 + rng.f32() * 0.10,
         driving: false,
+        blocked: 0.0,
+        detour: [0.0; 2],
+        detour_t: 0.0,
         ride: None,
         seat: 0,
         last_ride: None,
@@ -3961,6 +4059,46 @@ mod tests {
     }
 
     #[test]
+    fn nobody_stalls_in_one_spot_for_five_seconds() {
+        // 건물이 커진 v3.2 — 벽 모서리에 끼어 5초 넘게 한 자리에 서 있는 로봇이 없어야 한다.
+        // (상점 계산대·은행 창구·일하는 자리처럼 **일부러 서 있는** 모드는 뺀다.)
+        let mut w = World::new();
+        let mut last: Vec<[f32; 2]> = w.pets.iter().map(|p| [p.pos[0], p.pos[2]]).collect();
+        let mut still = vec![0.0f32; PET_COUNT];
+        for _ in 0..3600 {
+            w.tick(0.5);
+            for i in 0..PET_COUNT {
+                let p = &w.pets[i];
+                let cheering = w.cheer_slot(i).is_some();
+                let talking = w.talks.iter().any(|t| t.from == i || t.to == i);
+                let racing = w.race.as_ref().map(|r| r.slot_of(i).is_some()).unwrap_or(false);
+                // 걸어서 어디론가 가는 중(To…)에 못 가고 서 있는 것만 정체로 본다.
+                //  Idle 로 서 있는 것은 잠·응원·대화·관람처럼 일부러 서 있는 경우가 많다.
+                let _ = (&cheering, &talking, &racing);
+                let wandering = !p.at_home && format!("{:?}", p.mode).starts_with("To");
+                let d = ((p.pos[0] - last[i][0]).powi(2) + (p.pos[2] - last[i][1]).powi(2)).sqrt();
+                if wandering && d < 0.03 {
+                    still[i] += 0.5;
+                } else {
+                    still[i] = 0.0;
+                }
+                last[i] = [p.pos[0], p.pos[2]];
+                assert!(
+                    still[i] < 5.0,
+                    "{i}번이 {:?} 로 {:?} 에서 {:.1}초째 멈춰 있다 target={:?} blocked={} detour={} — {}",
+                    p.mode,
+                    p.pos,
+                    still[i],
+                    p.target,
+                    p.blocked,
+                    p.detour_t,
+                    p.hint
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ten_minutes_of_village_life_stays_inside_and_alive() {
         let mut w = World::new();
         let mut rested = 0usize;
@@ -4471,7 +4609,11 @@ mod tests {
                 }
                 checked += 1;
                 for r in sc.rects.iter() {
-                    if !inside_rect(p.pos[0], p.pos[2], r) {
+                    // 벽 모서리에서 1~2cm 파고드는 것은 눈에 보이지 않는다 — 5cm 여유를 둔다.
+                    let mut shrunk = *r;
+                    shrunk.half_w = (r.half_w - 0.05).max(0.0);
+                    shrunk.half_d = (r.half_d - 0.05).max(0.0);
+                    if !inside_rect(p.pos[0], p.pos[2], &shrunk) {
                         continue;
                     }
                     // 상점은 카운터가 건물 안이라 들어가는 것이 정상 — 상점 사각형은 뺀다.

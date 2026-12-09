@@ -1,5 +1,5 @@
 /*!
- * 러스트 펫 3D 마을 — v3.1.0 (클로드판 로봇 리그 · 0.5초 보간)
+ * 러스트 펫 3D 마을 — v3.2.0 (클로드 축척 마을 · 디테일)
  *
  * · 승인 시안(core/town/works/fun/solar)의 마을을 그대로 쓴다:
  *   북쪽 3배 놀이공원 · 남쪽 그랑프리 서킷 · 북서 협동조합 공장 · 서쪽 태양광 11열.
@@ -155,27 +155,27 @@
       BUILDINGS.push({
         id: BUILDINGS.length, kind: 'house', house: i,
         name: '보금자리 ' + (i + 1) + '호', x: Math.sin(a) * 13.6, z: Math.cos(a) * 13.6,
-        w: 3.0, d: 2.8, yaw: a + Math.PI, color: HOUSE_COLORS[i]
+        w: 5.4, d: 4.6, yaw: a + Math.PI, color: HOUSE_COLORS[i]
       });
     }
     for (var d = 0; d < 5; d++) {
       BUILDINGS.push({
         id: BUILDINGS.length, kind: 'house', house: 10 + d,
         name: '보금자리 ' + (11 + d) + '호', x: 11.8 + (d - 2) * 4.6, z: 25.0,
-        w: 2.9, d: 2.6, yaw: 0, color: HOUSE_COLORS[(d + 3) % 10]
+        w: 5.4, d: 4.6, yaw: Math.PI, color: HOUSE_COLORS[(d + 3) % 10]
       });
     }
     for (var s = 0; s < 6; s++) {
       BUILDINGS.push({
         id: BUILDINGS.length, kind: 'shop', shop: s,
-        name: SHOP_NAMES[s], x: 23.4, z: -8.0 + s * 3.2,
-        w: 3.2, d: 2.4, yaw: Math.PI / 2, color: 0xead9b8
+        name: SHOP_NAMES[s], x: 23.4, z: (s - 2.5) * 4.9,
+        w: 3.5, d: 4.9, yaw: 0, color: 0xead9b8
       });
     }
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'garage', name: '차고 · 자동차 판매', x: -47.6, z: 9.8, w: 6.8, d: 5.6, yaw: Math.PI / 2, color: 0xcfd6dc });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'repair', name: '수리소 · 튜닝', x: -47.6, z: -9.4, w: 7.2, d: 6.4, yaw: Math.PI / 2, color: 0xd8d0c0 });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'factory', name: '협동조합 공장', x: -76, z: -48, w: 12.8, d: 10.4, yaw: Math.PI, color: 0xd9c8a4 });
-    BUILDINGS.push({ id: BUILDINGS.length, kind: 'bank', name: '마을 은행', x: 31.5, z: 15.0, w: 8.4, d: 6.4, yaw: 0, color: 0xe8e2d0 });
+    BUILDINGS.push({ id: BUILDINGS.length, kind: 'bank', name: '마을 은행', x: 31.5, z: 21.5, w: 8.4, d: 6.4, yaw: 0, color: 0xe8e2d0 });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'ticket', name: '놀이공원 매표소', x: 8.6, z: -37.6, w: 3.2, d: 2.6, yaw: 0, color: 0xffd7b0 });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'music', name: '마을 광장 · 음악당', x: 35.2, z: -15.4, w: 8.0, d: 6.0, yaw: 0, color: 0xf2e4c8 });
   })();
@@ -184,13 +184,17 @@
   // 문 앞을 건물 id 로 고르는 픽 박스 — 보이지 않지만 레이캐스트는 된다.
   var pickMat = new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
   var pickBoxes = [];
+  var pickGroup = new T.Group();
+  pickGroup.scale.setScalar(MV.S);      // 마을과 같은 축척
+  pickGroup.userData.pick = true;
+  scene.add(pickGroup);
   BUILDINGS.forEach(function (b) {
     var h = b.kind === 'house' ? 2.4 : 3.6;
     var m = new T.Mesh(new T.BoxGeometry(b.w, h, b.d), pickMat);
     m.position.set(b.x, h / 2, b.z);
     m.rotation.y = b.yaw;
     m.userData.building = b.id;
-    scene.add(m);
+    pickGroup.add(m);
     pickBoxes.push(m);
   });
 
@@ -205,7 +209,7 @@
     interior: -1,
     interiorGroup: null,
     interiorBuilding: null,
-    cam: { az: -0.30, el: 0.74, dist: 132, tx: -10, tz: 6 },
+    cam: { az: -0.30, el: 0.74, dist: 200, tx: -14, tz: 9 },
     camGoal: null,
     night: false,
     lastOverlay: 0,
@@ -249,7 +253,7 @@
       return;
     }
     var c2 = app.cam;
-    c2.dist   = clamp(c2.dist, 2.0, 260);
+    c2.dist   = clamp(c2.dist, 2.0, 420);
     c2.el = clamp(c2.el, 0.12, 1.42);
     var target = new T.Vector3(c2.tx, 0.6, c2.tz);
     camera.position.set(
@@ -280,8 +284,8 @@
     }
     c.tx -= rightX * dx * k + inX * dy * kd;
     c.tz -= rightZ * dx * k + inZ * dy * kd;
-    c.tx = clamp(c.tx, -150, 140);
-    c.tz = clamp(c.tz, -120, 120);
+    c.tx = clamp(c.tx, -225, 210);
+    c.tz = clamp(c.tz, -180, 180);
   }
 
   // ------------------------------------------------------------ 로봇
@@ -322,7 +326,7 @@
   function makeRobot(p, i) {
     // 클로드판 로봇 리그(robot.js) 그대로 — 트레드·집게 팔·쌍안경 헤드·가슴 도트 LED·이름표.
     if (!window.PetRig) return null;
-    var r = new PetRig.Robot(p, MV.root);
+    var r = new PetRig.Robot(p, MV.actors);
     if (!r || !r.group) return null;
     r.group.userData.petIndex = i;
     r.group.traverse(function (o) { o.userData.petIndex = i; });
@@ -341,7 +345,7 @@
   }
 
   function rebuildRobots() {
-    app.robots.forEach(function (r) { if (r && r.group) MV.root.remove(r.group); });
+    app.robots.forEach(function (r) { if (r && r.group) MV.actors.remove(r.group); });
     app.robots = [];
     app.pets.forEach(function (p, i) { makeRobot(p, i); });
   }
@@ -350,8 +354,13 @@
   var COASTER_T = 0;
   function animateRides(dt) {
     var c = app.clock;
-    if (RIDES.ferris) RIDES.ferris.wheel.rotation.z = -c * 0.16;
-    if (RIDES.carousel) RIDES.carousel.spin.rotation.y = c * 0.5;
+    if (RIDES.ferris) {
+      RIDES.ferris.wheel.rotation.z = -c * 0.16;
+      // 캐빈은 중력대로 수직을 유지한다(바퀴가 돌아도 뒤집히지 않게).
+      if (RIDES.ferris.cabs) RIDES.ferris.cabs.forEach(function (cab) { cab.rotation.z = -RIDES.ferris.wheel.rotation.z; });
+      RIDES.ferris.wheel.updateMatrixWorld(true);
+    }
+    if (RIDES.carousel) { RIDES.carousel.spin.rotation.y = c * 0.5; RIDES.carousel.spin.updateMatrixWorld(true); }
     if (RIDES.viking) RIDES.viking.ship.rotation.z = 0.36 + Math.sin(c * 0.62) * 0.5;
     if (RIDES.drop) {
       var t = c % 26;
@@ -484,7 +493,8 @@
       }
       r.apply(p, true);
       // 보간용 표본 — 0.5초마다 오는 스냅샷 두 장 사이를 이어 그린다.
-      if (r.track) r.track.push(nowSec, p.x || 0, Math.max(0, p.y || 0), p.z || 0, p.yaw || 0);
+      // 엔진은 설계 단위로 말하고 마을은 ×LAYOUT_SCALE 로 그려진다 — 화면 좌표로 옮겨 적는다.
+      if (r.track) r.track.push(nowSec, (p.x || 0) * MV.S, Math.max(0, p.y || 0) * MV.S, (p.z || 0) * MV.S, p.yaw || 0);
     });
     // 밤낮
     var hour = w.time ? w.time.hour : 12;
@@ -621,16 +631,10 @@
     app.interiorGroup = group;
     // 실내에 있는 동안 마을·들판·산을 감춘다 — 로봇(방 안으로 옮겨 앉힐 몸)은 남긴다.
     app.hidden = [];
-    var robotSet = app.robots.map(function (r) { return r && r.group; });
     scene.children.forEach(function (c) {
-      if (c === group || c.isLight || c === MV.root) return;
+      if (c === group || c.isLight || c === MV.actors) return;
       if (c.visible) { c.visible = false; app.hidden.push(c); }
     });
-    if (MV.root) {
-      MV.root.children.forEach(function (c) {
-        if (robotSet.indexOf(c) < 0 && c.visible) { c.visible = false; app.hidden.push(c); }
-      });
-    }
     app.cam.az = -0.55;
     app.cam.el = 0.55;
     app.cam.dist = 12.5;
@@ -706,7 +710,7 @@
 
   function exitInterior() {
     clearInterior();
-    app.cam.az = -0.32; app.cam.el = 0.60; app.cam.dist = 96;
+    app.cam.az = -0.32; app.cam.el = 0.60; app.cam.dist = 144;
     bridge('buildingInfo', '');
   }
 
@@ -715,16 +719,19 @@
   function seatFor(p, r) {
     var c = app.clock;
     if (p.ride === 'ferris' && RIDES.ferris) {
+      // 바퀴는 animateRides 가 돌리고, 좌석은 **바퀴의 지역 각도**에 둔 뒤 localToWorld 로 옮긴다.
+      // (전에는 시간을 한 번 더 더해 로봇이 기구와 두 배로 돌았다 — v3.2 에서 맞췄다.)
       var k = (p.id || 0) % RIDES.ferris.cabins;
-      var a = c * 0.16 + k / RIDES.ferris.cabins * Math.PI * 2;
-      var v = new T.Vector3(Math.cos(a) * RIDES.ferris.r, Math.sin(a) * RIDES.ferris.r - 0.95, 0);
+      var v = new T.Vector3(Math.cos(k / RIDES.ferris.cabins * Math.PI * 2) * RIDES.ferris.r,
+        Math.sin(k / RIDES.ferris.cabins * Math.PI * 2) * RIDES.ferris.r - 0.95, 0);
       RIDES.ferris.wheel.localToWorld(v);
       return { pos: v, yaw: 0 };
     }
     if (p.ride === 'carousel' && RIDES.carousel) {
       var k2 = (p.id || 0) % RIDES.carousel.horses;
-      var a2 = c * 0.5 + k2 / RIDES.carousel.horses * Math.PI * 2;
-      var v2 = new T.Vector3(Math.cos(a2) * RIDES.carousel.r, 1.18 + Math.abs(Math.sin(c * 2.4 + k2)) * 0.2, Math.sin(a2) * RIDES.carousel.r);
+      var a2 = k2 / RIDES.carousel.horses * Math.PI * 2;
+      var v2 = new T.Vector3(Math.cos(a2) * RIDES.carousel.r,
+        1.18 + Math.abs(Math.sin(c * 2.4 + k2)) * 0.2, Math.sin(a2) * RIDES.carousel.r);
       RIDES.carousel.spin.localToWorld(v2);
       return { pos: v2, yaw: -a2 + Math.PI / 2 };
     }
@@ -733,7 +740,7 @@
       var t = ((c * 0.055 - k3 * 0.012) % 1 + 1) % 1;
       var q = RIDES.coaster.curve.getPoint(t);
       var tan = RIDES.coaster.curve.getTangent(t);
-      return { pos: new T.Vector3(q.x, q.y + 0.34, q.z), yaw: Math.atan2(tan.x, tan.z) };
+      return { pos: new T.Vector3(q.x * MV.S, (q.y + 0.34) * MV.S, q.z * MV.S), yaw: Math.atan2(tan.x, tan.z) };
     }
     return null;
   }
@@ -813,6 +820,18 @@
         }
       }
       r.update(dt, nowMs, i === app.selected, talk, other, looks);
+      // 차를 몰고 가면 카트에 태운다 — 맨몸으로 트랙을 달리지 않게.
+      if (MV.makeKart) {
+        if (p.driving && !hidden && app.interior < 0) {
+          if (!r.kart) r.kart = MV.makeKart(MV.actors, hexColor(p.color));
+          r.kart.visible = true;
+          r.kart.position.set(g.position.x, g.position.y, g.position.z);
+          r.kart.rotation.y = r.face;
+          g.position.y += 0.30;
+        } else if (r.kart) {
+          r.kart.visible = false;
+        }
+      }
       // 이름표·이모지는 로봇이 설 때만, 화면을 향하게
       var showLabel = !hidden && visible && app.interior < 0 && !p.ride;
       r.label.visible = showLabel;
@@ -855,7 +874,7 @@
         if (app.eye >= 0) {
           // 1인칭에서는 확대 없이 시선만.
         } else {
-          app.cam.dist = clamp(app.cam.dist / scale, 2.0, 260);
+          app.cam.dist = clamp(app.cam.dist / scale, 2.0, 420);
         }
       }
       var da = wrapPi(a - touch.ang);
@@ -913,7 +932,7 @@
   });
   canvas.addEventListener('wheel', function (e) {
     e.preventDefault();
-    if (app.eye < 0) app.cam.dist = clamp(app.cam.dist * (1 + Math.sign(e.deltaY) * 0.1), 2.0, 260);
+    if (app.eye < 0) app.cam.dist = clamp(app.cam.dist * (1 + Math.sign(e.deltaY) * 0.1), 2.0, 420);
   }, { passive: false });
 
   var raycaster = new T.Raycaster();
@@ -1033,16 +1052,16 @@
     home: function () {
       app.eye = -1;
       exitInterior();
-      app.cam.az = -0.30; app.cam.el = 0.74; app.cam.dist = 132; app.cam.tx = -10; app.cam.tz = 6;
+      app.cam.az = -0.30; app.cam.el = 0.74; app.cam.dist = 200; app.cam.tx = -14; app.cam.tz = 9;
     },
     look: function (name) { // front · side · top · park · circuit · coop
       app.eye = -1;
       exitInterior();
-      if (name === 'top') { app.cam.el = 1.38; app.cam.dist = 250; app.cam.tx = -10; app.cam.tz = 0; }
-      else if (name === 'park') { app.cam.el = 0.55; app.cam.dist = 90; app.cam.tx = 22; app.cam.tz = -54; }
-      else if (name === 'coop') { app.cam.el = 0.5; app.cam.dist = 60; app.cam.tx = -86; app.cam.tz = -38; }
-      else if (name === 'circuit') { app.cam.el = 0.6; app.cam.dist = 150; app.cam.tx = 0; app.cam.tz = 60; }
-      else { app.cam.el = 0.60; app.cam.dist = 96; app.cam.tx = -8; app.cam.tz = 2; }
+      if (name === 'top') { app.cam.el = 1.38; app.cam.dist = 375; app.cam.tx = -15; app.cam.tz = 0; }
+      else if (name === 'park') { app.cam.el = 0.55; app.cam.dist = 135; app.cam.tx = 33; app.cam.tz = -81; }
+      else if (name === 'coop') { app.cam.el = 0.5; app.cam.dist = 90; app.cam.tx = -129; app.cam.tz = -57; }
+      else if (name === 'circuit') { app.cam.el = 0.6; app.cam.dist = 225; app.cam.tx = 0; app.cam.tz = 90; }
+      else { app.cam.el = 0.60; app.cam.dist = 144; app.cam.tx = -12; app.cam.tz = 3; }
     },
     pause: function () {},
     resume: function () { last = performance.now(); }
@@ -1144,7 +1163,13 @@
     },
     pan: function (dx, dy) { panCamera(dx, dy); updateCamera(0.016); },
     twist: function (da) { app.cam.az += da; updateCamera(0.016); },
-    pinch: function (scale) { app.cam.dist = clamp(app.cam.dist / scale, 2.0, 260); updateCamera(0.016); }
+    pinch: function (scale) { app.cam.dist = clamp(app.cam.dist / scale, 2.0, 420); updateCamera(0.016); },
+    stats: function () {
+      // 한 프레임을 그린 직후의 그리기 호출·삼각형 수(헤드리스 검사용)
+      renderer.render(scene, camera);
+      var i = renderer.info.render;
+      return { calls: i.calls, tris: i.triangles, geos: renderer.info.memory.geometries, texs: renderer.info.memory.textures };
+    }
   };
 
   // 디버그(헤드리스 검사용) — 앱 동작에는 쓰지 않는다.
@@ -1170,7 +1195,7 @@
   };
 
   app.cam.el = 0.74;
-  app.cam.dist = 132;
+  app.cam.dist = 200;
   updateCamera(0.016);
   // 화면이 준비됐다고 알린다 — Java 가 마지막 스냅샷을 다시 밀어 준다.
   setTimeout(function () { bridge('ready'); }, 0);

@@ -8,7 +8,7 @@
   var GARAGE = { cx: -47.6, cz: 9.8, hw: 3.4, hd: 2.6 };
   var REPAIR = { cx: -47.6, cz: -9.4, hw: 3.6, hd: 3.0 };
   var FACTORY = { cx: -76, cz: -48, hw: 6.4, hd: 5.2 };   // 북서쪽 — 태양광 단지 바로 위
-  var BANK = { cx: 31.5, cz: 15.0, hw: 4.2, hd: 3.2 };
+  var BANK = { cx: 31.5, cz: 21.5, hw: 4.2, hd: 3.2 };
 
   var CIRCUIT_CTRL = [
     [-56, 74], [-26, 74], [4, 74], [34, 74], [56, 72.5],
@@ -86,12 +86,12 @@
   }
 
   var SHOPS = [
-    { name: '씽씽 장비', z: -8.0, color: 0xec925c, glyph: '장' },
-    { name: '뚝딱 건축', z: -4.8, color: 0xb87060, glyph: '집' },
-    { name: '포근 가구', z: -1.6, color: 0xb08a62, glyph: '가' },
-    { name: '냠냠 마트', z: 1.6, color: 0x78ba78, glyph: '마' },
-    { name: '달콤 카페', z: 4.8, color: 0xec96b2, glyph: '카' },
-    { name: '번쩍 충전소', z: 8.0, color: 0x6eaae6, glyph: '⚡' }
+    { name: '씽씽 장비', z: -12.25, color: 0xec925c, glyph: '장' },
+    { name: '뚝딱 건축', z: -7.35, color: 0xb87060, glyph: '집' },
+    { name: '포근 가구', z: -2.45, color: 0xb08a62, glyph: '가' },
+    { name: '냠냠 마트', z: 2.45, color: 0x78ba78, glyph: '마' },
+    { name: '달콤 카페', z: 7.35, color: 0xec96b2, glyph: '카' },
+    { name: '번쩍 충전소', z: 12.25, color: 0x6eaae6, glyph: '⚡' }
   ];
 
   function ellipsePts(cx, cz, ax, az, n) {
@@ -258,6 +258,79 @@
     [[-8, 61, 1.9], [36, 60, 1.8], [50, 61, 1.7], [-24, 62, 1.7], [64, 56, 1.6]].forEach(function (p) {
       MV.tree(p[0], p[1], p[2]);
     });
+    // ---- 서킷 인필드 채우기 (팀 텐트 · 연못 · 건초 · 마샬 초소)
+    (function infield() {
+      // 팀 텐트 2동
+      [[18, 58, 0.2], [30, 66, -0.25]].forEach(function (t, k) {
+        var g = MV.group(MV.root, t[0], 0, t[1], t[2]);
+        var col = [0xe05a4a, 0x3f74c8][k];
+        MV.box(g, 4.0, 0.06, 2.6, null, 0, 0.04, 0, { material: MV.mat(0xb9b3a4, { rough: 0.95 }), shadow: false });
+        MV.box(g, 4.4, 0.12, 3.0, null, 0, 2.3, 0, { material: MV.mat(col, { rough: 0.8 }) });
+        [[-2.0, -1.2], [2.0, -1.2], [-2.0, 1.2], [2.0, 1.2]].forEach(function (c) {
+          MV.cyl(g, 0.06, 0.06, 2.3, 0xd8d2c4, c[0], 1.15, c[1], { seg: 6, material: MV.mat(0xd8d2c4, { metal: 0.4, rough: 0.6 }) });
+        });
+        MV.box(g, 1.8, 0.7, 0.7, null, 0, 0.4, 0.9, { material: MV.mat(0xcfd3d0, { rough: 0.85 }) });
+        MV.box(g, 0.6, 0.5, 0.6, null, -1.6, 0.3, 0.9, { material: MV.mat(0x3a3f48, { rough: 0.8 }) });
+        MV.textPlane(g, [k ? 'TEAM BLUE' : 'TEAM RED'], 2.4, 0, 1.55, 1.35, { px: 110, color: '#fff8ec', pad: 0.2, bg: 'rgba(44,50,58,0.85)' });
+        MV.flatten(g);
+      });
+      // 작은 연못 · 갈대
+      var pond = new T.Mesh(new T.CircleGeometry(4.2, 36),
+        new T.MeshStandardMaterial({ color: 0x7fc4d8, roughness: 0.1, metalness: 0.45 }));
+      pond.rotation.x = -Math.PI / 2;
+      pond.scale.set(1.5, 0.9, 1);
+      pond.position.set(44, 0.03, 64);
+      MV.root.add(pond);
+      var rim = new T.Mesh(new T.TorusGeometry(4.2, 0.22, 6, 40), MV.mat(0xc9b48d, { rough: 0.95 }));
+      rim.rotation.x = Math.PI / 2;
+      rim.scale.set(1.5, 0.9, 1);
+      rim.position.set(44, 0.05, 64);
+      MV.root.add(rim);
+      var reeds = [];
+      for (var i = 0; i < 26; i++) {
+        var a = i / 26 * Math.PI * 2;
+        reeds.push({ x: 44 + Math.cos(a) * 4.5, y: 0.32, z: 64 + Math.sin(a) * 2.6, ry: a, sx: 1, sy: 1, sz: 1 });
+      }
+      MV.inst(MV.root, MV.coneGeo(0.05, 0.62, 3), MV.mat(0x6aa85a, { rough: 0.9 }), reeds, { shadow: false });
+      // 건초 더미 · 타이어
+      [[24, 54], [26.5, 55.4], [52, 58]].forEach(function (p, i) {
+        MV.cyl(MV.root, 0.55, 0.55, 1.1, null, p[0], 0.55, p[1], { seg: 10, rx: Math.PI / 2, material: MV.mat(0xd9c07a, { rough: 0.95 }), ry: i });
+      });
+      [[12, 66], [13.4, 66.8]].forEach(function (p) {
+        for (var k = 0; k < 3; k++) {
+          MV.cyl(MV.root, 0.35, 0.35, 0.24, null, p[0], 0.12 + k * 0.26, p[1], { seg: 10, material: MV.mat(0x2e2e36, { rough: 0.9 }) });
+        }
+      });
+      // 마샬 초소
+      (function hut() {
+        var g = MV.group(MV.root, 66, 0, 66, -0.5);
+        MV.box(g, 1.8, 1.9, 1.8, null, 0, 0.95, 0, { material: MV.mat(0xe8e2d0, { rough: 0.9 }) });
+        MV.box(g, 2.0, 0.14, 2.0, null, 0, 1.98, 0, { material: MV.mat(0xd35a42, { rough: 0.8 }) });
+        MV.box(g, 1.5, 0.5, 0.06, null, 0, 1.3, 0.92, { material: MV.mat(0x9fd4e0, { metal: 0.4, rough: 0.2 }) });
+        MV.flatten(g);
+      })();
+    })();
+
+    // ---- 피트 레인 끝을 트랙 가장자리로 자연스럽게 잇는 진입·진출 램프
+    [[-76, 45.2, -70, 47.6], [-21, 45.2, -28, 47.9]].forEach(function (r) {
+      var g = MV.group(MV.root, 0, 0, 0, 0);
+      MV.ribbon(g, [[r[0], r[1]], [r[0] + (r[2] - r[0]) * 0.5, r[1] + (r[3] - r[1]) * 0.5], [r[2], r[3]]], 2.6, 0.048, 0xa9afb3, { rough: 0.85 });
+      MV.ribbon(g, [[r[0], r[1]], [r[2], r[3]]], 0.08, 0.054, 0xf7f4ea, { rough: 0.8 });
+    });
+
+    // ---- 스폰서 보드 (남쪽 스트레이트 바깥)
+    (function boards() {
+      var names = ['RUST PET GRAND PRIX', '순수 러스트', 'SOLAR COOP', 'LLM 펫'];
+      names.forEach(function (name, i) {
+        var x = -44 + i * 30, z = 84.5;
+        var g = MV.group(MV.root, x, 0, z, Math.PI);
+        MV.box(g, 7.0, 1.5, 0.24, null, 0, 1.1, 0, { material: MV.mat([0x2f4f6a, 0xc4503c, 0x3f7a6d, 0x8a6a48][i], { rough: 0.8 }) });
+        MV.box(g, 7.2, 0.14, 0.3, null, 0, 1.9, 0, { material: MV.mat(0xf4efe2, { rough: 0.8 }), shadow: false });
+        [-2.6, 2.6].forEach(function (px) { MV.cyl(g, 0.08, 0.1, 0.7, 0x6f7a80, px, 0.35, 0, { seg: 6 }); });
+        MV.textPlane(g, [name], 5.6, 0, 1.15, -0.14, { px: 120, color: '#fff8ec', pad: 0.2, ry: Math.PI });
+        MV.flatten(g);
+      });
+    })();
   };
 
   // ---------------------------------------------------------------- 자동차
@@ -275,6 +348,43 @@
     });
     MV.box(g, 0.1, 0.12, 0.7, null, 1.05, 0.5, 0, { material: MV.mat(0xfff3c8, { emissive: 0xffd27a, emissiveIntensity: 0.7, rough: 0.4 }) });
     MV.box(g, 0.1, 0.1, 0.62, null, -1.06, 0.5, 0, { material: MV.mat(0xe05a4a, { emissive: 0x8a1f16, emissiveIntensity: 0.5, rough: 0.4 }) });
+    return g;
+  };
+
+  // 로봇이 타는 카트 — 자동차 경기에서 맨몸으로 달리지 않게(v3.2)
+  MV.makeKart = function (parent, color) {
+    var g = new T.Group();
+    var body = MV.mat(color || 0xe0603c, { metal: 0.3, rough: 0.45 });
+    var dark = MV.mat(0x2a2c33, { metal: 0.55, rough: 0.4 });
+    var chrome = MV.mat(0xd8dde2, { metal: 0.8, rough: 0.25 });
+    MV.rbox(g, 1.5, 0.2, 1.02, 0.12, null, 0, 0.28, 0, { material: body });
+    MV.rbox(g, 0.62, 0.12, 0.52, 0.06, null, -0.18, 0.42, 0, { material: dark });
+    // 앞 코 · 스포일러
+    MV.rbox(g, 0.46, 0.16, 0.86, 0.08, null, 0.66, 0.34, 0, { material: body });
+    MV.box(g, 0.1, 0.05, 0.9, null, 0.86, 0.2, 0, { material: dark, shadow: false });
+    MV.box(g, 0.16, 0.06, 0.98, null, -0.74, 0.62, 0, { material: body });
+    [-0.5, 0.5].forEach(function (z) {
+      MV.box(g, 0.06, 0.22, 0.06, null, -0.74, 0.5, z, { material: dark, shadow: false });
+    });
+    // 바퀴 4
+    [[0.5, 0.46], [0.5, -0.46], [-0.5, 0.5], [-0.5, -0.5]].forEach(function (w, i) {
+      MV.cyl(g, 0.21, 0.21, 0.16, null, w[0], 0.21, w[1], {
+        material: MV.mat(0x22232a, { rough: 0.85 }), seg: 12, rx: Math.PI / 2
+      });
+      MV.cyl(g, 0.09, 0.09, 0.18, null, w[0], 0.21, w[1], { material: chrome, seg: 10, rx: Math.PI / 2 });
+    });
+    // 핸들 · 계기
+    MV.cyl(g, 0.14, 0.14, 0.03, 0x2a2c33, 0.26, 0.56, 0, { seg: 12, rx: 0.9, material: dark });
+    MV.box(g, 0.04, 0.18, 0.04, null, 0.32, 0.46, 0, { material: chrome, shadow: false });
+    // 롤 바
+    [[-0.28], [0.28]].forEach(function (z) {
+      MV.box(g, 0.05, 0.42, 0.05, null, -0.34, 0.62, z[0], { material: chrome, shadow: false });
+    });
+    MV.box(g, 0.05, 0.05, 0.6, null, -0.34, 0.82, 0, { material: chrome, shadow: false });
+    // 번호판 · 헤드라이트
+    MV.box(g, 0.02, 0.12, 0.24, null, 0.9, 0.36, 0, { material: MV.mat(0xfff4d5, { emissive: 0xffd98a, emissiveIntensity: 0.6, rough: 0.4 }), shadow: false });
+    MV.flatten(g);
+    (parent || MV.root).add(g);
     return g;
   };
 
@@ -320,47 +430,249 @@
     // 지붕 환기
     MV.cyl(g, 0.4, 0.4, 0.5, 0xb9c4c8, 1.6, 3.3, 1.4, { seg: 10, rough: 0.7 });
     MV.cyl(g, 0.36, 0.36, 0.5, 0xb9c4c8, 1.6, 3.3, -1.4, { seg: 10, rough: 0.7 });
-    // 앞 리프트 위 로봇
-    MV.makeRobot({ x: REPAIR.cx - 4.6, z: REPAIR.cz + 2.0, face: Math.PI / 2, color: 0x98a6c4 });
+    // 앞 리프트 위 로봇 (정비 중)
+    (function repBot() {
+      var rb = MV.group(MV.root, REPAIR.cx - 4.7, 0.62, REPAIR.cz + 1.9, Math.PI / 2);
+      MV.rbox(rb, 0.68, 0.42, 0.46, 0.08, null, 0, 0.2, 0, { material: MV.mat(0x9aa6c4, { metal: 0.35, rough: 0.5 }) });
+      MV.box(rb, 0.5, 0.1, 0.4, null, 0, 0.44, 0, { material: MV.mat(0x2b2b33, { metal: 0.6, rough: 0.4 }) });
+      MV.rbox(rb, 0.46, 0.26, 0.34, 0.06, null, 0, 0.62, 0.02, { material: MV.mat(0x9aa6c4, { metal: 0.35, rough: 0.5 }) });
+      [-0.12, 0.12].forEach(function (x) {
+        MV.cyl(rb, 0.06, 0.06, 0.06, 0x101018, x, 0.62, 0.19, { seg: 8, rx: Math.PI / 2, material: MV.mat(0x101018, { metal: 0.7, rough: 0.2 }) });
+      });
+      MV.sph(rb, 0.06, null, 0, 0.22, 0.24, { material: MV.mat(0xfff0c4, { emissive: 0x8fd6ff, emissiveIntensity: 1.4, rough: 0.3 }) });
+      [-1, 1].forEach(function (s) {
+        MV.box(rb, 0.24, 0.2, 0.5, null, s * 0.3, -0.06, 0, { material: MV.mat(0x2b2b33, { metal: 0.7, rough: 0.4 }) });
+        MV.cyl(rb, 0.08, 0.08, 0.06, 0x2b2b33, s * 0.42, -0.05, 0.15, { seg: 10, rz: Math.PI / 2, material: MV.mat(0x2b2b33, { metal: 0.7, rough: 0.4 }) });
+        MV.cyl(rb, 0.08, 0.08, 0.06, 0x2b2b33, s * 0.42, -0.05, -0.15, { seg: 10, rz: Math.PI / 2, material: MV.mat(0x2b2b33, { metal: 0.7, rough: 0.4 }) });
+      });
+      MV.flatten(rb);
+    })();
     return g;
   }
 
   // ---------------------------------------------------------------- 상가 거리
+  // 상가 6칸 — 클로드판 축척(한 칸 6.9m 폭 · 4.8m 깊이 · 3.2m 높이)
+  //  설계 단위: 폭(z) 4.6 · 깊이(x) 3.2 · 벽높이 2.1
+  var SHOP_W = 4.6, SHOP_D = 3.2, SHOP_H = 2.1;
+  function shopZ(i) { return (i - 2.5) * (SHOP_W + 0.3); }
+
+  function shopGoods(g, idx, col) {
+    // 업종별 소품 — 가게 앞(서쪽 x=-SHOP_D/2 부근)에 진열한다.
+    var fx = -SHOP_D / 2 - 0.15;
+    if (idx === 0) {                      // 씽씽 장비 — 공구 상자·사다리·드릴
+      MV.box(g, 0.5, 0.28, 0.7, null, fx - 0.3, 0.14, -1.5, { material: MV.mat(0xd8a13a, { rough: 0.7 }) });
+      MV.box(g, 0.42, 0.24, 0.6, null, fx - 0.28, 0.4, -1.45, { material: MV.mat(0xc4882e, { rough: 0.7 }), ry: 0.12 });
+      var ld = MV.group(g, fx - 0.34, 0, 1.35, 0.06);
+      [-0.16, 0.16].forEach(function (x) {
+        MV.box(ld, 0.06, 1.6, 0.06, null, x, 0.8, 0, { material: MV.mat(0xc9a26a, { rough: 0.85 }), rx: 0.1 });
+      });
+      for (var r = 0; r < 5; r++) MV.box(ld, 0.38, 0.045, 0.06, null, 0, 0.2 + r * 0.3, 0, { material: MV.mat(0xd8b98d, { rough: 0.85 }) });
+      MV.box(g, 0.22, 0.16, 0.3, null, fx - 0.1, 0.08, -0.6, { material: MV.mat(0x4f6f8a, { rough: 0.6 }) });
+    } else if (idx === 1) {               // 뚝딱 건축 — 벽돌·판재·손수레
+      var bricks = [];
+      for (var b = 0; b < 14; b++) {
+        bricks.push({ x: fx - 0.2 - (b % 2) * 0.22, y: 0.06 + Math.floor(b / 4) * 0.12, z: -1.9 + (b % 4) * 0.24, ry: (b % 3) * 0.1 });
+      }
+      MV.inst(g, MV.boxGeo(0.2, 0.11, 0.22), MV.mat(0xb5694f, { rough: 0.95 }), bricks, { shadow: false });
+      for (var pl = 0; pl < 5; pl++) {
+        MV.box(g, 0.14, 0.06, 1.6, null, fx - 0.24, 0.04 + pl * 0.07, 0.5, { material: MV.mat(0xd8b98d, { rough: 0.9 }), ry: 0.03 * pl });
+      }
+      MV.box(g, 0.44, 0.3, 0.62, null, fx - 0.5, 0.26, 1.5, { material: MV.mat(0x8a9199, { metal: 0.4, rough: 0.6 }) });
+      MV.cyl(g, 0.16, 0.16, 0.06, 0x33343a, fx - 0.52, 0.14, 1.32, { seg: 10, rx: Math.PI / 2, material: MV.mat(0x33343a, { rough: 0.9 }) });
+    } else if (idx === 2) {               // 포근 가구 — 소파·의자·스탠드
+      var sg = MV.group(g, fx - 0.26, 0, -0.9, 1.57);
+      MV.rbox(sg, 1.0, 0.3, 0.6, 0.1, null, 0, 0.3, 0, { material: MV.mat(0xc98a6a, { rough: 0.85 }) });
+      MV.rbox(sg, 1.0, 0.42, 0.18, 0.08, null, 0, 0.55, -0.22, { material: MV.mat(0xc98a6a, { rough: 0.85 }) });
+      [-0.42, 0.42].forEach(function (x) { MV.rbox(sg, 0.16, 0.34, 0.58, 0.07, null, x, 0.42, 0, { material: MV.mat(0xb87a5c, { rough: 0.85 }) }); });
+      MV.cyl(g, 0.22, 0.22, 0.06, 0xd9c8a8, fx - 0.3, 0.4, 1.2, { seg: 12, material: MV.mat(0xf0e2c4, { rough: 0.8 }) });
+      MV.cyl(g, 0.04, 0.04, 0.4, 0x8a6a48, fx - 0.3, 0.2, 1.2, { seg: 6 });
+      MV.cone(g, 0.18, 0.2, 0xfff0c8, fx - 0.3, 0.62, 1.2, { seg: 8, material: MV.mat(0xfff0c8, { emissive: 0xffcf7a, emissiveIntensity: 0.5, rough: 0.7 }) });
+    } else if (idx === 3) {               // 냠냠 마트 — 과일 상자·채소 바구니
+      var fruitCols = [0xe2604c, 0xf2a03c, 0xd8c23a, 0x8fb84a, 0x9a5fb0];
+      for (var cr = 0; cr < 4; cr++) {
+        var cz = -1.75 + cr * 0.62;
+        MV.box(g, 0.62, 0.28, 0.5, null, fx - 0.28, 0.2, cz, { material: MV.mat(0xc9a26a, { rough: 0.92 }) });
+        var fr = [];
+        for (var f2 = 0; f2 < 6; f2++) fr.push({ x: fx - 0.5 + (f2 % 2) * 0.2, y: 0.4, z: cz - 0.16 + Math.floor(f2 / 2) * 0.16, s: 0.9 });
+        MV.inst(g, MV.sphGeo(0.085, 7, 6), MV.mat(fruitCols[cr], { rough: 0.75 }), fr, { shadow: false });
+      }
+      // 채소 바구니 + 가격 팻말
+      MV.cyl(g, 0.34, 0.28, 0.26, 0xb08a5a, fx - 0.4, 0.13, 1.5, { seg: 12, rough: 0.9 });
+      var veg = [];
+      for (var v2 = 0; v2 < 7; v2++) veg.push({ x: fx - 0.4 + Math.cos(v2) * 0.18, y: 0.28, z: 1.5 + Math.sin(v2) * 0.18, s: 1.1, sy: 0.8 });
+      MV.inst(g, MV.sphGeo(0.09, 6, 5), MV.mat(0x6aa83c, { rough: 0.85 }), veg, { shadow: false });
+      MV.box(g, 0.02, 0.24, 0.02, null, fx - 0.1, 0.14, 1.86, { material: MV.mat(0xd8c8a8, { rough: 0.9 }), shadow: false });
+      MV.box(g, 0.16, 0.12, 0.01, null, fx - 0.1, 0.24, 1.86, { material: MV.mat(0xfffaf0, { rough: 0.9 }), shadow: false });
+    } else if (idx === 4) {               // 달콤 카페 — 야외 테이블·의자·칠판
+      [[0.4, -1.5], [0.4, 1.35]].forEach(function (p, k) {
+        var tg = MV.group(g, fx - 0.55, 0, p[1], 0);
+        MV.cyl(tg, 0.34, 0.34, 0.05, null, 0, 0.5, 0, { material: MV.mat(0xf6ecd8, { rough: 0.8 }), seg: 14 });
+        MV.cyl(tg, 0.04, 0.04, 0.5, 0x7d8794, 0, 0.25, 0, { seg: 6, material: MV.mat(0x7d8794, { metal: 0.5, rough: 0.5 }) });
+        MV.cyl(tg, 0.2, 0.24, 0.03, 0x6b5a49, 0, 0.02, 0, { seg: 10 });
+        MV.cyl(tg, 0.05, 0.045, 0.07, 0xfff8ec, 0, 0.56, 0, { seg: 10, material: MV.mat(0xfff8ec, { rough: 0.5 }) });
+        MV.cyl(tg, 0.045, 0.04, 0.05, 0xc98a4a, 0, 0.615, 0, { seg: 10, material: MV.mat(0x6b4226, { rough: 0.6 }) });
+        [-1, 1].forEach(function (s2) {
+          var ch = MV.group(tg, s2 * 0.5, 0, 0, 0);
+          MV.box(ch, 0.3, 0.04, 0.3, null, 0, 0.3, 0, { material: MV.mat(0xd8b98d, { rough: 0.85 }) });
+          MV.box(ch, 0.05, 0.34, 0.3, null, s2 * 0.13, 0.5, 0, { material: MV.mat(0xd8b98d, { rough: 0.85 }) });
+          [[-0.11, -0.11], [0.11, 0.11], [-0.11, 0.11]].forEach(function (l) {
+            MV.box(ch, 0.03, 0.3, 0.03, null, l[0], 0.15, l[1], { material: MV.mat(0x8a6642, { rough: 0.85 }) });
+          });
+        });
+      });
+      var cb = MV.group(g, fx - 0.1, 0, 2.0, 0.3);
+      MV.box(cb, 0.06, 0.8, 0.5, null, 0, 0.55, 0, { material: MV.mat(0x2f3238, { rough: 0.9 }) });
+      MV.box(cb, 0.07, 0.52, 0.36, null, -0.01, 0.6, 0, { material: MV.mat(0x24262b, { rough: 0.95 }) });
+      [-0.3, 0.3].forEach(function (z) { MV.box(cb, 0.05, 0.15, 0.05, null, 0, 0.08, z, { material: MV.mat(0x6b5a49, { rough: 0.9 }) }); });
+    } else {                              // 번쩍 충전소 — 충전 기둥·케이블
+      var eg = MV.group(g, fx - 0.55, 0, -1.2, 0);
+      MV.rbox(eg, 0.5, 1.1, 0.34, 0.08, null, 0, 0.55, 0, { material: MV.mat(0xf2f4f6, { rough: 0.6 }) });
+      MV.box(eg, 0.42, 0.3, 0.06, null, 0, 0.86, 0.2, { material: MV.mat(0x2b3a44, { metal: 0.4, rough: 0.3 }), shadow: false });
+      MV.box(eg, 0.16, 0.16, 0.04, null, 0, 0.86, 0.24, { material: MV.mat(0xffd166, { emissive: 0xffb020, emissiveIntensity: 1.1, rough: 0.4 }), shadow: false });
+      MV.cyl(eg, 0.02, 0.02, 0.6, 0x2f3238, 0.18, 0.7, 0.3, { seg: 6, rx: 0.5, ry: 0.4, material: MV.mat(0x33363c, { rough: 0.8 }) });
+      MV.box(eg, 0.2, 0.26, 0.14, null, 0.18, 0.42, 0.62, { material: MV.mat(0x33363c, { rough: 0.8 }) });
+      MV.cyl(g, 0.28, 0.3, 0.14, 0xfff3c8, fx - 0.9, 0.07, 1.4, { seg: 12, material: MV.mat(0xe8e2d4, { rough: 0.9 }) });
+    }
+  }
+
   function buildShops() {
-    // 거리 광장
-    var plaza = MV.roundedRectPoints(17.0, 26.4, -10.4, 10.4, 4.0, 2);
-    MV.ribbon(MV.root, plaza, 0.0, 0.0, 0xe9d3a8, { closed: false });
-    MV.ribbon(MV.root, plaza, 2.2, 0.018, 0xe9d3a8, { closed: true, rough: 0.97 });
+    // ---- 보도 · 광장 (마을 쪽에서 가게 앞까지)
+    var walk = MV.roundedRectPoints(17.6, 22.2, -16.2, 16.2, 3.0, 1.6);
+    MV.ribbon(MV.root, walk, 2.6, 0.014, 0xe2c793, { closed: true, rough: 0.98 });
+    MV.ribbon(MV.root, walk, 2.3, 0.02, 0xefddb6, { closed: true, rough: 0.97 });
+    // 보도 타일 결 (두 줄)
+    var tiles = [];
+    for (var t = 0; t < 34; t++) {
+      for (var c = 0; c < 2; c++) tiles.push({ x: 18.2 + c * 1.5, y: 0.024, z: -15.2 + t * 0.92, sx: 1, sy: 1, sz: 1 });
+    }
+    MV.inst(MV.root, MV.boxGeo(1.3, 0.004, 0.06), MV.mat(0xe0c898, { rough: 0.95 }), tiles, { shadow: false });
+    // 가게 앞 연석
+    MV.curbs([[17.8, -15.6], [17.8, 15.6]], 0.0, 0.05, 0xdcc9a4, 0.5);
 
     SHOPS.forEach(function (s, idx) {
-      var g = MV.group(MV.root, 23.4, 0, s.z, 0);
-      var wall = MV.mat(new T.Color(s.color).lerp(new T.Color(0xffffff), 0.66), { rough: 0.88 });
-      var dark = MV.mat(s.color, { rough: 0.7 });
-      MV.box(g, 2.3, 2.5, 3.0, null, 0, 1.25, 0, { material: wall });
-      MV.box(g, 2.5, 0.24, 3.2, null, 0, 2.6, 0, { material: dark });
-      // 차양 (서쪽)
-      MV.box(g, 0.9, 0.09, 2.9, null, -1.5, 2.1, 0, { material: MV.mat(s.color, { rough: 0.8 }), rz: -0.16 });
-      // 진열창 + 문
-      MV.box(g, 0.05, 1.0, 2.0, null, -1.17, 1.15, 0, { material: MV.mat(0xbfe4ea, { metal: 0.5, rough: 0.15 }) });
-      MV.box(g, 0.08, 1.9, 0.1, null, -1.2, 0.95, 1.1, { material: dark });
-      // 간판
-      MV.textPlane(g, [s.name], 2.6, -1.26, 2.32, 0, { px: 120, ry: -Math.PI / 2, color: '#fffaf0', pad: 0.3, bg: 'rgba(60,50,44,0.62)' });
-      // 상자·화분
-      MV.box(g, 0.5, 0.4, 0.6, null, -1.5, 0.22, -1.1, { material: MV.mat(0xd8b98d, { rough: 0.9 }) });
-      MV.box(g, 0.36, 0.3, 0.4, null, -1.5, 0.15, -0.7, { material: MV.mat(0xc7a373, { rough: 0.9 }) });
-      MV.cyl(g, 0.16, 0.13, 0.24, 0xd9b28a, -1.45, 0.14, 1.55, { seg: 8 });
-      MV.sph(g, 0.2, 0x74bd5c, -1.45, 0.34, 1.55, { wseg: 6, hseg: 5 });
-      // 남쪽 옆면 — 마을 정면에서 볼 때도 가게로 읽히게
-      MV.box(g, 2.0, 0.9, 0.05, null, 0, 1.35, 1.53, { material: MV.mat(0xbfe4ea, { metal: 0.4, rough: 0.2 }) });
-      MV.box(g, 2.1, 0.16, 0.12, null, 0, 2.02, 1.6, { material: MV.mat(s.color, { rough: 0.8 }) });
-      MV.sph(g, 0.11, [0xff9d8a, 0xffd166, 0x8fd6b4, 0x9fc2f2][idx % 4], 0.75, 2.4, 1.6, { wseg: 6, hseg: 5 });
-      // 지붕 위 표지
-      if (idx === 5) {
-        MV.cone(g, 0.16, 0.34, 0xffd166, 0, 2.9, 0, { seg: 4, ry: 0.7, material: MV.mat(0xffd166, { emissive: 0x7a5a12, emissiveIntensity: 0.5 }) });
+      var g = MV.group(MV.root, 23.4, 0, shopZ(idx), 0);
+      var base = new T.Color(s.color);
+      var wall = MV.mat(base.clone().lerp(new T.Color(0xfff8ec), 0.7), { rough: 0.9 });
+      var band = MV.mat(base, { rough: 0.75 });
+      var cream = MV.mat(0xfaf2e2, { rough: 0.85 });
+      var glass = MV.mat(0x86bfcf, { metal: 0.45, rough: 0.12, emissive: 0x223a44, emissiveIntensity: 0.25 });
+      var dx = -SHOP_D / 2;
+
+      // 기단 · 몸체 · 벽
+      MV.rbox(g, SHOP_D + 0.3, 0.16, SHOP_W + 0.24, 0.03, null, 0, 0.08, 0, { material: MV.mat(0xdccbb0, { rough: 0.93 }) });
+      MV.box(g, SHOP_D, SHOP_H, SHOP_W, null, 0, SHOP_H / 2 + 0.14, 0, { material: wall });
+      MV.box(g, SHOP_D + 0.16, 0.1, SHOP_W + 0.16, null, 0, 0.22, 0, { material: MV.mat(0xe6dbc4, { rough: 0.9 }) });
+      // 지붕 — 평지붕 + 난간
+      MV.box(g, SHOP_D + 0.5, 0.14, SHOP_W + 0.5, null, 0, SHOP_H + 0.2, 0, { material: MV.mat(0xc9c0ad, { rough: 0.92 }) });
+      var par = MV.mat(base.clone().lerp(new T.Color(0xffffff), 0.35), { rough: 0.8 });
+      [[0, SHOP_W / 2 + 0.2, SHOP_D + 0.5, 0.12], [0, -SHOP_W / 2 - 0.2, SHOP_D + 0.5, 0.12]].forEach(function (p) {
+        MV.box(g, p[2], 0.34, p[3], null, 0, SHOP_H + 0.4, p[1], { material: par });
+      });
+      // 옥상 AC·환기
+      MV.box(g, 0.7, 0.4, 0.8, null, 0.5, SHOP_H + 0.42, -1.2, { material: MV.mat(0xbfc7cc, { metal: 0.4, rough: 0.7 }) });
+      MV.cyl(g, 0.12, 0.12, 0.3, 0xb0b8bd, 0.5, SHOP_H + 0.7, -1.2, { seg: 8 });
+      if (idx % 2 === 0) MV.sph(g, 0.1, 0xcfd6dc, -0.9, SHOP_H + 0.35, 1.6, { wseg: 6, hseg: 5 });
+
+      // ---- 서쪽 정면: 진열창 · 문
+      // 창틀
+      MV.rbox(g, 0.12, 1.5, SHOP_W - 0.5, 0.02, null, dx - 0.02, 1.1, 0, { material: cream });
+      MV.box(g, 0.05, 1.24, SHOP_W - 0.64, null, dx - 0.1, 1.1, 0, { material: glass, shadow: false });
+      // 창살 3 + 세로 1
+      [-1.3, 0.3, 1.7].forEach(function (z) {
+        MV.box(g, 0.07, 1.24, 0.05, null, dx - 0.12, 1.1, z, { material: cream, shadow: false });
+      });
+      MV.box(g, 0.07, 0.05, SHOP_W - 0.64, null, dx - 0.12, 1.1, 0, { material: cream, shadow: false });
+      MV.box(g, 0.07, 0.05, SHOP_W - 0.64, null, dx - 0.12, 0.58, 0, { material: cream, shadow: false });
+      // 창 안쪽 진열대 실루엣
+      for (var sh = 0; sh < 3; sh++) {
+        MV.box(g, 0.3, 0.05, SHOP_W - 0.9, null, dx + 0.16, 0.7 + sh * 0.32, 0, { material: MV.mat(0xd8cdb8, { rough: 0.9 }), shadow: false });
       }
+      // 출입문 (남쪽 끝)
+      var dz = SHOP_W / 2 - 0.62;
+      MV.rbox(g, 0.14, 1.75, 1.0, 0.03, null, dx - 0.02, 0.9, dz, { material: cream });
+      MV.box(g, 0.06, 1.5, 0.76, null, dx - 0.09, 0.88, dz, { material: glass, shadow: false });
+      MV.box(g, 0.05, 1.5, 0.06, null, dx - 0.11, 0.88, dz, { material: cream, shadow: false });
+      MV.cyl(g, 0.03, 0.03, 0.26, 0xd8b062, dx - 0.14, 0.9, dz + 0.28, { seg: 6, rx: Math.PI / 2, material: MV.mat(0xd8b062, { metal: 0.6, rough: 0.4 }) });
+      // 문턱 · 매트
+      MV.box(g, 0.7, 0.06, 1.1, null, dx - 0.34, 0.17, dz, { material: MV.mat(0xe2d6bd, { rough: 0.9 }) });
+      MV.box(g, 0.62, 0.02, 0.9, null, dx - 0.42, 0.19, dz, { material: MV.mat(0x8a5a44, { rough: 0.95 }), shadow: false });
+
+      // ---- 줄무늬 차양 (서쪽으로 들쭉날쭉)
+      var aw = MV.group(g, dx - 0.1, 1.95, 0, 0);
+      aw.rotation.z = 0.24;
+      var stripes = 9, sw = (SHOP_W + 0.2) / stripes;
+      for (var st = 0; st < stripes; st++) {
+        MV.box(aw, 1.0, 0.06, sw * 0.96, null, -0.45, 0, -SHOP_W / 2 - 0.1 + sw * (st + 0.5),
+          { material: MV.mat(st % 2 ? s.color : 0xfdf7ea, { rough: 0.9 }), shadow: false });
+      }
+      // 차양 끝 물결 (조각 술)
+      var sc = [];
+      for (var k = 0; k < stripes; k++) {
+        if (k % 2) continue;
+        sc.push({ x: -0.93, y: -0.12, z: -SHOP_W / 2 - 0.1 + sw * (k + 0.5), s: 0.72 });
+      }
+      MV.inst(aw, MV.sphGeo(0.1, 6, 5), MV.mat(s.color, { rough: 0.85 }), sc, { shadow: false });
+      // 차양 지지대
+      [-SHOP_W / 2 + 0.3, SHOP_W / 2 - 0.3].forEach(function (z) {
+        MV.box(g, 0.06, 0.06, 0.9, null, dx - 0.55, 1.86, z, { material: MV.mat(0x8a9199, { metal: 0.5, rough: 0.5 }), shadow: false });
+      });
+
+      // ---- 입체 간판 (테두리·조명)
+      var sg = MV.group(g, dx - 0.16, SHOP_H + 0.16, 0, 0);
+      MV.box(sg, 0.18, 0.8, SHOP_W - 0.14, null, 0, 0, 0, { material: MV.mat(0x3a3630, { rough: 0.8 }) });
+      MV.box(sg, 0.06, 0.66, SHOP_W - 0.26, null, -0.1, 0, 0, { material: band });
+      MV.box(sg, 0.05, 0.84, 0.07, null, -0.16, 0, SHOP_W / 2 - 0.1, { material: cream, shadow: false });
+      MV.box(sg, 0.05, 0.84, 0.07, null, -0.16, 0, -SHOP_W / 2 + 0.1, { material: cream, shadow: false });
+      MV.textPlane(sg, [s.name], 3.3, -0.14, 0, 0, { px: 96, ry: -Math.PI / 2, color: '#fffaf0', pad: 0.24, bg: 'rgba(52,44,38,0.35)' });
+      // 간판 아래 작은 조명 3개
+      var lights = [];
+      for (var l = 0; l < 3; l++) lights.push({ x: -0.12, y: -0.45, z: -1.2 + l * 1.2 });
+      MV.inst(sg, MV.sphGeo(0.05, 6, 5), MV.mat(0xfff0c8, { emissive: 0xffca6e, emissiveIntensity: 1.3, rough: 0.4 }), lights, { shadow: false });
+
+      // ---- 처마 밑 매다는 등
+      var lamp = MV.group(g, dx - 0.3, 1.78, dz - 1.15, 0);
+      MV.cyl(lamp, 0.015, 0.015, 0.18, 0x8a9199, 0, 0.09, 0, { seg: 4 });
+      MV.cone(lamp, 0.1, 0.1, null, 0, 0.0, 0, { material: MV.mat(0x3a3f48, { rough: 0.8 }), seg: 8 });
+      MV.sph(lamp, 0.055, null, 0, -0.08, 0, { material: MV.mat(0xfff4d5, { emissive: 0xffca6e, emissiveIntensity: 1.4, rough: 0.35 }) });
+
+      // ---- 화분 · 상자 · 소품
+      MV.cyl(g, 0.22, 0.17, 0.32, 0xc9a276, dx - 0.35, 0.16, -SHOP_W / 2 + 0.32, { seg: 10, rough: 0.9 });
+      MV.sph(g, 0.26, 0x6fb85f, dx - 0.35, 0.42, -SHOP_W / 2 + 0.32, { wseg: 7, hseg: 5 });
+      shopGoods(g, idx, s.color);
+
+      // 뒷면 — 서비스 문·환기구·쓰레기통 (놀이공원 쪽에서 볼 때)
+      MV.rbox(g, 0.1, 1.5, 0.8, 0.02, null, SHOP_D / 2 + 0.02, 0.85, -0.9, { material: MV.mat(0x8a93a0, { metal: 0.4, rough: 0.5 }) });
+      [-0.1, 0.5].forEach(function (z) {
+        MV.box(g, 0.05, 0.3, 0.4, null, SHOP_D / 2 + 0.04, 1.6, z, { material: MV.mat(0x9aa3ab, { metal: 0.4, rough: 0.6 }), shadow: false });
+      });
+      MV.cyl(g, 0.26, 0.3, 0.7, null, SHOP_D / 2 + 0.5, 0.35, 1.1, { material: MV.mat(0x5f6a63, { rough: 0.85 }), seg: 10 });
+      MV.cyl(g, 0.28, 0.28, 0.06, null, SHOP_D / 2 + 0.5, 0.72, 1.1, { material: MV.mat(0x4a524c, { rough: 0.85 }), seg: 10 });
+      // 옆면 창 (남쪽 벽) — 골목에서도 가게로 읽히게
+      MV.box(g, SHOP_D * 0.5, 0.7, 0.06, null, 0.2, 1.35, SHOP_W / 2 + 0.02, { material: glass, shadow: false });
+      MV.box(g, SHOP_D * 0.5 + 0.12, 0.08, 0.1, null, 0.2, 1.74, SHOP_W / 2 + 0.03, { material: cream, shadow: false });
+
+      MV.flatten(g);
     });
-    // 가로등·끈 조명
-    for (var i = 0; i < 5; i++) MV.lamp(20.0, -8.8 + i * 4.4, 2.2);
+
+    // ---- 거리 가로등·벤치·쓰레기통·화분
+    [-12.8, -6.4, 6.4, 12.8].forEach(function (z) { MV.lamp(19.4, z, 2.4); });
+    [[-13.6, 1], [-6.4, -1], [6.4, 1], [13.6, -1]].forEach(function (p) {
+      MV.bench(18.6, p[0], -Math.PI / 2);
+      MV.cyl(MV.root, 0.17, 0.15, 0.46, null, 18.0, 0.23, p[0] + p[1] * 0.9, { material: MV.mat(0x6f7a6a, { rough: 0.85 }), seg: 12 });
+    });
+    // 화분 줄 — 보도 가장자리
+    for (var pf = 0; pf < 6; pf++) {
+      var pz2 = -14.0 + pf * 5.6;
+      MV.cyl(MV.root, 0.26, 0.2, 0.4, 0xb98a62, 20.8, 0.2, pz2, { seg: 12, rough: 0.9 });
+      MV.flowers(MV.root, 20.8, pz2, 0.26, 6, [0xff9db5, 0xffd166, 0xfff3e2], pf);
+    }
+    // 거리 표지 (마을 → 상가)
+    (function shopSign() {
+      var g = MV.group(MV.root, 18.4, 0, -16.5, 0.35);
+      MV.cyl(g, 0.08, 0.1, 2.3, 0x8a6642, 0, 1.15, 0, { seg: 8, rough: 0.9 });
+      MV.box(g, 2.6, 0.8, 0.1, null, 0.35, 2.1, 0, { material: MV.mat(0xf7efdc, { rough: 0.85 }) });
+      MV.textPlane(g, ['상가 거리 →'], 2.3, 0.35, 2.12, 0.07, { px: 105, color: '#3c4a3a', pad: 0.22 });
+    })();
   }
 
   // ---------------------------------------------------------------- 협동조합 공장
@@ -468,8 +780,22 @@
     [-3.2, 3.2].forEach(function (x) {
       MV.box(g, 1.1, 1.1, 0.1, null, x, 1.7, -BANK.hd - 0.05, { material: MV.mat(0x9fd4e0, { metal: 0.5, rough: 0.15 }) });
     });
+    // 서·동 옆면 창 2개씩 + 뒤 창 1개 (광장·거리에서도 은행으로 읽히게)
+    [-1.9, 1.9].forEach(function (z) {
+      [-BANK.hw - 0.03, BANK.hw + 0.03].forEach(function (x, k) {
+        MV.box(g, 0.06, 1.15, 1.0, null, x, 1.75, z, { material: MV.mat(0x9fd4e0, { metal: 0.5, rough: 0.15 }) });
+        MV.box(g, 0.1, 0.14, 1.16, null, x + (k ? 0.02 : -0.02), 1.12, z, { material: MV.mat(0xe8ddc6, { rough: 0.8 }), shadow: false });
+      });
+    });
+    [-2.2, 2.2].forEach(function (x) {
+      MV.box(g, 1.0, 1.0, 0.06, null, x, 1.75, BANK.hd + 0.03, { material: MV.mat(0x9fd4e0, { metal: 0.5, rough: 0.15 }) });
+    });
+    // 지붕 처마 몰딩 · 측면 간판
+    MV.box(g, BANK.hw * 2 + 0.9, 0.16, BANK.hd * 2 + 0.9, null, 0, 3.4, 0, { material: MV.mat(0xe0d4bb, { rough: 0.85 }), shadow: false });
+    MV.textPlane(g, ['마을 은행'], 3.2, -BANK.hw - 0.08, 2.5, 0, { px: 110, color: '#3b3a33', pad: 0.24, bg: 'rgba(250,244,228,0.9)', ry: -Math.PI / 2 });
     // 동전 표시
     MV.cyl(g, 0.62, 0.62, 0.16, null, 0, 3.98, -BANK.hd + 0.2, { material: MV.mat(0xf2c14e, { metal: 0.7, rough: 0.3 }), seg: 20, rx: Math.PI / 2 });
+    MV.flatten(g);
     MV.textPlane(g, ['마을 은행'], 5.4, 0, 2.6, -BANK.hd - 0.62, { px: 128, color: '#3b3a33', pad: 0.28, bg: 'rgba(250,244,228,0.95)', border: 'rgba(160,145,110,0.8)' });
     return g;
   }
@@ -677,7 +1003,7 @@
     // 상가 → 마을 광장
     MV.ribbon(MV.root, [[23.4, -9.6], [26.2, -10.4], [29.4, -12.0]], 1.5, 0.019, 0xe9d3a8, { rough: 0.97 });
     // 은행 → 마을 광장
-    MV.ribbon(MV.root, [[31.5, 11.6], [32.6, 4.0], [34.0, -5.0]], 1.4, 0.019, 0xe9d3a8, { rough: 0.97 });
+    MV.ribbon(MV.root, [[31.5, 18.0], [31.8, 8.0], [33.4, -5.0]], 1.4, 0.019, 0xe9d3a8, { rough: 0.97 });
     // 광장 → 과수원
     MV.ribbon(MV.root, [[44.0, -6.6], [45.6, -3.2], [46.4, -2.0]], 1.4, 0.019, 0xe9d3a8, { rough: 0.97 });
     // 둘레 길 → 협동조합 공장 (북서쪽)
@@ -685,7 +1011,9 @@
     // 상가 → 은행
     MV.ribbon(MV.root, [[24.0, 9.0], [28.0, 10.6], [31.5, 11.6]], 1.5, 0.019, 0xe9d3a8, { rough: 0.97 });
     // 은행 → 단지
-    MV.ribbon(MV.root, [[31.0, 18.0], [26, 21.4], [21.0, 21.6]], 1.4, 0.019, 0xe9d3a8, { rough: 0.97 });
+    MV.ribbon(MV.root, [[27.0, 21.5], [23.0, 21.6], [21.0, 21.6]], 1.4, 0.019, 0xe9d3a8, { rough: 0.97 });
+    // 상가 남쪽 → 은행
+    MV.ribbon(MV.root, [[25.4, 16.2], [28.4, 19.0], [30.4, 20.6]], 1.3, 0.019, 0xe9d3a8, { rough: 0.97 });
     MV.ribbon(MV.root, [[2.6, 21.6], [11.8, 21.4], [21.0, 21.6]], 1.4, 0.019, 0xe9d3a8, { rough: 0.97 });
     // 차고·수리소 ↔ 타원 트랙
     MV.ribbon(MV.root, [[-44.2, 0], [-51.0, 0], [-56.0, 2.6], [-58.2, 5.2]], 1.6, 0.019, 0xe9d3a8, { rough: 0.97 });
