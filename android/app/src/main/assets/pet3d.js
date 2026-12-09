@@ -513,6 +513,8 @@
     if (scene.background && scene.background.setHex) scene.background = bg;
     else scene.background = bg;
     if (scene.fog) scene.fog.color.copy(bg);
+    // 가로등 아래 빛 웅덩이 — 해가 지면 켠다.
+    if (MV.setNight) MV.setNight(night, clamp(1 - day * 1.6, 0, 1));
     var dome = MV.dome;
     if (dome && dome.material) {
       dome.material.color.setRGB(night ? 0.26 : 1, night ? 0.31 : 1, night ? 0.52 : 1);
