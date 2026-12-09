@@ -241,7 +241,7 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeSave(
     handle: i64,
 ) -> u8 {
     match handle_ref(handle).and_then(|h| h.session.lock().ok()) {
-        Some(s) => match s.brain.save() {
+        Some(mut s) => match s.brain.save() {
             Ok(saved) => saved as u8,
             Err(_) => 0,
         },
@@ -323,9 +323,13 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeClose(
         unsafe {
             // 닫기 전에 지금까지의 생활을 저장한다.
             if let Some(h) = (handle as *const Handle).as_ref() {
-                if let Ok(s) = h.session.lock() {
-                    let _ = s.brain.save();
-                    let _ = s.world.save();
+                if let Ok(mut s) = h.session.lock() {
+                    let session = &mut *s;
+                    let Session { world, brain, .. } = session;
+                    world.sync_brain_affinity(brain);
+                    let _ = brain.save_if_dirty();
+                    let _ = brain.save();
+                    let _ = world.save();
                 }
             }
             drop(Box::from_raw(handle as *mut Handle));
@@ -366,8 +370,13 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTick(
 ) -> JString {
     json_guard!(env, with_session(handle, |s| {
         s.world.catch_up(seconds);
+        s.world.apply_absorbs(&mut s.brain);
         if s.world.tick % 8 == 0 {
-            let _ = s.world.save();
+            let session = &mut *s;
+            let Session { world, brain, .. } = session;
+            world.sync_brain_affinity(brain);
+            let _ = brain.save_if_dirty();
+            let _ = world.save();
         }
         json::world_json(&s.world)
     }))
@@ -382,8 +391,13 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSay(
 ) -> JString {
     let text = unsafe { get_string(env, text) }.unwrap_or_default();
     json_guard!(env, with_session(handle, |s| {
-        s.world.hear(&s.brain, &text);
-        let _ = s.world.save();
+        let session = &mut *s;
+        let Session { world, brain, .. } = session;
+        world.hear(brain, &text);
+        world.apply_absorbs(brain);
+        world.sync_brain_affinity(brain);
+        let _ = brain.save_if_dirty();
+        let _ = world.save();
         json::world_json(&s.world)
     }))
 }
@@ -464,222 +478,18 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSave(
     handle: i64,
 ) -> u8 {
     match handle_ref(handle).and_then(|h| h.session.lock().ok()) {
-        Some(s) => match s.world.save() {
-            Ok(saved) => saved as u8,
-            Err(_) => 0,
-        },
+        Some(mut s) => {
+            let session = &mut *s;
+            let Session { world, brain, .. } = session;
+            world.sync_brain_affinity(brain);
+            let _ = brain.save();
+            match world.save() {
+                Ok(saved) => saved as u8,
+                Err(_) => 0,
+            }
+        }
         None => 0,
     }
-}
-
-// ---------------------------------------------------------------- 3D 렌더러(OpenGL ES 3.0)
-
-/// 프레임 사이 실제 경과 시간 — GL 스레드가 매 프레임 부른다. 폰이 느려도 세계는 제 속도로 흐른다.
-fn frame_dt() -> f32 {
-    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    let now = std::time::Instant::now();
-    let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let dt = match *g {
-        Some(t) => now.duration_since(t).as_secs_f32(),
-        None => 1.0 / 60.0,
-    };
-    *g = Some(now);
-    // 0.001 초 ~ 0.05 초 — 한 프레임에 세계가 튀지 않게.
-    dt.clamp(0.001, 0.05)
-}
-
-/// GL 스레드에서 매 프레임 — 세계를 제 속도로 굴린 뒤 러스트 GLES 렌더러로 직접 그린다.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesFrame(
-    _env: JniEnv,
-    _class: JObject,
-    handle: i64,
-    width: i32,
-    height: i32,
-) {
-    let dt = frame_dt();
-    if let Some(h) = handle_ref(handle) {
-        // 프레임 하나에서 패닉이 나도 프로세스를 죽이지 않는다 — Rust 패닉이 JNI 경계를
-        // 넘으면 앱이 통째로 종료되므로, 화면이 한 프레임 비는 쪽을 택한다.
-        // (뮤텍스가 중독되어도 안쪽 값을 되찾아 다음 프레임부터 이어서 그린다.)
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut s = h.session.lock().unwrap_or_else(|e| e.into_inner());
-            s.world.tick(dt);
-            crate::gles::frame(&s.world, width, height);
-            // 30초에 한 번만 디스크에 남긴다(사고로 꺼져도 생활이 남게).
-            if s.world.tick % 1800 == 0 {
-                let _ = s.world.save();
-            }
-        }));
-    }
-}
-
-/// GL 컨텍스트가 새로 만들어졌다 — GPU 자원을 다시 잡는다.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesReset(_env: JniEnv, _class: JObject) {
-    crate::gles::reset();
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesSize(
-    _env: JniEnv,
-    _class: JObject,
-    width: i32,
-    height: i32,
-) {
-    crate::gles::set_size(width, height);
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesOrbit(
-    _env: JniEnv,
-    _class: JObject,
-    dx: f32,
-    dy: f32,
-) {
-    crate::gles::orbit(dx, dy);
-}
-
-/// 두 손가락으로 지도 밀기 — 중점이 움직인 픽셀만큼 카메라 target 이 따라간다.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesPan(
-    _env: JniEnv,
-    _class: JObject,
-    dx: f32,
-    dy: f32,
-) {
-    crate::gles::pan(dx, dy);
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesZoom(
-    _env: JniEnv,
-    _class: JObject,
-    scale: f32,
-) {
-    crate::gles::zoom(scale);
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesHome(_env: JniEnv, _class: JObject) {
-    crate::gles::home_view();
-}
-
-/// 로봇 눈높이(1인칭) — -1 이면 마을 시점.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesEye(
-    _env: JniEnv,
-    _class: JObject,
-    pet_index: i32,
-) {
-    crate::gles::set_eye(if pet_index < 0 { None } else { Some(pet_index as usize) });
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesEyePet(_env: JniEnv, _class: JObject) -> i32 {
-    crate::gles::eye_pet().map(|i| i as i32).unwrap_or(-1)
-}
-
-/// 화면 좌표에서 로봇 고르기 — 러스트가 광선을 쏴 판정한다.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesPick(
-    _env: JniEnv,
-    _class: JObject,
-    handle: i64,
-    x: f32,
-    y: f32,
-) -> i32 {
-    match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| crate::gles::pick(&s.world, x, y))) {
-        Some(i) => i,
-        None => -1,
-    }
-}
-
-/// 화면 좌표에 있는 건물(집·차고·수리소·공장·은행·상가·매표소) 고르기 — 없으면 -1.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesPickBuilding(
-    _env: JniEnv,
-    _class: JObject,
-    handle: i64,
-    x: f32,
-    y: f32,
-) -> i32 {
-    match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| crate::gles::pick_building(&s.world, x, y))) {
-        Some(i) => i,
-        None => -1,
-    }
-}
-
-/// 건물 실내로 들어간다(-1 이면 마을로 나온다) — 실제로 들어간 번호를 돌려준다.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesInterior(
-    _env: JniEnv,
-    _class: JObject,
-    handle: i64,
-    index: i32,
-) -> i32 {
-    match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| crate::gles::enter_interior(&s.world, index))) {
-        Some(i) => i,
-        None => -1,
-    }
-}
-
-/// 지금 실내를 보고 있으면 그 건물 번호, 아니면 -1.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesInteriorIndex(
-    _env: JniEnv,
-    _class: JObject,
-) -> i32 {
-    crate::gles::interior_index()
-}
-
-/// 건물 이름·주인·단계·시설 상태 — `key=value` 줄들(화면 위 막대가 그대로 읽는다).
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesBuildingInfo(
-    env: JniEnv,
-    _class: JObject,
-    handle: i64,
-    index: i32,
-) -> JString {
-    let out = match handle_ref(handle).and_then(|h| h.session.lock().ok().map(|s| {
-        let bs = crate::scene::buildings(&s.world);
-        bs.get(index.max(0) as usize).map(|b| b.info(&s.world)).unwrap_or_default()
-    })) {
-        Some(s) => s,
-        None => String::new(),
-    };
-    unsafe { new_string(env, &out) }
-}
-
-/// 월드 좌표 → 화면 px — 말풍선·이름표를 띄울 자리. "x,y" 또는 빈 문자열.
-/// 마지막으로 그린 프레임의 행렬을 쓰므로 월드 락을 잡지 않는다.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesProject(
-    env: JniEnv,
-    _class: JObject,
-    _handle: i64,
-    x: f32,
-    y: f32,
-    z: f32,
-) -> JString {
-    let out = match crate::gles::project(x, y, z) {
-        Some((px, py)) => format!("{px:.1},{py:.1}"),
-        None => String::new(),
-    };
-    unsafe { new_string(env, &out) }
-}
-
-/// 로봇 15마리 머리 위 좌표를 한 번에 — "x,y x,y - …"(화면 밖은 `-`).
-/// HUD 가 매 프레임 이름표·말풍선을 부드럽게 따라가게 한다.
-#[no_mangle]
-pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeGlesOverlay(
-    env: JniEnv,
-    _class: JObject,
-    handle: i64,
-) -> JString {
-    let _ = handle;
-    let out = crate::gles::overlay();
-    unsafe { new_string(env, &out) }
 }
 
 /// 디스크의 `world_state.bin` 을 다시 읽는다 — 백그라운드 진행을 덮어쓰지 않게.

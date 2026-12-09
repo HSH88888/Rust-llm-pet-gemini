@@ -3,7 +3,8 @@
 //! 값은 모두 신뢰할 수 있는 내부 데이터(상태 표·확률)라서, 문자열만 escape 하면 된다.
 
 use crate::brain::Reaction;
-use crate::net::{top_emotions, PARAM_COUNT};
+use crate::net::top_emotions;
+use crate::brain::PARAM_COUNT;
 use crate::signals::{Signal, Tone};
 use crate::states::{state, states, State, EMOTIONS, STATE_COUNT};
 use crate::world::{World, PET_COUNT};
@@ -543,7 +544,7 @@ pub fn world_json(w: &World) -> String {
     }
     let (work_count, play_count) = w.activity_split();
     format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":7,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{},\"production\":{},\"items\":[{}]}},\"park\":{{\"visits\":{},\"revenue\":{},\"ticket\":{}}},\"happiness\":{},\"activity\":{{\"work\":{},\"play\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":8,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{},\"production\":{},\"items\":[{}]}},\"park\":{{\"visits\":{},\"revenue\":{},\"ticket\":{}}},\"happiness\":{},\"activity\":{{\"work\":{},\"play\":{}}},\"power\":{{\"kw\":{},\"demand\":{},\"ratio\":{},\"supplyRate\":{},\"gen\":{},\"sold\":{},\"bought\":{},\"vault\":{},\"income\":{},\"cost\":{},\"dividends\":{},\"wages\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
@@ -574,6 +575,18 @@ pub fn world_json(w: &World) -> String {
         num(w.happiness()),
         work_count,
         play_count,
+        num(w.power_kw),
+        num(w.demand_kw),
+        num(w.power_ratio),
+        num(if w.power_samples > 0 { (w.power_ratio_sum / w.power_samples as f64) as f32 } else { 1.0 }),
+        w.power_gen,
+        w.power_sold,
+        w.power_bought,
+        w.coop_vault,
+        w.coop_income,
+        w.coop_cost,
+        w.coop_dividends,
+        w.coop_wages,
         w.bank_capital,
         w.pets.iter().map(|p| p.wallet.deposit).sum::<i64>(),
         w.pets.iter().map(|p| p.wallet.loan).sum::<i64>(),
@@ -627,7 +640,7 @@ pub fn version_json() -> String {
         crate::VERSION,
         STATE_COUNT,
         crate::brain::INPUT_DIM,
-        crate::net::HIDDEN,
+        crate::brain::HIDDEN,
         crate::net::OUT,
         PARAM_COUNT
     )
@@ -682,7 +695,7 @@ mod tests {
         assert!(j.contains("\"face\":{"));
         assert!(j.contains("\"top\":["));
         assert!(j.contains("\"learned\":false"));
-        assert!(j.contains("\"paramCount\":64248"));
+        assert!(j.contains("\"paramCount\":374768"));
         // 중괄호 짝이 맞는지
         let mut depth = 0i32;
         let mut in_str = false;
@@ -796,7 +809,7 @@ mod tests {
     #[test]
     fn world_json_has_all_ten_pets_and_a_log() {
         let mut w = World::new();
-        w.hear(&crate::brain::PetBrain::in_memory(), "안녕");
+        w.hear(&mut crate::brain::PetBrain::in_memory(), "안녕");
         let j = world_json(&w);
         assert!(j.contains("\"ok\":true"));
         assert_eq!(j.matches("\"personality\":").count(), 15);
@@ -804,7 +817,7 @@ mod tests {
         // v1.2.0 마을 — 집 좌표와 '집에서 쉬는 중' 상태가 함께 내려간다.
         assert_eq!(j.matches("\"homeX\":").count(), 15);
         assert_eq!(j.matches("\"atHome\":").count(), 15);
-        assert!(j.contains("\"radius\":100"), "{}", &j[..120]);
+        assert!(j.contains("\"radius\":118"), "{}", &j[..120]);
         assert!(j.contains("\"heard\":{\"text\":\"안녕\""), "들은 말과 이유가 실린다");
         for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {
             assert!(j.contains(name), "missing {name}");
@@ -839,8 +852,8 @@ mod tests {
         let j = version_json();
         assert!(j.contains("\"states\":120"));
         assert!(j.contains("\"inputs\":656"));
-        assert!(j.contains("\"hidden\":64"));
-        assert!(j.contains("\"params\":64248"));
+        assert!(j.contains("\"hidden\":96"));
+        assert!(j.contains("\"params\":374768"));
     }
 
     // ---------------------------------------------------------------- 엄격한 JSON 검사
@@ -1022,9 +1035,9 @@ mod tests {
             }
         }
         // 말을 걸고·고르고·가르친 뒤의 응답도 같은 형식이어야 한다.
-        let brain = crate::brain::PetBrain::in_memory();
+        let mut brain = crate::brain::PetBrain::in_memory();
         strict_json(&world_json(&w)).expect("말 걸기 전");
-        w.hear(&brain, "안녕");
+        w.hear(&mut brain, "안녕");
         strict_json(&world_json(&w)).unwrap_or_else(|e| panic!("말을 건 뒤: {e}"));
     }
 

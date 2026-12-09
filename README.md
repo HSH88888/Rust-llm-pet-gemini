@@ -1,8 +1,34 @@
 # 🐾 Rust-llm-pet-gemini
 
-> **Gemini 버전** — Claude 판(원본 [Rust-llm-pat-100](https://github.com/HSH88888/Rust-llm-pat-100) 계열)에서
-> 3D 엔진을 **순수 러스트 OpenGL ES 3.0** 으로 갈아 끼운 저장소입니다. 두 앱은 나란히 설치됩니다
-> (`com.hsh88888.rustpet.gemini` / `com.hsh88888.rustpet.claude`).
+> **Gemini 버전** — Claude 판(원본 [Rust-llm-pat-100](https://github.com/HSH88888/Rust-llm-pat-100) 계열)의
+> 3D 마을을 **Three.js(WebView)** 로 되돌리고, 뇌를 **Rust-llm-brain v0.3.0** 으로 갈아 끼운 저장소입니다.
+> 두 앱은 나란히 설치됩니다(`com.hsh88888.rustpet.gemini` / `com.hsh88888.rustpet.claude`).
+
+## ✨ v3.0.0 — Three.js 복귀 · 새 뇌 이식 · 태양광 협동조합 경제
+
+**받기:** [Releases](https://github.com/HSH88888/Rust-llm-pet-gemini/releases) 의 `rust-pet-claude.apk` (앱 이름은 러스트 펫 Gemini, 패키지 `com.hsh88888.rustpet.gemini`, versionName `3.0.0` / versionCode `300`).
+
+세 가지를 한 번에 갈아 끼웠다 — **"1번 저장 버그·말 뭉치, 이 브레인 이식, 그래픽 엔진을 전에 것(Three.js)으로, 집 모형도 그때 모델로, 옆에 태양광 판넬을 깔아 협동조합에 전기를 팔아 애들한테 분배"**.
+
+- **🖼 Three.js 마을 복귀 (`assets/pet3d.js` · `core/town/works/fun/solar.js` · `Pet3DView.java`)**
+  - 순수 러스트 GLES(`gles.rs`·`scene.rs`·`PetGlView.java`)를 걷어 내고, 승인 시안 그대로 **북쪽 3배 놀이공원 · 남쪽 그랑프리 서킷 · 북서 협동조합 공장 · 서쪽 태양광 11열**을 그린다.
+  - v2.0 이후 얻은 것도 JS 로 옮겼다: **월-E 로봇 15마리**(쌍안경 눈·집게 팔·캐터필러·안테나, 고유 색) · **머리 위 감정 아이콘(30감정 이모지)** · **폴짝/팔흔들기/고개끄덕/갸우뚱** · **놀이기구 실제 탑승**(롤러코스터·관람차·회전목마) · **1인칭** · **건물 27곳 탭 → 지붕·앞벽 컷어웨이 실내** · **지도식 두 손가락 팬/줌(최소 2.0)/비틀기 회전** · 이름표·말풍선 좌표를 HUD 로 넘기기.
+  - 오프라인 번들 `three.min.js`(r128) 내장, `NoToneMapping`, 2048² 그림자. 기구(바이킹·자이로드롭·범퍼카·관람차·회전목마·롤러코스터)와 서킷 자동차가 실제로 움직인다.
+- **🧠 새 뇌 `Rust-llm-brain` v0.3.0 이식 (`brain.rs` · `brain_v2.rs` · `model/engram/tokens/persona/corpus_wide/corpus_twist`)**
+  - n-gram 표 + Sparse Attention + **로봇별 MoE**(전문가 6 중 2) · 파라미터 **374,768** · 시드 794,645B · 말뭉치 **2,863문장**(1단계 1,665).
+  - 펫 안 실측(시드 그대로): 학습 95.2% · 새 문장 30 **86.7%** · 일상 60 **90.0%** · 어려운 100 **58.0%**(옛 뇌 50%) · 긴 글 50% · 추론 **120µs**.
+  - **저장 판 2**(`RLLMBRN1`, 친밀도 행렬) · `TAUGHT_LIMIT 1,024` · 교감(`absorb`)·친밀도를 dirty 로 표시해 **8걸음마다·`nativeSave`·`nativeClose`** 저장. 재시작 후 복원을 테스트로 고정.
+- **☀️ 태양광 협동조합 경제 (`econ.rs` · `world.rs`)**
+  - 태양광 11열 발전 → 배전실 → 공장 수전실. **축전 900kW·h** 뒤 남는 전기는 협동조합이 사들이고, 모자라면 바깥에서 산다. 전력이 모자라면 공장 생산이 45~100%로 느려진다.
+  - 수익을 12마리에 **노동 55% + 출자(집 크기) 45%** 로 배당(90초마다·한 로봇 18% 상한). 72시간 시뮬레이션: **파산 0 · 빈곤 0 · 전력 자급 99~100% · 행복 0.987~0.999 · 배당 262만원(한 로봇 최대 10%)** — 전문 `downloads/rust-pet-gemini-v3-경제시뮬레이션.txt`.
+
+**검증:** `cargo test --release` **228 + 7개** · Android 단위 테스트 · 헤드리스 크롬으로 마을 전체/놀이공원/협동조합/서킷/탑뷰/실내/1인칭 렌더 확인 · GitHub Actions APK.
+
+![v3.0.0 — Three.js 마을 전체](docs/gemini-v3-village.png)
+![v3.0.0 — 북쪽 3배 놀이공원](docs/gemini-v3-amusement.png)
+![v3.0.0 — 태양광 11열 → 배전실 → 협동조합 공장](docs/gemini-v3-coop.png)
+
+> **저장 호환:** 마을 좌표가 바뀌어 월드 저장 판을 8로 올렸다. 예전 `world_state.bin` 의 **살림(돈·집·장비·전적·가구·친밀도)** 은 그대로 이어지고 **로봇 위치만 새 마을 시작 자리로** 초기화된다. 뇌는 `brain_v2.bin`(판 2)으로 새로 쓰며, 예전 `pet_brain.bin` 가르침은 이어받지 않는다(새 뇌는 다른 구조).
 
 ## ✨ v2.4.0 — 건물을 탭해 안으로 들어가고, 로봇들이 3D로 감정을 나눈다
 

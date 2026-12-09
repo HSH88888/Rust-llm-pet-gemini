@@ -350,6 +350,18 @@ fn encode_v4_tail(w: &World, out: &mut Vec<u8>, version: u32) {
             out.extend_from_slice(&w.factory_used[k].to_le_bytes());
         }
     }
+    // v8: 태양광 협동조합 — 전력 판매·배당·로봇별 노동 기여
+    if version >= 8 {
+        for v in [w.coop_vault, w.coop_income, w.coop_cost, w.coop_dividends, w.coop_wages] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [w.power_gen, w.power_sold, w.power_bought] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for h in w.solar_hours.iter() {
+            out.extend_from_slice(&h.to_le_bytes());
+        }
+    }
 }
 
 pub fn decode_world(bytes: &[u8]) -> Option<World> {
@@ -622,6 +634,27 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         }
         for k in 0..5 {
             world.factory_used[k] = read_u32(bytes, &mut at)?;
+        }
+    }
+    if version >= 8 {
+        world.coop_vault = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.coop_income = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.coop_cost = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.coop_dividends = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.coop_wages = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
+        at += 8;
+        world.power_gen = f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+        at += 8;
+        world.power_sold = f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+        at += 8;
+        world.power_bought = f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+        at += 8;
+        for h in world.solar_hours.iter_mut() {
+            *h = read_f32(bytes, &mut at)?.max(0.0);
         }
     }
     // 남는 바이트가 있으면(옛 저장에 없는 꼬리) 무시하지 않고 손상으로 본다.

@@ -16,6 +16,8 @@
 //!   준다. 모두 바닥일 때만 마을 지원금이 나온다(장부에 따로 남는다).
 //! * 경주 속도는 출발 순간 고정되지 않는다 — **체력**이 떨어지고 **막판 스퍼트**가 터져 역전이 난다.
 
+use std::f32::consts::PI;
+
 pub use crate::layout::{
     car_lap_length, car_referee_post, car_stand_point, car_start_point, car_track_point, car_yaw,
     circuit_curvature, referee_post, stand_point, start_point, track_point, track_yaw, CAR_LAPS,
@@ -1223,6 +1225,8 @@ pub enum Job {
     Factory,
     /// 상점 계산대 돕기 — 상인이 준다(자발적 알바)
     ShopHelp,
+    /// 태양광 단지 패널 청소·정비 — 협동조합이 준다(v3.0.0)
+    Solar,
 }
 
 impl Job {
@@ -1232,7 +1236,8 @@ impl Job {
             1 => Job::Park,
             2 => Job::Track,
             3 => Job::Factory,
-            _ => Job::ShopHelp,
+            4 => Job::ShopHelp,
+            _ => Job::Solar,
         }
     }
 
@@ -1243,6 +1248,7 @@ impl Job {
             Job::Track => 2,
             Job::Factory => 3,
             Job::ShopHelp => 4,
+            Job::Solar => 5,
         }
     }
 
@@ -1253,6 +1259,7 @@ impl Job {
             Job::Track => "트랙 정비 알바",
             Job::Factory => "협동조합 공장 알바",
             Job::ShopHelp => "상점 계산대 알바",
+            Job::Solar => "태양광 단지 알바",
         }
     }
 
@@ -1261,6 +1268,7 @@ impl Job {
         match self {
             Job::Track => Payer::Referee,
             Job::Factory => Payer::Factory,
+            Job::Solar => Payer::Coop,
             _ => Payer::Merchant,
         }
     }
@@ -1286,6 +1294,8 @@ pub enum Payer {
     Merchant,
     Factory,
     Bank,
+    /// 태양광 협동조합 금고 — 전력 판매 수익(v3.0.0)
+    Coop,
     /// 마을 지원금 — 모두 바닥일 때만(새로 생기는 돈)
     Support,
 }
@@ -1297,6 +1307,7 @@ pub struct Vaults {
     pub merchant: i64,
     pub factory: i64,
     pub bank: i64,
+    pub coop: i64,
 }
 
 impl Vaults {
@@ -1306,6 +1317,7 @@ impl Vaults {
             Payer::Merchant => self.merchant,
             Payer::Factory => self.factory,
             Payer::Bank => self.bank,
+            Payer::Coop => self.coop,
             Payer::Support => 0,
         }
     }
@@ -1320,7 +1332,7 @@ pub fn wage_payer(job: Job, v: &Vaults) -> Payer {
         return first;
     }
     // 다른 고용주가 대신 준다 — 심판 → 상인 → 공장 → 은행 순.
-    for p in [Payer::Merchant, Payer::Referee, Payer::Factory, Payer::Bank] {
+    for p in [Payer::Merchant, Payer::Referee, Payer::Factory, Payer::Bank, Payer::Coop] {
         if p != first && can(p) {
             return p;
         }
@@ -1330,14 +1342,17 @@ pub fn wage_payer(job: Job, v: &Vaults) -> Payer {
 
 /// 어떤 알바를 할까 — 돈이 많은 고용주 쪽 일이 더 자주 난다.
 pub fn pick_job(roll: f32, v: &Vaults) -> Job {
-    let total = (v.referee + v.merchant + v.factory).max(1) as f32;
-    let track_share = (v.referee as f32 / total).clamp(0.12, 0.55);
-    let factory_share = (v.factory as f32 / total).clamp(0.12, 0.55);
+    let total = (v.referee + v.merchant + v.factory + v.coop).max(1) as f32;
+    let track_share = (v.referee as f32 / total).clamp(0.10, 0.45);
+    let factory_share = (v.factory as f32 / total).clamp(0.10, 0.45);
+    let solar_share = (v.coop as f32 / total).clamp(0.05, 0.16);
     if roll < track_share {
         Job::Track
     } else if roll < track_share + factory_share {
         Job::Factory
-    } else if roll < track_share + factory_share + (1.0 - track_share - factory_share) * 0.55 {
+    } else if roll < track_share + factory_share + solar_share {
+        Job::Solar
+    } else if roll < track_share + factory_share + solar_share + (1.0 - track_share - factory_share - solar_share) * 0.55 {
         Job::Delivery
     } else {
         Job::Park
@@ -1886,19 +1901,19 @@ mod tests {
 
     #[test]
     fn wages_come_from_the_employer_and_support_only_when_all_are_broke() {
-        let rich = Vaults { referee: 3_000_000, merchant: 3_000_000, factory: 3_000_000, bank: 3_000_000 };
+        let rich = Vaults { referee: 3_000_000, merchant: 3_000_000, factory: 3_000_000, bank: 3_000_000, coop: 3_000_000 };
         assert_eq!(wage_payer(Job::Track, &rich), Payer::Referee);
         assert_eq!(wage_payer(Job::Delivery, &rich), Payer::Merchant);
         assert_eq!(wage_payer(Job::Factory, &rich), Payer::Factory);
         // 고용주가 바닥이면 다른 고용주가 낸다.
-        let dry = Vaults { referee: 100_000, merchant: 3_000_000, factory: 0, bank: 0 };
+        let dry = Vaults { referee: 100_000, merchant: 3_000_000, factory: 0, bank: 0, coop: 0 };
         assert_eq!(wage_payer(Job::Track, &dry), Payer::Merchant);
-        assert_eq!(wage_payer(Job::Park, &Vaults { referee: 3_000_000, merchant: 100_000, factory: 0, bank: 0 }), Payer::Referee);
+        assert_eq!(wage_payer(Job::Park, &Vaults { referee: 3_000_000, merchant: 100_000, factory: 0, bank: 0, coop: 0 }), Payer::Referee);
         assert_eq!(wage_payer(Job::Park, &Vaults::default()), Payer::Support);
         // 돈 많은 고용주의 일이 더 자주 난다.
         let rich_ref = (0..100).filter(|k| pick_job(*k as f32 / 100.0, &rich) == Job::Track).count();
         let poor_ref = (0..100)
-            .filter(|k| pick_job(*k as f32 / 100.0, &Vaults { referee: 1, merchant: 9_000_000, factory: 0, bank: 0 }) == Job::Track)
+            .filter(|k| pick_job(*k as f32 / 100.0, &Vaults { referee: 1, merchant: 9_000_000, factory: 0, bank: 0, coop: 0 }) == Job::Track)
             .count();
         assert!(rich_ref > poor_ref, "{rich_ref} {poor_ref}");
         assert!(Job::Factory.pay() > Job::Delivery.pay(), "공장 알바는 품삯이 조금 더 크다");
@@ -1922,14 +1937,14 @@ mod tests {
             assert!((12.0..34.0).contains(&lap), "{spd} {gear}: {lap}s");
         }
         assert!(race_speed(0.5, 4, 0.8) > race_speed(0.5, 0, 0.8));
-        // 차는 훨씬 빠르다 — 한 바퀴 232m 를 10~40초에.
+        // 차는 훨씬 빠르다 — 그랑프리 서킷 402m 를 12~60초에.
         let mut w = Wallet::new(START_MONEY);
         w.car = 1;
         let slow = CAR_LAP_LENGTH / car_race_speed(&w, 0.0);
         w.car = 6;
         w.motor = 4;
         let fast = CAR_LAP_LENGTH / car_race_speed(&w, 1.0);
-        assert!((8.0..45.0).contains(&slow), "{slow}");
+        assert!((12.0..60.0).contains(&slow), "{slow}");
         assert!(fast < slow * 0.6, "{fast} vs {slow}");
     }
 
@@ -2140,5 +2155,129 @@ mod tests {
         assert_eq!(short_money(8_234_000), "823만");
         assert_eq!(short_money(9_800), "9,800원");
         assert_eq!(short_money(-180_000), "-18만");
+    }
+}
+
+
+// ---------------------------------------------------------------- 태양광 협동조합 (v3.0.0)
+
+/// 태양광 단지 설비 용량(kW) — 패널 11열.
+pub const SOLAR_CAPACITY_KW: f32 = 240.0;
+/// 공장이 돌아갈 때 필요한 전력(kW).
+pub const FACTORY_DEMAND_KW: f32 = 150.0;
+/// 공장이 꺼져 있을 때(야간 대기) 쓰는 전력.
+pub const FACTORY_IDLE_KW: f32 = 35.0;
+/// 축전 용량(kW·초) — 900 kW·h. 낮에 남은 전기를 밤에 쓴다.
+pub const SOLAR_STORAGE: f64 = 900.0 * 3600.0;
+/// 협동조합이 전기를 사들이는 값(원 / kW·초).
+pub const POWER_PRICE: i64 = 6;
+/// 전력이 모자랄 때 바깥 전력망에서 사 오는 값 — 두 배.
+pub const POWER_IMPORT_PRICE: i64 = 8;
+/// 협동조합 배당 주기(초).
+pub const COOP_PERIOD: f32 = 90.0;
+/// 협동조합 금고가 이만큼 모이면 배당한다.
+pub const COOP_PAYOUT_FLOOR: i64 = 900_000;
+/// 배당에서 노동 기여 비중(나머지는 출자=집 크기).
+pub const COOP_LABOR_WEIGHT: f32 = 0.55;
+/// 한 로봇이 받을 수 있는 배당 상한(전체의 18%) — 한 곳에 몰리지 않게.
+pub const COOP_PER_ROBOT_CAP: f32 = 0.18;
+
+/// 시각(0..24)과 날씨에 따른 발전 비율 — 밤 0, 한낮 1.
+pub fn solar_factor(hour: f32, weather: f32) -> f32 {
+    let h = hour.rem_euclid(24.0);
+    let sun = if (6.0..19.0).contains(&h) {
+        let t = (h - 6.0) / 13.0;
+        (t * PI).sin().max(0.0)
+    } else {
+        0.0
+    };
+    (sun * weather).clamp(0.0, 1.0)
+}
+
+/// 발전량(kW).
+pub fn solar_kw(hour: f32, weather: f32) -> f32 {
+    SOLAR_CAPACITY_KW * solar_factor(hour, weather)
+}
+
+/// 하루 중 날씨 배율 — 맑음 1.0, 구름 0.62, 비 0.28 (주기적으로 바뀐다).
+pub fn weather_factor(clock: f32) -> f32 {
+    let slot = (clock / 3600.0).floor() as i64;
+    match slot.rem_euclid(7) {
+        0 | 1 | 2 | 4 => 1.0,
+        3 | 5 => 0.62,
+        _ => 0.28,
+    }
+}
+
+/// 배당 가중치 — 노동(태양광·공장에서 일한 시간)과 출자(집 크기).
+pub fn coop_shares(labor: &[f32], house: &[u8]) -> Vec<f32> {
+    let n = labor.len().min(house.len());
+    if n == 0 {
+        return Vec::new();
+    }
+    let labor_sum: f32 = labor.iter().take(n).sum::<f32>().max(1.0);
+    let equity_sum: f32 = house.iter().take(n).map(|h| *h as f32).sum::<f32>().max(1.0);
+    (0..n)
+        .map(|i| {
+            let l = labor[i] / labor_sum;
+            let e = house[i] as f32 / equity_sum;
+            COOP_LABOR_WEIGHT * l + (1.0 - COOP_LABOR_WEIGHT) * e
+        })
+        .collect()
+}
+
+/// 금고의 나눌 몫(상한 적용 전) — 상한을 넘는 로봇 몫을 다시 돌려 나눈다.
+pub fn coop_payouts(vault: i64, shares: &[f32]) -> Vec<i64> {
+    let n = shares.len();
+    if n == 0 || vault <= 0 {
+        return vec![0; n];
+    }
+    let cap = (vault as f32 * COOP_PER_ROBOT_CAP) as i64;
+    let mut give: Vec<i64> = shares.iter().map(|s| (vault as f32 * s) as i64).collect();
+    // 상한을 넘은 몫을 모아 남은 로봇에게 비율대로 한 번 더 나눈다.
+    let mut excess = 0i64;
+    for g in give.iter_mut() {
+        if *g > cap {
+            excess += *g - cap;
+            *g = cap;
+        }
+    }
+    if excess > 0 {
+        let rest: Vec<usize> = (0..n).filter(|i| give[*i] < cap).collect();
+        let total: f32 = rest.iter().map(|i| shares[*i]).sum::<f32>().max(1e-6);
+        for i in rest {
+            let add = (excess as f32 * shares[i] / total) as i64;
+            give[i] += add.min(cap - give[i]);
+        }
+    }
+    give
+}
+
+#[cfg(test)]
+mod coop_tests {
+    use super::*;
+
+    #[test]
+    fn solar_makes_power_only_in_daylight() {
+        assert_eq!(solar_kw(0.0, 1.0), 0.0);
+        assert_eq!(solar_kw(23.5, 1.0), 0.0);
+        assert!(solar_kw(12.5, 1.0) > SOLAR_CAPACITY_KW * 0.9);
+        assert!(solar_kw(12.5, 0.62) < solar_kw(12.5, 1.0));
+    }
+
+    #[test]
+    fn dividends_follow_labor_and_never_all_to_one() {
+        let labor = [10.0, 2.0, 1.0, 0.0];
+        let house = [3u8, 5, 1, 2];
+        let shares = coop_shares(&labor, &house);
+        let sum: f32 = shares.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-3, "{sum}");
+        assert!(shares[0] > shares[1] && shares[1] > shares[2]);
+        let give = coop_payouts(1_000_000, &shares);
+        assert!(give[0] > 0);
+        for g in &give {
+            assert!(*g <= 180_000, "한 로봇 상한 18%: {g}");
+        }
+        assert!(give.iter().sum::<i64>() <= 1_000_000);
     }
 }

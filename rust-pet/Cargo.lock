@@ -4,4 +4,4 @@ version = 3
 
 [[package]]
 name = "rust-pet"
-version = "2.3.2"
+version = "3.0.0"

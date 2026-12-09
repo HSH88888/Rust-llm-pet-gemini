@@ -33,6 +33,27 @@ import java.util.List;
  */
 public class PetHud {
 
+    /** 3D 화면(Three.js WebView)과 이어 주는 다리 — 예전 NativePet.nativeGles* 자리. */
+    public interface Glue {
+        boolean eyeOn();
+
+        int eyePet();
+
+        void setEye(int petIndex);
+
+        boolean inBuilding();
+
+        int enterBuilding(int index);
+
+        void exitBuilding();
+
+        String buildingInfo(int index);
+
+        String overlay();
+
+        void home();
+    }
+
     public interface Host {
         void onSay(String text);
 
@@ -51,6 +72,12 @@ public class PetHud {
 
     private final Activity ctx;
     private final FrameLayout root;
+    private Glue glue;
+
+    /** 3D 화면 다리를 꽂는다(MainActivity). */
+    public void setGlue(Glue g) {
+        this.glue = g;
+    }
     private final Host host;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -373,8 +400,8 @@ public class PetHud {
         return row;
     }
 
-    private static boolean eyeOn() {
-        return NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0;
+    private boolean eyeOn() {
+        return glue != null && glue.eyeOn();
     }
 
     /** 건물 실내 막대 — 상단에 뜨는 건물 이름·정보 + [✕ 건물 나가기]. */
@@ -426,19 +453,18 @@ public class PetHud {
 
     /** 지금 건물 실내인가. */
     public boolean inBuilding() {
-        return NativePet.isLoaded() && NativePet.nativeGlesInteriorIndex() >= 0;
+        return glue != null && glue.inBuilding();
     }
 
     /** 건물을 탭했다 — 그 건물 실내로 들어간다. */
     public void enterBuilding(int index) {
-        long handle = handleSafe();
-        if (handle == 0 || !NativePet.isLoaded()) return;
+        if (glue == null) return;
         if (observer) setObserver(false);
-        if (NativePet.nativeGlesEyePet() >= 0) {
-            NativePet.nativeGlesEye(-1);
+        if (glue.eyeOn()) {
+            glue.setEye(-1);
             refreshEyeBar();
         }
-        int got = NativePet.nativeGlesInterior(handle, index);
+        int got = glue.enterBuilding(index);
         if (got < 0) {
             toast("이 건물에는 들어갈 수 없어요");
             return;
@@ -452,7 +478,7 @@ public class PetHud {
 
     /** 건물에서 마을로 나온다. */
     public void exitBuilding() {
-        if (NativePet.isLoaded()) NativePet.nativeGlesInterior(handleSafe(), -1);
+        if (glue != null) glue.exitBuilding();
         buildingIndex = -1;
         buildingBar.setVisibility(View.GONE);
         refreshBubbleText();
@@ -461,9 +487,8 @@ public class PetHud {
 
     /** 건물 이름·주인·단계·시설 상태를 러스트에서 받아 막대에 채운다. */
     private void refreshBuilding() {
-        long handle = handleSafe();
-        if (handle == 0 || !NativePet.isLoaded() || buildingIndex < 0) return;
-        String info = NativePet.nativeGlesBuildingInfo(handle, buildingIndex);
+        if (glue == null || buildingIndex < 0) return;
+        String info = glue.buildingInfo(buildingIndex);
         if (info == null || info.isEmpty()) return;
         String name = "건물";
         String owner = "";
@@ -503,7 +528,7 @@ public class PetHud {
 
     /** 1인칭에서 나온다 — 마을 시점으로. */
     public void exitEye() {
-        if (NativePet.isLoaded()) NativePet.nativeGlesEye(-1);
+        if (glue != null) glue.setEye(-1);
         refreshEyeBar();
         refreshBubbleText();
         toast("1인칭에서 나왔어요 — 마을 시점으로");
@@ -516,7 +541,7 @@ public class PetHud {
         int idx = ((selected + dir) % n + n) % n;
         selected = idx;
         host.onSelect(idx);
-        if (NativePet.isLoaded()) NativePet.nativeGlesEye(idx);
+        if (glue != null) glue.setEye(idx);
         refreshBubbleText();
         refreshEyeBar();
         WorldPet p = world.pet(idx);
@@ -778,9 +803,8 @@ public class PetHud {
         int w = root.getWidth();
         int h = root.getHeight();
         if (w <= 0 || h <= 0) return;
-        long handle = handleSafe();
-        if (handle == 0 || !NativePet.isLoaded()) return;
-        String line = NativePet.nativeGlesOverlay(handle);
+        if (glue == null) return;
+        String line = glue.overlay();
         if (line == null || line.isEmpty()) return;
         String[] parts = line.split(" ");
         for (int i = 0; i < labels.size(); i++) {
@@ -951,7 +975,7 @@ public class PetHud {
             }
             return;
         }
-        if (NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0) {
+        if (eyeOn()) {
             if (petId < 0) {
                 exitEye();
                 return;
@@ -959,7 +983,7 @@ public class PetHud {
             if (petId != selected) {
                 selected = petId;
                 host.onSelect(petId);
-                NativePet.nativeGlesEye(petId);
+                if (glue != null) glue.setEye(petId);
                 refreshBubbleText();
                 refreshEyeBar();
                 return;
@@ -989,8 +1013,8 @@ public class PetHud {
             exitBuilding();
             return true;
         }
-        if (NativePet.isLoaded() && NativePet.nativeGlesEyePet() >= 0) {
-            NativePet.nativeGlesEye(-1);
+        if (eyeOn()) {
+            if (glue != null) glue.setEye(-1);
             refreshEyeBar();
             toast("마을 시점으로 돌아왔어요");
             return true;
@@ -1024,15 +1048,15 @@ public class PetHud {
     }
 
     private void toggleEyeView() {
-        if (!NativePet.isLoaded()) return;
+        if (glue == null) return;
         if (inBuilding()) exitBuilding();
-        int now = NativePet.nativeGlesEyePet();
+        int now = glue.eyePet();
         if (now >= 0) {
-            NativePet.nativeGlesEye(-1);
+            glue.setEye(-1);
             refreshEyeBar();
             toast("마을 시점으로 돌아왔어요");
         } else {
-            NativePet.nativeGlesEye(selected);
+            glue.setEye(selected);
             refreshEyeBar();
             WorldPet p = world == null ? null : world.pet(selected);
             toast((p == null ? "로봇" : p.name) + "의 눈으로 보는 중 — 끌어서 둘러보세요");
@@ -1040,10 +1064,10 @@ public class PetHud {
     }
 
     private void villageView() {
-        if (NativePet.isLoaded()) {
-            NativePet.nativeGlesEye(-1);
-            NativePet.nativeGlesInterior(handleSafe(), -1);
-            NativePet.nativeGlesHome();
+        if (glue != null) {
+            glue.setEye(-1);
+            glue.exitBuilding();
+            glue.home();
         }
         buildingIndex = -1;
         if (buildingBar != null) buildingBar.setVisibility(View.GONE);

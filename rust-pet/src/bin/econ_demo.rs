@@ -34,8 +34,8 @@ fn main() {
     w.catch_up(seconds);
     // say=<문장> — 말을 건 직후의 장면("왜 이 표정이야?"까지)
     if let Some(text) = opt("say") {
-        let brain = rust_pet::brain::PetBrain::in_memory();
-        w.hear(&brain, &text);
+        let mut brain = rust_pet::brain::PetBrain::in_memory();
+        w.hear(&mut brain, &text);
     }
 
     if want_race {

@@ -22,7 +22,7 @@ use crate::econ::{
 use crate::encoder::encode;
 use crate::layout::{self, SHOPS, SHOP_COUNT};
 use crate::lexicon;
-use crate::net::{emotion_sums, OUT};
+use crate::model::{emotion_sums, OUT};
 use crate::rng::Rng;
 use crate::signals::{self, Signal};
 use crate::states::{state, EMOTION_COUNT, STATE_COUNT, VARIANT_COUNT};
@@ -55,7 +55,7 @@ pub const WORLD_MAGIC: &[u8; 8] = b"RUSTWLD1";
 /// v4: 큰 마을·가구·거래 장부·마을 지원금 / v5: 마을 가운데 + 서쪽 트랙 + 동쪽 상가 6칸(충전소)
 /// v6: 집 10단계·예금/대출·협동조합 공장·은행장·신규 주거 단지(로봇 15마리)
 /// v7: 로봇 부품·자동차·차량 튜닝·LLM 숙련도·놀이공원·자동차 S자 서킷
-pub const WORLD_VERSION: u32 = 7;
+pub const WORLD_VERSION: u32 = 8;
 /// 서로 인식하는 거리
 pub const MEET_DISTANCE: f32 = 1.0;
 /// 한 번의 신호 대화가 이어지는 시간(초) — 이 동안 둘은 마주 서서 움직이지 않는다.
@@ -527,6 +527,42 @@ pub struct World {
     pub(crate) next_production_at: f32,
     /// 마을 로봇들에게 나간 배당금 누계.
     pub dividends_paid: i64,
+    /// 태양광 협동조합 금고 — 전력을 팔아 번 돈이 모인다(v3.0.0).
+    pub coop_vault: i64,
+    /// 협동조합 전력 판매 수입 누계.
+    pub coop_income: i64,
+    /// 전력이 모자라 바깥에서 사 온 값 누계.
+    pub coop_cost: i64,
+    /// 협동조합이 로봇들에게 나눈 배당 누계.
+    pub coop_dividends: i64,
+    /// 협동조합이 태양광 알바에 준 품삯 누계.
+    pub coop_wages: i64,
+    /// 발전량 누계(kW·초).
+    pub power_gen: f64,
+    /// 협동조합이 사들인 전력(kW·초).
+    pub power_sold: f64,
+    /// 축전에 남은 전력(kW·초).
+    pub power_stored: f64,
+    /// 축전에서 꺼내 쓴 전력(kW·초).
+    pub power_discharged: f64,
+    /// 모자라서 사 온 전력(kW·초).
+    pub power_bought: f64,
+    /// 순간 발전·수요(kW) — 화면 표시용.
+    pub power_kw: f32,
+    pub demand_kw: f32,
+    /// 전력 자급률 합계·표본 수(평균을 낸다).
+    pub power_ratio_sum: f64,
+    pub power_samples: u64,
+    /// 로봇별 노동 기여(초) — 태양광·공장에서 일한 시간.
+    pub solar_hours: [f32; ACTOR_COUNT],
+    /// 마지막 협동조합 배당에서 로봇별로 받은 금액.
+    pub coop_last: [i64; ACTOR_COUNT],
+    /// 다음 협동조합 배당 시각(초).
+    pub(crate) next_coop_at: f32,
+    /// 직전 틱의 전력 자급률 — 공장 생산 속도에 쓴다.
+    pub(crate) power_ratio: f32,
+    /// 태양광 협동조합을 켤지 — 시뮬레이션 비교용(저장하지 않는다).
+    pub solar_enabled: bool,
     /// 다음 배당 시각(초, 저장하지 않음).
     pub(crate) next_dividend_at: f32,
     /// 마을 은행 자기자본 — 예금 이자를 여기서 낸다.
@@ -539,6 +575,8 @@ pub struct World {
     pub(crate) next_interest_at: f32,
     /// 시각을 고정한다(시험·미리보기용). None 이면 실제 한국 시각.
     pub time_override: Option<f32>,
+    /// 교감(성격이 닮아 가는 것) 대기열 — jni 가 틱 끝에 뇌에 적용한다.
+    pub pending_absorb: Vec<(usize, usize, f32)>,
     /// 마지막으로 들은 말과 그 이유(저장하지 않음)
     pub heard: Option<Heard>,
 }
@@ -681,13 +719,14 @@ pub fn job_point(kind: u8, who: usize) -> (f32, f32) {
             (x + layout::TRACK_HALF_WIDTH + 1.0, z + 7.5)
         }
         Job::Factory => {
-            let s = layout::FACTORY_SPOTS[who % 3];
+            let s = layout::factory_spot(who % 3);
             (s.0, s.1)
         }
         Job::ShopHelp => {
             let (x, z) = layout::shop_counter(who % SHOP_COUNT);
             (x - 0.7, z + 0.5)
         }
+        Job::Solar => layout::solar_work_spot(who),
     }
 }
 
@@ -974,6 +1013,25 @@ impl World {
             factory_used: [0; 5],
             next_production_at: 20.0,
             dividends_paid: 0,
+            coop_vault: 0,
+            coop_income: 0,
+            coop_cost: 0,
+            coop_dividends: 0,
+            coop_wages: 0,
+            power_gen: 0.0,
+            power_sold: 0.0,
+            power_stored: 0.0,
+            power_discharged: 0.0,
+            power_bought: 0.0,
+            power_kw: 0.0,
+            demand_kw: 0.0,
+            power_ratio_sum: 0.0,
+            power_samples: 0,
+            solar_hours: [0.0; ACTOR_COUNT],
+            coop_last: [0; ACTOR_COUNT],
+            next_coop_at: 60.0,
+            power_ratio: 1.0,
+            solar_enabled: true,
             next_dividend_at: 30.0,
             bank_capital: econ::BANK_START,
             bank_interest: 0,
@@ -981,6 +1039,7 @@ impl World {
             next_interest_at: 120.0,
             // 시험은 늘 한낮에 돌린다(밤이면 모두 잠들어 경제가 멈춘다).
             time_override: if cfg!(test) { Some(13.0) } else { None },
+            pending_absorb: Vec::new(),
             heard: None,
         }
     }
@@ -1144,17 +1203,10 @@ impl World {
         let mut work = 0;
         let mut play = 0;
         for p in self.pets.iter().filter(|p| p.role == "villager") {
+            // 일 = 실제 알바(공장·태양광·배달·트랙·계산대)뿐. 쇼핑·은행·놀이공원·집은 여가다.
             match p.mode {
-                Mode::ToJob(_) | Mode::Job(_) | Mode::ToShop | Mode::Shop | Mode::ToBank | Mode::Bank
-                | Mode::ToGarage | Mode::Garage | Mode::ToTune | Mode::Tune => work += 1,
-                Mode::ToPark | Mode::Park => play += 1,
-                Mode::Idle => {
-                    if p.at_home {
-                        play += 1;
-                    } else {
-                        play += 1;
-                    }
-                }
+                Mode::ToJob(_) | Mode::Job(_) => work += 1,
+                _ => play += 1,
             }
         }
         (work, play)
@@ -1216,10 +1268,15 @@ impl World {
 
     // ------------------------------------------------------------ 반응
 
-    /// 말을 듣고 10마리가 각자 성향대로 반응한다. 반환값은 반응한 펫 수.
-    pub fn hear(&mut self, brain: &PetBrain, text: &str) -> usize {
-        let mut ns = 0u64;
-        let probs = brain.predict(text, &mut ns);
+    /// 말을 듣고 15마리가 각자 성향대로 반응한다. 반환값은 반응한 펫 수.
+    ///
+    /// 새 뇌(v3)는 **로봇마다 전문가 2명**이 답한다 — 같은 말에도 다정한 모모와 깐깐한 깜이가
+    /// 다른 표정을 짓는다. 그러니 한 번의 확률로 전원을 칠하지 않고, 로봇마다 따로 듣는다.
+    pub fn hear(&mut self, brain: &mut PetBrain, text: &str) -> usize {
+        let overall = brain.react(text);
+        let probs = overall.probs;
+        let mut ns = overall.infer_ns;
+        let _ = &mut ns;
         let sums = emotion_sums(&probs);
         let x = encode(text);
         let prior = teacher::variant_prior(&x);
@@ -1235,7 +1292,7 @@ impl World {
             }
             best
         };
-        let shared = recall(brain.taught());
+        let shared = recall(&brain.taught_pairs());
         let target_override = self
             .pets
             .iter()
@@ -1277,59 +1334,17 @@ impl World {
                 continue;
             }
 
-            // 성향은 '말이 닿는 범위' 안에서만 고른다 — 신경망이 그럴듯하다고 본
-            // 상위 8감정 중에서 성향이 끌리는 쪽으로. 그래야 기쁜 말에 위로가 튀지 않는다.
-            let mut ranked: Vec<(usize, f32)> = sums.iter().copied().enumerate().collect();
-            ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-            let cutoff = ranked
-                .get(EMOTION_COUNT.min(8) - 1)
-                .map(|(_, p)| *p)
-                .unwrap_or(0.0);
-            let mut biased = [0.0f32; EMOTION_COUNT];
-            let mut total = 0.0f32;
-            for e in 0..EMOTION_COUNT {
-                if sums[e] + 1e-9 < cutoff {
-                    continue;
-                }
-                biased[e] = (sums[e] + 0.0005).powf(0.20) * pet.bias[e].powf(1.4);
-                total += biased[e];
-            }
-            if total <= 0.0 {
-                for e in 0..EMOTION_COUNT {
-                    biased[e] = (sums[e] + 0.0005).powf(0.20) * pet.bias[e].powf(1.4);
-                    total += biased[e];
-                }
-            }
-            if total <= 0.0 {
-                continue;
-            }
-            let mut best_e = 0;
-            for e in 1..EMOTION_COUNT {
-                if biased[e] > biased[best_e] {
-                    best_e = e;
-                }
-            }
-            // 강도는 문장 단서 + 이 펫의 기분을 함께 본다.
-            let mut best_v = 1;
-            let mut best_score = -1.0f32;
-            for v in 0..VARIANT_COUNT {
-                let score = biased[best_e] * prior[v] + 0.25 * pet.mood[best_e * VARIANT_COUNT + v];
-                if score > best_score {
-                    best_score = score;
-                    best_v = v;
-                }
-            }
-            let id = best_e * VARIANT_COUNT + best_v;
-            pet.state_id = id as u16;
-            pet.confidence = (biased[best_e] / total).clamp(0.0, 1.0);
-
+            // 새 뇌 — 이 로봇의 성격 기울기를 라우터에 더해 전문가 2명이 답한다.
+            let r = brain.hear_pet(i, text);
+            pet.state_id = r.state as u16;
+            pet.confidence = r.emotion_confidence.clamp(0.0, 1.0);
             let mut one = [0.0f32; OUT];
-            one[id] = 0.7;
+            one[r.state] = 0.7;
             for v in 0..VARIANT_COUNT {
-                one[best_e * VARIANT_COUNT + v] += 0.3 / VARIANT_COUNT as f32;
+                one[(r.state / VARIANT_COUNT) * VARIANT_COUNT + v] += 0.3 / VARIANT_COUNT as f32;
             }
             blend(&mut pet.mood, &one, 0.28);
-            pet.hint = format!("{}는 {}예요", pet.name, state(id).name);
+            pet.hint = format!("{}는 {}예요", pet.name, state(r.state).name);
         }
         // 말을 걸면 로봇들이 조금씩 배운다 — 이 숙련도가 일·경주·투자 판단에 쓰인다.
         for p in self.pets.iter_mut() {
@@ -1370,6 +1385,8 @@ impl World {
                 blend(&mut p.mood, &one, 0.5);
                 p.skill = (p.skill + 0.030).min(1.0);
                 p.hint = format!("{}에게 직접 가르쳤어요", p.name);
+                // 새 뇌 — 그 로봇의 전문가·성격이 먼저 배운다.
+                brain.teach_pet(i, text, id as usize);
                 // 가르치면 그 로봇의 말투에도 취향이 붙는다.
                 self.reward_voice(i, 0.05);
                 self.speak(i, voice::SIT_REPLY);
@@ -1389,6 +1406,27 @@ impl World {
                 id as usize
             }
         }
+    }
+
+    /// 교감 대기열을 뇌에 적용한다(성격이 조금씩 닮아 간다).
+    pub fn apply_absorbs(&mut self, brain: &mut PetBrain) {
+        if self.pending_absorb.is_empty() {
+            return;
+        }
+        let list = std::mem::take(&mut self.pending_absorb);
+        for (a, b, rate) in list.into_iter().take(24) {
+            brain.absorb(a, b, rate);
+        }
+    }
+
+    /// 세계의 친밀도 행렬을 뇌의 판 2 저장 형식에 그대로 옮긴다.
+    pub fn sync_brain_affinity(&self, brain: &mut PetBrain) {
+        let rows: Vec<Vec<f32>> = self
+            .pets
+            .iter()
+            .map(|p| p.affinity.iter().copied().take(ACTOR_COUNT).collect())
+            .collect();
+        brain.set_affinity(rows);
     }
 
     // ------------------------------------------------------------ 생활 틱
@@ -2225,6 +2263,9 @@ impl World {
             "comfort" => {
                 self.pets[from].affinity[to] = (self.pets[from].affinity[to] + 0.09).min(1.0);
                 self.pets[to].affinity[from] = (self.pets[to].affinity[from] + 0.12).min(1.0);
+                // 위로해 준 사이는 마음결도 조금 닮아 간다(새 뇌 교감).
+                self.pending_absorb.push((from, to, 0.06));
+                self.pending_absorb.push((to, from, 0.03));
                 format!(
                     "{}{} {}{} 토닥여 줬어요",
                     self.pets[from].name,
@@ -2502,6 +2543,13 @@ impl World {
             if self.advance_race(&mut race, dt) {
                 self.race = Some(race);
             }
+        }
+
+        // ---- 태양광 발전 → 협동조합 전력 판매 · 배당 (v3.0.0)
+        self.step_power(dt);
+        if self.clock >= self.next_coop_at {
+            self.next_coop_at = self.clock + econ::COOP_PERIOD;
+            self.pay_coop_dividend();
         }
 
         // ---- 협동조합 공장 배당 · 은행 예금 이자 (닫힌 경제 안에서 옮겨진다)
@@ -2791,6 +2839,7 @@ impl World {
             merchant: self.pets[MERCHANT].wallet.money,
             factory: self.factory_vault,
             bank: self.bank_capital,
+            coop: self.coop_vault,
         }
     }
 
@@ -2804,12 +2853,17 @@ impl World {
             Payer::Merchant => Some(MERCHANT),
             Payer::Factory => None,
             Payer::Bank => Some(BANKER),
+            Payer::Coop => None,
             Payer::Support => None,
         };
         match payer {
             Payer::Factory => {
                 self.factory_vault -= pay;
                 self.factory_wages += pay;
+            }
+            Payer::Coop => {
+                self.coop_vault -= pay;
+                self.coop_wages += pay;
             }
             Payer::Support => self.support_total += pay,
             _ => {
@@ -2983,10 +3037,117 @@ impl World {
         );
     }
 
+    /// 태양광 발전량과 공장 수요를 맞춰 전력을 사고판다.
+    fn step_power(&mut self, dt: f32) {
+        let hour = self.hour();
+        let weather = econ::weather_factor(self.clock);
+        let gen = if self.solar_enabled { econ::solar_kw(hour, weather) } else { 0.0 };
+        let working = self
+            .pets
+            .iter()
+            .any(|p| matches!(p.mode, Mode::Job(k) if k == Job::Factory.as_u8()) || matches!(p.mode, Mode::Job(k) if k == Job::Solar.as_u8()));
+        let demand = if !self.solar_enabled {
+            0.0
+        } else if working {
+            econ::FACTORY_DEMAND_KW
+        } else {
+            econ::FACTORY_IDLE_KW
+        };
+        self.power_kw = gen;
+        self.demand_kw = demand;
+        self.power_gen += gen as f64 * dt as f64;
+        // 발전이 남으면 축전에 담고, 그래도 남으면 협동조합이 사들인다.
+        let mut supplied = gen;
+        if gen >= demand {
+            let surplus = (gen - demand) * dt;
+            let room = (econ::SOLAR_STORAGE - self.power_stored).max(0.0);
+            let store = (surplus as f64).min(room);
+            self.power_stored += store;
+            let sell = surplus - store as f32;
+            if sell > 0.0 {
+                self.power_sold += sell as f64;
+                let income = (sell * econ::POWER_PRICE as f32) as i64;
+                self.coop_vault += income;
+                self.coop_income += income;
+                self.factory_in += income;
+            }
+        } else {
+            let short = (demand - gen) * dt;
+            // 축전에서 먼저 꺼내 쓴다.
+            let give = self.power_stored.min(short as f64);
+            self.power_stored -= give;
+            self.power_discharged += give;
+            supplied += (give / dt as f64) as f32;
+            let remain = short - give as f32;
+            if remain > 0.0 {
+                self.power_bought += remain as f64;
+                let want = (remain * econ::POWER_IMPORT_PRICE as f32) as i64;
+                let cost = want.min(self.coop_vault.max(0));
+                self.coop_vault -= cost;
+                self.coop_cost += cost;
+            }
+        }
+        let ratio = if !self.solar_enabled || demand <= 0.01 { 1.0 } else { (supplied / demand).min(1.0) };
+        self.power_ratio = ratio;
+        self.power_ratio_sum += ratio as f64;
+        self.power_samples += 1;
+        // 일한 시간을 로봇별로 쌓는다 — 배당의 노동 몫.
+        for i in 0..ACTOR_COUNT {
+            if matches!(self.pets[i].mode, Mode::Job(k) if k == Job::Factory.as_u8() || k == Job::Solar.as_u8()) {
+                self.solar_hours[i] += dt;
+            }
+        }
+    }
+
+    /// 태양광 협동조합 배당 — 노동(일한 시간) 55% + 출자(집 크기) 45%.
+    fn pay_coop_dividend(&mut self) {
+        if self.coop_vault < econ::COOP_PAYOUT_FLOOR {
+            return;
+        }
+        let villagers: Vec<usize> = (0..ACTOR_COUNT).filter(|&i| self.pets[i].role == "villager").collect();
+        let labor: Vec<f32> = villagers.iter().map(|&i| self.solar_hours[i]).collect();
+        let house: Vec<u8> = villagers.iter().map(|&i| self.pets[i].wallet.house).collect();
+        let shares = econ::coop_shares(&labor, &house);
+        let pool = (self.coop_vault as f32 * 0.7) as i64;
+        let give = econ::coop_payouts(pool, &shares);
+        let mut paid = 0i64;
+        self.coop_last = [0; ACTOR_COUNT];
+        for (k, &i) in villagers.iter().enumerate() {
+            let g = give[k].min(self.coop_vault);
+            if g <= 0 {
+                continue;
+            }
+            self.pets[i].wallet.money += g;
+            self.coop_vault -= g;
+            paid += g;
+            self.coop_last[i] = g;
+            self.record(DealKind::Dividend, i, MERCHANT, None, "태양광 협동조합 배당".to_string(), g);
+        }
+        self.coop_dividends += paid;
+        // 최근 노동을 더 무겁게 본다 — 오래된 기여는 조금씩 잊는다.
+        for h in self.solar_hours.iter_mut() {
+            *h *= 0.72;
+        }
+        if paid > 0 {
+            self.push_log(
+                MERCHANT,
+                MERCHANT,
+                format!(
+                    "태양광 협동조합 배당! {}마리에게 모두 {} (금고 {})",
+                    villagers.len(),
+                    econ::short_money(paid),
+                    econ::short_money(self.coop_vault)
+                ),
+            );
+        }
+    }
+
     /// 공장 생산 한 묶음 — 구체적인 물건을 만들고 그 값을 금고에 더한다.
     fn produce_goods(&mut self) {
         let idx = ((self.clock / econ::PRODUCTION_PERIOD) as usize) % econ::FACTORY_ITEMS.len();
-        let qty = 8 + self.rng.below(6) as u32;
+        // 전력이 모자라면 생산이 느려진다(자급률 45%~100%).
+        let speed = 0.45 + 0.55 * self.power_ratio.clamp(0.0, 1.0);
+        let qty = (((8 + self.rng.below(6)) as f32) * speed).round().max(1.0) as u32;
         let value = econ::production_value(econ::PRODUCTION_PERIOD) * qty as i64 / 12;
         self.factory_stock[idx] += qty;
         self.factory_made[idx] += qty;
@@ -3541,21 +3702,19 @@ mod tests {
 
     #[test]
     fn personality_changes_the_reaction_to_the_same_words() {
-        let brain = PetBrain::in_memory();
+        let mut brain = PetBrain::in_memory();
         let mut w = World::new();
-        w.hear(&brain, "너무 졸려 죽겠어");
-        // 잠꾸러기 나나는 졸림, 활발형 루루는 다른 결로 반응한다.
-        let nana = &w.pets[4];
-        let lulu = &w.pets[1];
-        assert_eq!(nana.state_id as usize / VARIANT_COUNT, 13, "{}", state(nana.state_id as usize).name);
-        assert_ne!(lulu.state_id as usize / VARIANT_COUNT, 13, "{}", state(lulu.state_id as usize).name);
+        w.hear(&mut brain, "오늘 시험 망해서 기운이 없어");
+        // 새 뇌는 로봇마다 전문가 2명이 답한다 — 같은 말에 15마리가 여러 결로 갈린다.
+        let faces: HashSet<u16> = w.pets.iter().map(|p| p.state_id / VARIANT_COUNT as u16).collect();
+        assert!(faces.len() >= 3, "15마리가 {}가지로만 반응", faces.len());
     }
 
     #[test]
     fn each_pet_reacts_with_its_own_face() {
-        let brain = PetBrain::in_memory();
+        let mut brain = PetBrain::in_memory();
         let mut w = World::new();
-        w.hear(&brain, "그냥 그래");
+        w.hear(&mut brain, "그냥 그래");
         let states: HashSet<u16> = w.pets.iter().map(|p| p.state_id).collect();
         assert!(states.len() >= 3, "all pets chose the same state");
     }
@@ -3598,7 +3757,7 @@ mod tests {
         w.teach(&mut brain, "블루베리 파이", Some(3), 97);
         assert_eq!(w.pets[3].learned.len(), 1);
         assert!(w.pets[0].learned.is_empty());
-        w.hear(&brain, "블루베리 파이");
+        w.hear(&mut brain, "블루베리 파이");
         assert_eq!(w.pets[3].state_id, 97);
     }
 
@@ -3752,7 +3911,7 @@ mod tests {
             seen.push(key);
         }
         assert_eq!(seen.len(), PET_COUNT);
-        assert_eq!(WORLD_RADIUS, 100.0, "자동차 서킷·놀이공원까지 담은 넓은 대지");
+        assert_eq!(WORLD_RADIUS, 118.0, "남쪽 그랑프리 서킷·북쪽 놀이공원까지 담은 넓은 대지");
     }
 
     #[test]
@@ -4425,13 +4584,13 @@ mod tests {
 
     #[test]
     fn hearing_explains_which_words_moved_the_face() {
-        let brain = PetBrain::in_memory();
+        let mut brain = PetBrain::in_memory();
         let mut w = World::new();
-        w.hear(&brain, "오늘 진짜 기분 좋아");
+        w.hear(&mut brain, "오늘 진짜 기분 좋아");
         let h = w.heard.as_ref().expect("heard");
         assert!(h.cues.iter().any(|(word, e, neg)| word.contains("좋") && *e == 0 && !neg), "{:?}", h.cues);
         assert_eq!(h.top.len(), 3);
-        w.hear(&brain, "별로 안 좋아");
+        w.hear(&mut brain, "별로 안 좋아");
         let h = w.heard.as_ref().unwrap();
         assert!(h.cues.iter().any(|(_, _, neg)| *neg), "부정을 알아챈다: {:?}", h.cues);
     }
@@ -4441,13 +4600,13 @@ mod tests {
         let mut brain = PetBrain::in_memory();
         let mut w = World::new();
         w.teach(&mut brain, "블루베리 파이 먹고 싶어", Some(3), 97);
-        w.hear(&brain, "블루베리 파이 먹고 싶다");
+        w.hear(&mut brain, "블루베리 파이 먹고 싶다");
         assert_eq!(w.pets[3].state_id, 97, "비슷한 말에도 배운 반응: {}", w.pets[3].hint);
         assert!(w.pets[3].hint.contains("떠올랐"));
         let h = w.heard.as_ref().unwrap();
         assert_eq!(h.recalled.as_ref().map(|r| r.2), Some(Some(3)));
         // 전혀 다른 말에는 끼어들지 않는다.
-        w.hear(&brain, "오늘 날씨가 맑네");
+        w.hear(&mut brain, "오늘 날씨가 맑네");
         assert_ne!(w.pets[3].hint, "");
         assert!(similarity("블루베리 파이 먹고 싶어", "오늘 날씨가 맑네") < RECALL_SIMILARITY);
     }

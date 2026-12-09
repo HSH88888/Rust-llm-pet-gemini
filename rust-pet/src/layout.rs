@@ -22,14 +22,14 @@ use std::sync::OnceLock;
 // ---------------------------------------------------------------- 대지
 
 /// 대지(둥근 사각형) — 왼쪽 자동차 서킷부터 오른쪽 놀이공원, 아래 신규 주거 단지까지.
-pub const GROUND_X0: f32 = -112.0;
-pub const GROUND_X1: f32 = 84.0;
-pub const GROUND_Z: f32 = 34.0;
-pub const GROUND_CORNER: f32 = 12.0;
+pub const GROUND_X0: f32 = -118.0;
+pub const GROUND_X1: f32 = 92.0;
+pub const GROUND_Z: f32 = 84.0;
+pub const GROUND_CORNER: f32 = 16.0;
 /// 대지 가장자리에서 이만큼 안쪽까지만 걷는다.
 pub const WALK_MARGIN: f32 = 0.8;
 /// 예전 이름 호환 — 대지의 대략적인 크기(중심에서 가장 먼 가장자리).
-pub const GROUND_RADIUS: f32 = 100.0;
+pub const GROUND_RADIUS: f32 = 118.0;
 
 // ---------------------------------------------------------------- 마을
 
@@ -73,28 +73,34 @@ pub const STREET_Z: f32 = 10.2;
 /// 예전 이름 호환.
 pub const SHOP_STREET_ANGLE: f32 = EAST_GATE;
 
-// ---------------------------------------------------------------- 협동조합 공장(북동쪽)
+// ---------------------------------------------------------------- 협동조합 공장(북서쪽)
 
-/// 공장 건물 중심 — 동쪽 상가 위(북동쪽) 넓은 마당.
-pub const FACTORY_CX: f32 = 33.5;
-pub const FACTORY_CZ: f32 = -16.5;
+/// 공장 건물 중심 — 태양광 단지 바로 위(북서쪽) 넓은 마당.
+pub const FACTORY_CX: f32 = -76.0;
+pub const FACTORY_CZ: f32 = -48.0;
 /// 공장 몸체 반폭(x)·반깊이(z) — 안쪽은 열린 작업장이다.
-pub const FACTORY_HALF_W: f32 = 6.0;
-pub const FACTORY_HALF_D: f32 = 5.0;
+pub const FACTORY_HALF_W: f32 = 6.4;
+pub const FACTORY_HALF_D: f32 = 5.2;
 /// 공장 벽 두께과 문 폭(남쪽 정면 가운데).
 pub const WALL_T: f32 = 0.28;
 pub const FACTORY_DOOR: f32 = 3.6;
 /// 공장 정면이 바라보는 방위 — 남쪽(+z).
 pub const FACTORY_FACING: f32 = PI;
 
-/// 공장 안 작업 자리 — 컨베이어·기계·창고 앞.
-pub const FACTORY_SPOTS: [(f32, f32, &str); 5] = [
-    (29.6, -13.2, "conveyor"),
-    (31.6, -13.2, "conveyor"),
-    (34.6, -14.6, "machine"),
-    (37.2, -18.6, "warehouse"),
-    (33.5, -19.0, "packing"),
+/// 공장 안 작업 자리 — 컨베이어·기계·창고 앞(공장 중심 기준 상대 좌표).
+pub const FACTORY_SPOTS_LOCAL: [(f32, f32, &str); 5] = [
+    (-3.2, 1.6, "conveyor"),
+    (-0.4, 1.6, "conveyor"),
+    (3.0, 0.6, "machine"),
+    (4.4, -2.6, "warehouse"),
+    (0.0, -3.0, "packing"),
 ];
+
+/// 공장 안 작업 자리(월드 좌표).
+pub fn factory_spot(k: usize) -> (f32, f32, &'static str) {
+    let (dx, dz, kind) = FACTORY_SPOTS_LOCAL[k.min(FACTORY_SPOTS_LOCAL.len() - 1)];
+    (FACTORY_CX + dx, FACTORY_CZ + dz, kind)
+}
 
 /// 공장 안 좌표인가(문 안쪽 작업장).
 pub fn factory_inside(x: f32, z: f32) -> bool {
@@ -105,6 +111,70 @@ pub fn factory_inside(x: f32, z: f32) -> bool {
 pub fn factory_door() -> (f32, f32) {
     (FACTORY_CX, FACTORY_CZ + FACTORY_HALF_D)
 }
+
+// ---------------------------------------------------------------- 태양광 발전 단지(서쪽)
+
+/// 태양광 패널 단지 범위 — 서쪽 끝, 마을과 타원 트랙의 서쪽.
+pub const SOLAR_X0: f32 = -110.0;
+pub const SOLAR_X1: f32 = -88.0;
+pub const SOLAR_Z0: f32 = -32.0;
+pub const SOLAR_Z1: f32 = 32.0;
+/// 패널 열 수(시안과 같은 11열).
+pub const SOLAR_ROWS: usize = 11;
+/// 배전실(협동조합 배전) 중심.
+pub const SOLAR_SUB: (f32, f32) = (-96.0, -30.2);
+/// 공장 수전실(전력을 받는 곳).
+pub fn coop_intake() -> (f32, f32) {
+    (FACTORY_CX + FACTORY_HALF_W - 0.6, FACTORY_CZ + FACTORY_HALF_D + 0.8)
+}
+/// 전봇대 2기 — 배전실 → 수전실 짧은 전력선.
+pub fn power_poles() -> [(f32, f32); 2] {
+    let a = SOLAR_SUB;
+    let b = coop_intake();
+    let t = [0.35f32, 0.65];
+    t.map(|k| (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k))
+}
+
+/// 패널 열 k 의 z 좌표(시안 solar.js 와 같은 간격).
+pub fn solar_row_z(k: usize) -> f32 {
+    const ROWS: [f32; SOLAR_ROWS] = [-23.5, -18.9, -14.3, -9.7, -5.1, 3.0, 7.6, 12.2, 16.8, 21.4, 26.0];
+    ROWS[k.min(SOLAR_ROWS - 1)]
+}
+
+/// 태양광 단지에서 일하는 로봇의 자리 k — 패널 사이 길.
+pub fn solar_work_spot(k: usize) -> (f32, f32) {
+    let row = k % SOLAR_ROWS;
+    let x = SOLAR_X1 - 2.2 - (k / SOLAR_ROWS) as f32 * 4.5;
+    (x, solar_row_z(row))
+}
+
+/// 태양광 단지 안인가.
+pub fn solar_inside(x: f32, z: f32) -> bool {
+    x > SOLAR_X0 - 1.0 && x < SOLAR_X1 + 1.0 && z > SOLAR_Z0 - 1.0 && z < SOLAR_Z1 + 1.0
+}
+
+// ---------------------------------------------------------------- 마을 광장 · 과수원 · 주차장
+
+/// 공장이 옛 자리(북동쪽)를 비운 마을 광장 — 음악당·벤치·화단.
+pub const PLAZA_X0: f32 = 26.5;
+pub const PLAZA_X1: f32 = 44.0;
+pub const PLAZA_Z0: f32 = -24.5;
+pub const PLAZA_Z1: f32 = -6.0;
+pub const MUSIC_HALL: (f32, f32) = (35.2, -15.4);
+
+/// 마을 과수원 — 동쪽, 상가·은행 남쪽.
+pub const ORCHARD_X0: f32 = 44.0;
+pub const ORCHARD_X1: f32 = 80.0;
+pub const ORCHARD_Z0: f32 = -28.0;
+pub const ORCHARD_Z1: f32 = 20.0;
+/// 과수나무 그루 수(시안 32그루).
+pub const ORCHARD_TREES: usize = 32;
+
+/// 놀이공원 주차장 — 공원 동쪽.
+pub const PARKING_X0: f32 = 62.0;
+pub const PARKING_X1: f32 = 84.0;
+pub const PARKING_Z0: f32 = -46.0;
+pub const PARKING_Z1: f32 = -32.0;
 
 // ---------------------------------------------------------------- 마을 은행(상가 아래)
 
@@ -282,38 +352,45 @@ fn in_infield(x: f32, z: f32) -> Option<(f32, f32)> {
 // ---------------------------------------------------------------- 자동차 S자 서킷(서쪽 끝)
 
 /// 자동차 서킷 중심.
-pub const CIRCUIT_CX: f32 = -81.0;
-pub const CIRCUIT_CZ: f32 = 0.0;
-/// 서킷 노면 반폭 — 자동차 두 대가 나란히 달린다.
-pub const CAR_HALF_WIDTH: f32 = 2.3;
+pub const CIRCUIT_CX: f32 = -10.0;
+pub const CIRCUIT_CZ: f32 = 60.0;
+/// 서킷 노면 반폭 — 자동차 두 대가 나란히 달린다(시안 3.4).
+pub const CAR_HALF_WIDTH: f32 = 3.4;
 /// 두 차의 차선 간격(가운데에서 ±).
 pub const CAR_LANE: f32 = 1.25;
 /// 자동차 한 바퀴 길이(m) — 중심선 실제 길이(`car_lap_length()` 로 검산).
-pub const CAR_LAP_LENGTH: f32 = 171.0;
+pub const CAR_LAP_LENGTH: f32 = 402.0;
+/// 피트 레인 — 결승선 북쪽 스트레이트 앞.
+pub const PIT_LANE: ((f32, f32), (f32, f32)) = ((-76.0, 45.2), (-21.0, 45.2));
+pub const PIT_Z: f32 = 42.7;
 /// 자동차 경기는 두 바퀴.
 pub const CAR_LAPS: u8 = 2;
 
 /// 서킷 중심선 제어점 — 구불구불한 S자 헤어핀(닫힌 고리). 0번이 결승선 직선이다.
-const CIRCUIT_CTRL: [(f32, f32); 19] = [
-    (-58.4, 4.0),   // 0  결승선(동쪽 직선, 북상)
-    (-58.0, 14.0),  // 1
-    (-60.6, 22.5),  // 2  북동 헤어핀
-    (-69.6, 25.0),  // 3
-    (-79.6, 23.5),  // 4
-    (-85.6, 17.5),  // 5  북서 코너
-    (-84.6, 9.5),   // 6
-    (-76.6, 6.5),   // 7  안쪽 헤어핀
-    (-67.6, 8.0),   // 8
-    (-61.1, 4.5),   // 9
-    (-61.4, -2.0),  // 10 S자 가운데
-    (-68.6, -4.0),  // 11
-    (-78.6, -3.0),  // 12
-    (-84.6, -8.0),  // 13
-    (-83.8, -16.0), // 14 남서 코너
-    (-75.1, -20.5), // 15
-    (-65.6, -20.8), // 16
-    (-58.8, -17.5), // 17
-    (-57.2, -9.0),  // 18 남동 코너 → 결승선으로
+const CIRCUIT_CTRL: [(f32, f32); 23] = [
+    (-56.0, 74.0),  // 0  남쪽 스트레이트
+    (-26.0, 74.0),  // 1
+    (4.0, 74.0),    // 2
+    (34.0, 74.0),   // 3
+    (56.0, 72.5),   // 4  남동 스위퍼
+    (74.0, 66.0),   // 5
+    (81.0, 56.0),   // 6  동쪽 스위퍼
+    (72.0, 48.0),   // 7
+    (56.0, 49.5),   // 8  북쪽 시케인 1
+    (42.0, 55.5),   // 9
+    (28.0, 47.5),   // 10 시케인 2
+    (14.0, 55.0),   // 11
+    (0.0, 47.5),    // 12 시케인 3
+    (-14.0, 55.0),  // 13
+    (-28.0, 48.0),  // 14
+    (-40.0, 46.5),  // 15 결승선
+    (-56.0, 46.5),  // 16
+    (-70.0, 48.0),  // 17
+    (-86.0, 51.0),  // 18
+    (-100.0, 57.0), // 19
+    (-102.0, 67.0), // 20 서쪽 헤어핀
+    (-92.0, 73.5),  // 21
+    (-74.0, 74.0),  // 22
 ];
 
 /// 서킷 표본 수(폐곡선 1바퀴).
@@ -528,44 +605,64 @@ pub fn shop_inside(x: f32, z: f32) -> bool {
     (x - SHOP_CX).abs() < SHOP_W && (z - SHOP_CZ).abs() < SHOP_D
 }
 
-// ---------------------------------------------------------------- 놀이공원(오른쪽)
+// ---------------------------------------------------------------- 놀이공원(북쪽, 3배)
 
-/// 놀이공원 입구(아치) — 상가 거리 너머 동쪽.
-pub const AMUSE_GATE_X: f32 = 45.5;
-pub const AMUSE_GATE_Z: f32 = 0.0;
-/// 놀이공원 땅의 중심과 반지름.
-pub const AMUSE_CX: f32 = 65.0;
-pub const AMUSE_CZ: f32 = 2.0;
-pub const AMUSE_R: f32 = 17.0;
-/// 매표소 위치.
-pub const AMUSE_TICKET: (f32, f32) = (48.6, 6.4);
+/// 놀이공원 입구(아치) — 마을 북쪽 길 끝. 타원 남쪽 120° 지점.
+pub const AMUSE_GATE_X: f32 = 2.0;
+pub const AMUSE_GATE_Z: f32 = -34.5;
+/// 놀이공원 땅의 중심과 반축(가로 40 · 세로 22.5 — 예전 원 r17의 약 3.1배 면적).
+pub const AMUSE_CX: f32 = 22.0;
+pub const AMUSE_CZ: f32 = -54.0;
+pub const AMUSE_A: f32 = 40.0;
+pub const AMUSE_B: f32 = 22.5;
+/// 호환 — 가장 큰 반축.
+pub const AMUSE_R: f32 = AMUSE_A;
+/// 매표소 위치(정문 안쪽).
+pub const AMUSE_TICKET: (f32, f32) = (8.6, -37.6);
+/// 중앙 분수 광장.
+pub const AMUSE_PLAZA: (f32, f32) = (24.0, -52.0);
+pub const AMUSE_PLAZA_R: f32 = 10.0;
 /// 관람차 중심·바퀴 반지름·축 높이.
-pub const FERRIS_CX: f32 = 58.0;
-pub const FERRIS_CZ: f32 = 14.5;
-pub const FERRIS_R: f32 = 7.2;
-pub const FERRIS_HUB: f32 = 8.6;
-pub const FERRIS_CABINS: usize = 10;
+pub const FERRIS_CX: f32 = 47.0;
+pub const FERRIS_CZ: f32 = -64.0;
+pub const FERRIS_R: f32 = 8.0;
+pub const FERRIS_HUB: f32 = 9.6;
+pub const FERRIS_CABINS: usize = 12;
 /// 회전목마 중심·반지름.
-pub const CAROUSEL_CX: f32 = 73.0;
-pub const CAROUSEL_CZ: f32 = 14.0;
-pub const CAROUSEL_R: f32 = 4.4;
+pub const CAROUSEL_CX: f32 = 42.0;
+pub const CAROUSEL_CZ: f32 = -42.0;
+pub const CAROUSEL_R: f32 = 4.8;
 /// 롤러코스터 역(출발점).
-pub const COASTER_STATION: (f32, f32) = (54.0, -7.0);
+pub const COASTER_STATION: (f32, f32) = (-9.2, -46.4);
+/// 바이킹 · 자이로드롭 · 범퍼카 · 장미정원 · 유아 물놀이.
+pub const VIKING: (f32, f32) = (28.0, -69.0);
+pub const VIKING_AXLE: f32 = 11.8;
+pub const DROP_TOWER: (f32, f32) = (12.0, -70.0);
+pub const DROP_HEIGHT: f32 = 24.0;
+pub const BUMPER: (f32, f32) = (-1.0, -41.6);
+pub const BUMPER_HALF_W: f32 = 5.2;
+pub const BUMPER_HALF_D: f32 = 3.7;
+pub const ROSE_GARDEN: (f32, f32) = (53.0, -50.0);
+pub const ROSE_R: f32 = 5.6;
+pub const SPLASH_PAD: (f32, f32) = (34.0, -38.6);
+pub const SPLASH_R: f32 = 3.7;
 
-/// 롤러코스터 레일 제어점 — (x, z, 높이). 닫힌 고리.
-pub const COASTER_CTRL: [(f32, f32, f32); 12] = [
-    (54.0, -7.0, 3.2),
-    (57.0, -14.0, 3.6),
-    (63.0, -19.5, 9.5),
-    (70.0, -20.5, 12.0),
-    (76.5, -16.0, 8.0),
-    (79.0, -8.0, 5.0),
-    (76.0, -2.0, 9.5),
-    (70.0, -4.5, 4.0),
-    (65.0, -1.5, 6.5),
-    (60.0, -3.0, 3.0),
-    (56.0, -1.5, 2.6),
-    (53.2, -3.4, 2.8),
+/// 롤러코스터 레일 제어점 — (x, z, 높이). 닫힌 고리(시안 14점).
+pub const COASTER_CTRL: [(f32, f32, f32); 14] = [
+    (-9.0, -47.0, 2.9),
+    (0.0, -45.8, 3.0),
+    (8.0, -48.0, 4.0),
+    (13.0, -54.0, 13.5),
+    (13.4, -61.0, 5.0),
+    (8.0, -67.0, 4.0),
+    (1.0, -70.6, 11.5),
+    (-6.0, -69.0, 5.0),
+    (-12.0, -63.0, 12.0),
+    (-14.0, -56.0, 6.5),
+    (-13.0, -50.0, 4.0),
+    (-9.0, -53.0, 8.0),
+    (-4.0, -56.0, 3.2),
+    (-6.4, -50.4, 3.0),
 ];
 
 /// 놀이공원 손님이 서는 자리 — 매표소 앞.
@@ -575,12 +672,12 @@ pub fn amuse_stand() -> (f32, f32) {
 
 /// 관람차 타는 자리.
 pub fn ferris_stand() -> (f32, f32) {
-    (FERRIS_CX - FERRIS_R - 1.4, FERRIS_CZ)
+    (FERRIS_CX - FERRIS_R - 1.2, FERRIS_CZ + 6.0)
 }
 
 /// 회전목마 타는 자리.
 pub fn carousel_stand() -> (f32, f32) {
-    (CAROUSEL_CX - CAROUSEL_R - 1.2, CAROUSEL_CZ + 1.0)
+    (CAROUSEL_CX, CAROUSEL_CZ + CAROUSEL_R + 1.4)
 }
 
 /// 롤러코스터 타는 자리(역 앞).
@@ -588,9 +685,26 @@ pub fn coaster_stand() -> (f32, f32) {
     (COASTER_STATION.0 - 2.0, COASTER_STATION.1 + 1.8)
 }
 
-/// 놀이공원 안인가.
+/// 바이킹 타는 자리.
+pub fn viking_stand() -> (f32, f32) {
+    (VIKING.0 - 5.2, VIKING.1 + 3.4)
+}
+
+/// 자이로드롭 타는 자리.
+pub fn drop_stand() -> (f32, f32) {
+    (DROP_TOWER.0 - 3.0, DROP_TOWER.1 + 2.6)
+}
+
+/// 범퍼카 타는 자리.
+pub fn bumper_stand() -> (f32, f32) {
+    (BUMPER.0, BUMPER.1 + BUMPER_HALF_D + 0.9)
+}
+
+/// 놀이공원 안인가(타원).
 pub fn amuse_inside(x: f32, z: f32) -> bool {
-    (x - AMUSE_CX).powi(2) + (z - AMUSE_CZ).powi(2) < AMUSE_R * AMUSE_R
+    let dx = (x - AMUSE_CX) / AMUSE_A;
+    let dz = (z - AMUSE_CZ) / AMUSE_B;
+    dx * dx + dz * dz < 1.0
 }
 
 // ---------------------------------------------------------------- 놀이기구 좌표
@@ -926,9 +1040,10 @@ pub fn scenery() -> &'static Scenery {
             for zsign in [-1.0f32, 1.0] {
                 let z = zsign * (GROUND_Z - 2.2 - 0.6 * ((j * 7 % 3) as f32));
                 let near_oval = (x - TRACK_CX).abs() < TRACK_AX + 2.5 && z.abs() < TRACK_AZ + TRACK_HALF_WIDTH + 1.2;
-                let near_circuit = (x - CIRCUIT_CX).abs() < 30.0 && z.abs() < 28.0;
-                let near_amuse = (x - AMUSE_CX).abs() < AMUSE_R + 4.0;
-                if !near_oval && !near_circuit && !near_amuse {
+                let near_circuit = z > 30.0;
+                let near_amuse = ((x - AMUSE_CX) / (AMUSE_A + 4.0)).powi(2) + ((z - AMUSE_CZ) / (AMUSE_B + 4.0)).powi(2) < 1.0;
+                let near_solar = x > SOLAR_X0 - 3.0 && x < SOLAR_X1 + 3.0 && z > SOLAR_Z0 - 3.0 && z < SOLAR_Z1 + 3.0;
+                if !near_oval && !near_circuit && !near_amuse && !near_solar {
                     trees.push((x, z, 0.72 + 0.1 * ((j % 3) as f32)));
                 }
             }
@@ -945,14 +1060,25 @@ pub fn scenery() -> &'static Scenery {
         trees.push((36.2, 22.0, 0.64));
         trees.push((40.2, -16.0, 0.66));
         trees.push((26.0, -22.0, 0.64));
-        // 놀이공원 둘레 나무
-        for d in 0..14 {
-            let a = d as f32 / 14.0 * TAU;
-            let (px, pz) = (AMUSE_CX + a.cos() * (AMUSE_R + 2.6), AMUSE_CZ + a.sin() * (AMUSE_R + 2.6));
-            if (px - AMUSE_GATE_X).abs() < 6.0 {
+        // 놀이공원 둘레 나무 — 타원을 따라(정문 앞은 비운다)
+        for d in 0..22 {
+            let a = d as f32 / 22.0 * TAU;
+            let (px, pz) = (AMUSE_CX + a.cos() * (AMUSE_A + 2.6), AMUSE_CZ + a.sin() * (AMUSE_B + 2.6));
+            if (px - AMUSE_GATE_X).abs() < 6.0 && pz > AMUSE_CZ {
+                continue;
+            }
+            if !on_ground([px, 0.0, pz]) {
                 continue;
             }
             trees.push((px, pz, 0.7));
+        }
+        // 마을 과수원 — 4×8 그루
+        for r in 0..4 {
+            for c in 0..8 {
+                let x = ORCHARD_X0 + 4.0 + c as f32 * 4.2;
+                let z = ORCHARD_Z0 + 5.0 + r as f32 * 12.0;
+                trees.push((x, z, 0.72));
+            }
         }
 
         // 가로등 — 산책로 8 + 마을 안 고리 + 타원 트랙 10 + 서킷 12 + 상가 4 + 기타
@@ -1034,6 +1160,13 @@ pub fn scenery() -> &'static Scenery {
         circles.push((FERRIS_CX, FERRIS_CZ, 1.1));
         circles.push((CAROUSEL_CX, CAROUSEL_CZ, CAROUSEL_R * 0.55));
         circles.push((AMUSE_TICKET.0, AMUSE_TICKET.1, 0.9));
+        circles.push((VIKING.0, VIKING.1, 3.2));
+        circles.push((DROP_TOWER.0, DROP_TOWER.1, 2.4));
+        circles.push((ROSE_GARDEN.0, ROSE_GARDEN.1, ROSE_R * 0.7));
+        circles.push((SPLASH_PAD.0, SPLASH_PAD.1, SPLASH_R));
+        circles.push((AMUSE_PLAZA.0, AMUSE_PLAZA.1, 2.2));
+        circles.push((SOLAR_SUB.0, SOLAR_SUB.1, 3.0));
+        circles.push((MUSIC_HALL.0, MUSIC_HALL.1, 3.6));
 
         // 상자 충돌체 — 집 10 + 상점 6 + 공장 외벽 + 은행 외벽 + 단지 집 5 + 차고 + 수리소
         let mut rects = Vec::new();
@@ -1069,6 +1202,25 @@ pub fn scenery() -> &'static Scenery {
         });
         // 수리소 — 문이 난 앞벽은 두 토막
         shell_walls(SHOP_CX, SHOP_CZ, SHOP_W, SHOP_D, 2.4, TUNE_FACING, &mut rects);
+        // 범퍼카 장 — 네 벽(가운데는 달릴 수 있게 비운다)
+        for (dx, dz, hw, hd) in [
+            (0.0, -BUMPER_HALF_D, BUMPER_HALF_W, WALL_T * 0.5),
+            (0.0, BUMPER_HALF_D, BUMPER_HALF_W, WALL_T * 0.5),
+            (-BUMPER_HALF_W, 0.0, WALL_T * 0.5, BUMPER_HALF_D),
+            (BUMPER_HALF_W, 0.0, WALL_T * 0.5, BUMPER_HALF_D),
+        ] {
+            rects.push(Rect { cx: BUMPER.0 + dx, cz: BUMPER.1 + dz, angle: 0.0, half_w: hw, half_d: hd });
+        }
+        // 태양광 패널 11열 — 줄마다 하나의 긴 상자(로봇은 줄 사이 길로 다닌다)
+        for k in 0..SOLAR_ROWS {
+            rects.push(Rect {
+                cx: (SOLAR_X0 + SOLAR_X1) * 0.5,
+                cz: solar_row_z(k),
+                angle: 0.0,
+                half_w: (SOLAR_X1 - SOLAR_X0) * 0.5 - 2.0,
+                half_d: 1.1,
+            });
+        }
 
         Scenery { trees, lamps, benches, circles, rects }
     })
@@ -1271,10 +1423,11 @@ pub fn layout_json() -> String {
         n(FACTORY_CZ - FACTORY_HALF_D),
         n(FACTORY_CZ + FACTORY_HALF_D)
     ));
-    for (k, &(x, z, kind)) in FACTORY_SPOTS.iter().enumerate() {
+    for k in 0..FACTORY_SPOTS_LOCAL.len() {
         if k > 0 {
             o.push(',');
         }
+        let (x, z, kind) = factory_spot(k);
         o.push_str(&format!("{{\"pos\":[{},{}],\"kind\":\"{}\"}}", n(x), n(z), kind));
     }
     o.push_str("],\"walls\":[");
@@ -1484,11 +1637,10 @@ mod tests {
         // 타원 트랙 바깥 가장자리가 마을 판 밖.
         let east_edge = TRACK_CX + TRACK_AX + TRACK_HALF_WIDTH;
         assert!(east_edge < -VILLAGE_RADIUS - 2.0, "{east_edge}");
-        // 자동차 서킷은 타원 트랙보다 더 서쪽 — 겹치지 않는다.
+        // 자동차 서킷은 **남쪽 전체 폭**을 가로지른다 — 마을·타원 트랙(z ±20)보다 남쪽이다.
         for i in 0..240 {
             let (x, z) = circuit_point(i as f32 / 240.0);
-            assert!(x < -50.0, "서킷이 동쪽으로 넘어왔다: {x}");
-            assert!(x < TRACK_CX - TRACK_AX - TRACK_HALF_WIDTH - 4.0, "서킷이 타원 트랙과 겹친다");
+            assert!(z > 30.0, "서킷이 마을 쪽으로 넘어왔다: z {z}");
             assert!(x > GROUND_X0 + 1.0 && x < GROUND_X1 && z.abs() < GROUND_Z);
         }
         assert!(STREET_X0 >= VILLAGE_RADIUS);
@@ -1634,8 +1786,10 @@ mod tests {
     }
 
     #[test]
-    fn the_amusement_park_holds_rides_on_the_east() {
-        assert!(AMUSE_CX - AMUSE_R > STREET_X1, "놀이공원이 상가와 겹친다");
+    fn the_amusement_park_holds_rides_in_the_north() {
+        // 3배로 키운 놀이공원은 **북쪽** — 남쪽 가장자리도 마을(z -17)보다 북쪽이다.
+        assert!(AMUSE_CZ + AMUSE_B < -VILLAGE_RADIUS - 8.0, "놀이공원이 마을과 겹친다");
+        assert!(AMUSE_A > 38.0 && AMUSE_B > 20.0, "3배 크기가 아니다");
         assert!(amuse_inside(FERRIS_CX, FERRIS_CZ));
         assert!(amuse_inside(CAROUSEL_CX, CAROUSEL_CZ));
         assert!(amuse_inside(COASTER_STATION.0, COASTER_STATION.1));
@@ -1646,7 +1800,7 @@ mod tests {
             assert!(on_ground([x, 0.0, z]), "레일이 대지 밖: ({x},{z})");
             assert!(amuse_inside(x, z) || (x - AMUSE_CX).abs() < AMUSE_R + 2.0);
         }
-        assert_eq!(FERRIS_CABINS, 10);
+        assert_eq!(FERRIS_CABINS, 12);
     }
 
     #[test]

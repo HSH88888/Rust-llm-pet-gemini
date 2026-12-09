@@ -33,13 +33,13 @@ import java.util.List;
  * 안드로이드 View({@link PetHud})가 맡는다. 이 액티비티는 말하기(음성 인식)·가르치기·
  * 24시간 백그라운드·시스템 바 숨김만 이어 붙인다.</p>
  */
-public class MainActivity extends android.app.Activity implements RecognitionListener, PetHud.Host {
+public class MainActivity extends android.app.Activity implements RecognitionListener, PetHud.Host, PetHud.Glue {
     private static final int REQ_AUDIO = 401;
     private static final int REQ_NOTIFY = 402;
     private static final long TICK_MS = 500L;
 
     private long handle;
-    private PetGlView petView;
+    private Pet3DView petView;
     private PetHud hud;
     private FrameLayout root;
 
@@ -95,6 +95,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         petView.setHandle(handle);
         loadStates();
         String firstJson = NativePet.nativeWorld(handle);
+        petView.push(firstJson);
         // 장면 읽기가 실패해도 앱을 닫지 않는다 — 예전에는 여기서 예외가 나면 첫 화면에서 죽었다.
         world = parseWorld(firstJson);
         if (world != null) {
@@ -114,8 +115,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF8FC3EA);
 
-        petView = new PetGlView(this);
-        petView.setListener(new PetGlView.Listener() {
+        petView = new Pet3DView(this);
+        petView.setListener(new Pet3DView.Listener() {
             @Override
             public void onPick(int petIndex) {
                 if (hud != null) hud.onPick(petIndex);
@@ -135,6 +136,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         hud = new PetHud(this, root, this);
+        hud.setGlue(this);
         return root;
     }
 
@@ -210,14 +212,15 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
 
     // ------------------------------------------------------------ 월드
 
-    /** 세계를 굴리지 않고 읽기만 한다 — 틱은 `nativeGlesFrame` 안에서 프레임마다 돈다. */
+    /** 0.5초마다 세계를 굴리고 화면에 넘긴다 — v3.0.0 부터 틱은 이곳에서 돈다. */
     private void refreshWorld() {
         if (handle == 0) return;
         try {
-            String json = NativePet.nativeWorld(handle);
+            String json = NativePet.nativeWorldTick(handle, TICK_MS / 1000f);
             WorldSnapshot fresh = parseWorld(json);
             if (fresh == null) return;
             world = fresh;
+            petView.push(json);
             hud.update(world);
             if (world != null) hud.setChrome(world.summary);
             // 사고로 꺼져도 생활이 남게 — 10초에 한 번 마지막 틱 시각을 적어 둔다.
@@ -262,6 +265,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             WorldSnapshot fresh = parseWorld(json);
             if (fresh == null) return;
             world = fresh;
+            petView.push(json);
             if (world != null && !world.ok) {
                 hud.toast("반응을 읽지 못했어요: " + world.error);
                 return;
@@ -284,6 +288,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         WorldSnapshot fresh = parseWorld(json);
         if (fresh == null) return;
         world = fresh;
+        petView.push(json);
         hud.update(world);
     }
 
@@ -704,6 +709,7 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             WorldSnapshot fresh = parseWorld(json);
             if (fresh != null) {
                 world = fresh;
+                petView.push(json);
                 hud.update(world);
                 hud.setChrome(world.summary);
             }
@@ -739,5 +745,52 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             handle = 0;
         }
         super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ PetHud.Glue (3D 화면 다리)
+
+    @Override
+    public boolean eyeOn() {
+        return petView != null && petView.eyeOn();
+    }
+
+    @Override
+    public int eyePet() {
+        return petView == null ? -1 : petView.eyePet();
+    }
+
+    @Override
+    public void setEye(int petIndex) {
+        if (petView != null) petView.setEye(petIndex);
+    }
+
+    @Override
+    public boolean inBuilding() {
+        return petView != null && petView.inBuilding();
+    }
+
+    @Override
+    public int enterBuilding(int index) {
+        return petView == null ? -1 : petView.enterBuilding(index);
+    }
+
+    @Override
+    public void exitBuilding() {
+        if (petView != null) petView.exitBuilding();
+    }
+
+    @Override
+    public String buildingInfo(int index) {
+        return petView == null ? "" : petView.buildingInfo(index);
+    }
+
+    @Override
+    public String overlay() {
+        return petView == null ? "" : petView.overlay();
+    }
+
+    @Override
+    public void home() {
+        if (petView != null) petView.home();
     }
 }
