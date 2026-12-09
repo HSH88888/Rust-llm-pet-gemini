@@ -647,7 +647,7 @@
       } else if (inRoom) {
         g.visible = (app.eye !== i);
         var base = interiorOrigin(app.interiorBuilding);
-        g.position.set(base.x + inRoom.x, base.y + 0.02, base.z + inRoom.z);
+        g.position.set(base.x + inRoom.x, base.y + 0.13, base.z + inRoom.z);
         g.rotation.y = Math.atan2(base.x - g.position.x, base.z - g.position.z);
         g.scale.setScalar(1.0);
         r.seated = false;
@@ -957,5 +957,7 @@
   app.cam.el = 0.74;
   app.cam.dist = 132;
   updateCamera(0.016);
+  // 화면이 준비됐다고 알린다 — Java 가 마지막 스냅샷을 다시 밀어 준다.
+  setTimeout(function () { bridge('ready'); }, 0);
   requestAnimationFrame(frame);
 })();
