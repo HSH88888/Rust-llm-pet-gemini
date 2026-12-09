@@ -22,6 +22,11 @@
 - **🚗 차체 요 = +x 정면 규약** — `MV.makeCar` 는 정면이 +x 인데 로봇(+z) 규약을 쓰고 있었다. 서킷 16지점 × 2대 실측 오차 **평균 0.22° · 최대 1.34°**.
 - **📱 UI 규칙** — 기본 화면은 위·아래 바를 **항상** 보이고, 전체 화면(⛶)을 눌렀을 때만 사라진다(다시 누르거나 뒤로 가면 복귀, 시점 유지, 앱을 다시 열면 기본).
 - **🧪 검증** — `cargo test --release` **231 통과**(건물 통과 30분 검사 1개 추가) · Android 단위 테스트 통과 · JS 예외 0.
+  헤드리스 검사는 `tools/motion-check.js` 로 다시 돌려 볼 수 있다(프레임 이동·손가락·차 방향).
+  ```
+  cd rust-pet && cargo run --release --bin snap_seq -- 40 /tmp/seq.json /tmp/scene.json
+  node tools/motion-check.js /tmp/seq.json /tmp/scene.json
+  ```
 
 ## ✨ v3.0.0 — Three.js 복귀 · 새 뇌 이식 · 태양광 협동조합 경제
 
