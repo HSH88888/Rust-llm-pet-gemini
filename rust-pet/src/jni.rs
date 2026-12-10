@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use crate::brain::PetBrain;
 use crate::json;
 use crate::states::{state, STATE_COUNT};
-use crate::world::{World, VILLAGER_COUNT};
+use crate::world::{World, ACTOR_COUNT};
 
 pub type JniEnv = *const *const usize;
 type JObject = *mut c_void;
@@ -241,7 +241,7 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeSave(
     handle: i64,
 ) -> u8 {
     match handle_ref(handle).and_then(|h| h.session.lock().ok()) {
-        Some(s) => match s.brain.save() {
+        Some(mut s) => match s.brain.save() {
             Ok(saved) => saved as u8,
             Err(_) => 0,
         },
@@ -323,9 +323,13 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeClose(
         unsafe {
             // 닫기 전에 지금까지의 생활을 저장한다.
             if let Some(h) = (handle as *const Handle).as_ref() {
-                if let Ok(s) = h.session.lock() {
-                    let _ = s.brain.save();
-                    let _ = s.world.save();
+                if let Ok(mut s) = h.session.lock() {
+                    let session = &mut *s;
+                    let Session { world, brain, .. } = session;
+                    world.sync_brain_affinity(brain);
+                    let _ = brain.save_if_dirty();
+                    let _ = brain.save();
+                    let _ = world.save();
                 }
             }
             drop(Box::from_raw(handle as *mut Handle));
@@ -334,6 +338,19 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeClose(
 }
 
 // ---------------------------------------------------------------- 3D 월드
+
+/// 화면에서 고른 번호 → 세계의 선택 번호.
+///
+/// 로봇은 15마리(마을 12 + 은행원·정비사·공장장)라 `ACTOR_COUNT` 로 감싸야 한다.
+/// 예전에는 `VILLAGER_COUNT(12)` 로 나눠서 **역할 로봇(12~14번)을 누르면 다른 로봇이 골라졌다** —
+/// "로봇 선택 안됨" 의 두 번째 원인이다.
+fn selected_index(pet_index: i32, current: usize) -> usize {
+    if pet_index < 0 {
+        current
+    } else {
+        pet_index as usize % ACTOR_COUNT
+    }
+}
 
 #[no_mangle]
 pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorld(
@@ -353,8 +370,13 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTick(
 ) -> JString {
     json_guard!(env, with_session(handle, |s| {
         s.world.catch_up(seconds);
+        s.world.apply_absorbs(&mut s.brain);
         if s.world.tick % 8 == 0 {
-            let _ = s.world.save();
+            let session = &mut *s;
+            let Session { world, brain, .. } = session;
+            world.sync_brain_affinity(brain);
+            let _ = brain.save_if_dirty();
+            let _ = world.save();
         }
         json::world_json(&s.world)
     }))
@@ -369,8 +391,13 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSay(
 ) -> JString {
     let text = unsafe { get_string(env, text) }.unwrap_or_default();
     json_guard!(env, with_session(handle, |s| {
-        s.world.hear(&s.brain, &text);
-        let _ = s.world.save();
+        let session = &mut *s;
+        let Session { world, brain, .. } = session;
+        world.hear(brain, &text);
+        world.apply_absorbs(brain);
+        world.sync_brain_affinity(brain);
+        let _ = brain.save_if_dirty();
+        let _ = world.save();
         json::world_json(&s.world)
     }))
 }
@@ -385,10 +412,12 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTeach(
     state_id: i32,
 ) -> JString {
     let text = unsafe { get_string(env, text) }.unwrap_or_default();
+    // 고를 수 있는 로봇은 **15마리 전부**(마을 12 + 은행원·정비사·공장장) — `VILLAGER_COUNT(12)` 로
+    // 나눗셈하면 역할 로봇(12~14번)을 고를 때 엉뚱한 로봇이 골라진다.
     let pet = if pet_index < 0 {
         None
     } else {
-        Some(pet_index as usize % VILLAGER_COUNT)
+        Some(pet_index as usize % ACTOR_COUNT)
     };
     let state = state_id.max(0) as usize % STATE_COUNT;
     json_guard!(env, with_session(handle, |s| {
@@ -407,7 +436,7 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldVisit(
 ) -> JString {
     // 집 안 보기 — 그 로봇을 고르고 집으로 부른다.
     json_guard!(env, with_session(handle, |s| {
-        if pet_index >= 0 && (pet_index as usize) < VILLAGER_COUNT {
+        if pet_index >= 0 && (pet_index as usize) < ACTOR_COUNT {
             let i = pet_index as usize;
             s.world.selected = i;
             s.world.call_home(i);
@@ -424,11 +453,7 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSelect(
     pet_index: i32,
 ) -> JString {
     json_guard!(env, with_session(handle, |s| {
-        s.world.selected = if pet_index < 0 {
-            s.world.selected
-        } else {
-            pet_index as usize % VILLAGER_COUNT
-        };
+        s.world.selected = selected_index(pet_index, s.world.selected);
         json::world_json(&s.world)
     }))
 }
@@ -453,10 +478,45 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSave(
     handle: i64,
 ) -> u8 {
     match handle_ref(handle).and_then(|h| h.session.lock().ok()) {
-        Some(s) => match s.world.save() {
-            Ok(saved) => saved as u8,
-            Err(_) => 0,
-        },
+        Some(mut s) => {
+            let session = &mut *s;
+            let Session { world, brain, .. } = session;
+            world.sync_brain_affinity(brain);
+            let _ = brain.save();
+            match world.save() {
+                Ok(saved) => saved as u8,
+                Err(_) => 0,
+            }
+        }
         None => 0,
+    }
+}
+
+/// 디스크의 `world_state.bin` 을 다시 읽는다 — 백그라운드 진행을 덮어쓰지 않게.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldReload(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+) -> JString {
+    json_guard!(env, with_session(handle, |s| {
+        s.world.reload();
+        json::world_json(&s.world)
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_robot_on_screen_maps_to_itself_when_selected() {
+        for i in 0..ACTOR_COUNT as i32 {
+            assert_eq!(selected_index(i, 0), i as usize, "로봇 {i}번이 다른 번호로 골라졌다");
+        }
+        // 빈 곳(-1)은 그대로 둔다.
+        assert_eq!(selected_index(-1, 7), 7);
+        // 범위 밖은 15로 감싼다.
+        assert_eq!(selected_index(ACTOR_COUNT as i32, 0), 0);
     }
 }

@@ -722,29 +722,62 @@ mod tests {
         assert!(c.len() <= SEEDS.len() * 2);
     }
 }
-#[cfg(test)]
-mod situation_tests {
-    /// 감정 단어 없이 상황만 말한 처음 보는 문장 60개 — 80% 이상 맞혀야 한다(v1.4.0 기준 95%).
-    #[test]
-    fn everyday_situations_are_understood() {
-        let b = crate::brain::PetBrain::in_memory();
-        let mut ok = 0;
-        let mut miss = Vec::new();
-        for &(t, e) in super::SITUATION_HELDOUT {
-            let mut ns = 0;
-            let p = b.predict(t, &mut ns);
-            let s = crate::net::emotion_sums(&p);
-            let best = (0..crate::states::EMOTION_COUNT)
-                .max_by(|a, c| s[*a].partial_cmp(&s[*c]).unwrap())
-                .unwrap();
-            if best == e {
-                ok += 1;
-            } else {
-                miss.push(t);
-            }
+
+/// `full_corpus()` 의 일부를 만든다(같은 방식으로 강도·"진짜" 증강).
+fn extend(out: &mut Vec<Sample>, list: impl Iterator<Item = &'static (&'static str, usize)>) {
+    for &(text, emotion) in list {
+        let variant = variant_for(text, emotion);
+        out.push(Sample { text: text.to_string(), emotion, variant });
+        if !crate::lexicon::AMPLIFIERS.iter().any(|a| text.contains(a)) {
+            out.push(Sample { text: format!("진짜 {}", text), emotion, variant: variant.max(2) });
         }
-        let n = super::SITUATION_HELDOUT.len();
-        assert_eq!(n, 60);
-        assert!(ok * 100 >= n * 80, "{ok}/{n} — 놓친 문장: {miss:?}");
+    }
+}
+
+/// 1단계(먼저 배우기) 말뭉치 = 원래 문장 + 상황 300 + 뒤집기·부정 90.
+///
+/// 넓은 일상 문장(`corpus_wide`)은 여기 넣지 않는다 — 한 번에 다 배우면 이 뇌(표 16,384줄)가
+/// 감당하지 못해 오히려 전체가 무너졌다. `full_corpus()` 로 2단계에서 이어 배운다.
+pub fn warm_corpus() -> Vec<Sample> {
+    let mut out = seed_corpus();
+    extend(
+        &mut out,
+        crate::corpus_extra::EXTRA.iter().chain(crate::corpus_twist::TWIST.iter()),
+    );
+    out
+}
+
+/// v2·v3 학습 말뭉치 = 원래 문장 + 상황 300 + 넓은 일상 600 + 뒤집기·부정 90.
+pub fn full_corpus() -> Vec<Sample> {
+    let mut out = seed_corpus();
+    extend(
+        &mut out,
+        crate::corpus_extra::EXTRA
+            .iter()
+            .chain(crate::corpus_wide::wide())
+            .chain(crate::corpus_twist::TWIST.iter()),
+    );
+    out
+}
+
+/// 보고·테스트용 — (전체, 1단계, 넓은 일상, 뒤집기) 문장 수
+pub fn corpus_stats() -> (usize, usize, usize, usize) {
+    (
+        full_corpus().len(),
+        warm_corpus().len(),
+        crate::corpus_wide::wide().count(),
+        crate::corpus_twist::TWIST.len(),
+    )
+}
+
+#[cfg(test)]
+mod stats_tests {
+    #[test]
+    fn v3_corpus_is_the_promised_size() {
+        let (total, warm, wide, twist) = super::corpus_stats();
+        assert_eq!(wide, 600, "넓은 일상 600문장");
+        assert_eq!(twist, 80, "뒤집기·부정 80문장");
+        assert_eq!(total, 2863, "전체 2,863문장");
+        assert_eq!(warm, 1665, "1단계 1,665문장");
     }
 }

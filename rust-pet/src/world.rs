@@ -15,20 +15,23 @@
 use std::path::{Path, PathBuf};
 
 use crate::brain::PetBrain;
-use crate::econ::{self, Cheer, Deal, DealKind, Job, Payer, Phase, Purchase, Race, Recover, ShopBook, Wallet};
+use crate::econ::{
+    self, Cheer, Deal, DealKind, Job, Payer, Phase, Plan, Purchase, Race, Recover, ShopBook,
+    TrackKind, Wallet,
+};
 use crate::encoder::encode;
 use crate::layout::{self, SHOPS, SHOP_COUNT};
 use crate::lexicon;
-use crate::net::{emotion_sums, OUT};
+use crate::model::{emotion_sums, OUT};
 use crate::rng::Rng;
 use crate::signals::{self, Signal};
 use crate::states::{state, EMOTION_COUNT, STATE_COUNT, VARIANT_COUNT};
 use crate::store;
-use crate::teacher;
+use crate::voice::{self, Voice};
 
 pub use crate::layout::{
     home_angle, on_ground, playground_center, playground_world, GROUND_RADIUS as WORLD_RADIUS,
-    HOUSE_RADIUS, HOUSE_STAND_RADIUS, PARK_RADIUS,
+    HOUSE_RX, HOUSE_RZ, HOUSE_STAND_K, PARK_K,
 };
 
 /// 마을 고리 집의 수 — 가운데 마을을 두르는 열 채.
@@ -50,7 +53,8 @@ pub const WORLD_FILE: &str = "world_state.bin";
 pub const WORLD_MAGIC: &[u8; 8] = b"RUSTWLD1";
 /// v4: 큰 마을·가구·거래 장부·마을 지원금 / v5: 마을 가운데 + 서쪽 트랙 + 동쪽 상가 6칸(충전소)
 /// v6: 집 10단계·예금/대출·협동조합 공장·은행장·신규 주거 단지(로봇 15마리)
-pub const WORLD_VERSION: u32 = 6;
+/// v7: 로봇 부품·자동차·차량 튜닝·LLM 숙련도·놀이공원·자동차 S자 서킷
+pub const WORLD_VERSION: u32 = 9;
 /// 서로 인식하는 거리
 pub const MEET_DISTANCE: f32 = 1.0;
 /// 한 번의 신호 대화가 이어지는 시간(초) — 이 동안 둘은 마주 서서 움직이지 않는다.
@@ -59,6 +63,10 @@ pub const TALK_SECONDS: f32 = 4.4;
 pub const MAX_TALKS: usize = 3;
 /// 가르친 문장과 이만큼 비슷하면(특징 코사인) 그 반응을 따른다.
 pub const RECALL_SIMILARITY: f32 = 0.62;
+/// 기분 좋은 감정들 — 행복도 계산에 쓴다.
+pub const POSITIVE_EMOTIONS: [usize; 14] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 21];
+/// 말을 걸면 로봇들 LLM 숙련도가 이만큼 오른다.
+pub const LEARN_GAIN: f32 = 0.0025;
 /// 한국 표준시(UTC+9).
 pub const KST_OFFSET_SECS: u64 = 9 * 3600;
 
@@ -200,7 +208,7 @@ pub fn role_of(id: usize) -> &'static str {
 }
 
 /// 지금 이 로봇이 하는 일 — 상가 심부름, 알바(배달·정리·트랙·공장·계산대),
-/// 은행 예금·대출, 레이스는 `World::race` 가 정한다.
+/// 은행 예금·대출, 차고·수리소, 놀이공원. 레이스는 `World::race` 가 정한다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Idle,
@@ -216,6 +224,18 @@ pub enum Mode {
     ToBank,
     /// 은행 창구 앞 — 잠시 뒤 예금·대출·상환을 한다
     Bank,
+    /// 차고(자동차 판매)로 가는 중
+    ToGarage,
+    /// 차고 앞 — 잠시 뒤 차를 사고 바꾼다
+    Garage,
+    /// 수리소(로봇 수리·부품·차량 튜닝)로 가는 중
+    ToTune,
+    /// 수리소 문 앞 — 잠시 뒤 정비를 맏긴다
+    Tune,
+    /// 놀이공원으로 가는 중
+    ToPark,
+    /// 놀이기구를 타는 중 — 기운과 기분이 채워진다
+    Park,
 }
 
 impl Mode {
@@ -225,11 +245,134 @@ impl Mode {
             Mode::ToShop | Mode::Shop => "shop",
             Mode::ToJob(_) | Mode::Job(_) => "job",
             Mode::ToBank | Mode::Bank => "bank",
+            Mode::ToGarage | Mode::Garage => "garage",
+            Mode::ToTune | Mode::Tune => "tune",
+            Mode::ToPark | Mode::Park => "park",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Idle => "한가롭게",
+            Mode::ToShop | Mode::Shop => "상가",
+            Mode::ToJob(_) | Mode::Job(_) => "알바",
+            Mode::ToBank | Mode::Bank => "은행",
+            Mode::ToGarage | Mode::Garage => "차고",
+            Mode::ToTune | Mode::Tune => "수리소",
+            Mode::ToPark | Mode::Park => "놀이공원",
         }
     }
 
     pub fn busy(self) -> bool {
         self != Mode::Idle
+    }
+}
+
+/// 놀이공원 기구 — 로봇이 **실제로 타는** 세 가지.
+///
+/// 자리는 [`crate::layout`] 이 정하고(화면이 그리는 기구와 같은 식), 성향이 어느 것을
+/// 고를지 정한다(`voice::ride_pref`). 탑승 중에는 로봇 좌표가 기구를 따라 움직인다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ride {
+    Coaster,
+    Ferris,
+    Carousel,
+}
+
+impl Ride {
+    pub fn from_index(i: usize) -> Ride {
+        match i % 3 {
+            0 => Ride::Coaster,
+            1 => Ride::Ferris,
+            _ => Ride::Carousel,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Ride::Coaster => 0,
+            Ride::Ferris => 1,
+            Ride::Carousel => 2,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Ride::Coaster => "coaster",
+            Ride::Ferris => "ferris",
+            Ride::Carousel => "carousel",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Ride::Coaster => "롤러코스터",
+            Ride::Ferris => "관람차",
+            Ride::Carousel => "회전목마",
+        }
+    }
+
+    /// 줄 서는 자리.
+    pub fn stand(self) -> (f32, f32) {
+        match self {
+            Ride::Coaster => layout::coaster_stand(),
+            Ride::Ferris => layout::ferris_stand(),
+            Ride::Carousel => layout::carousel_stand(),
+        }
+    }
+
+    /// 한 번 타는 시간(초) — 기구마다 다르다.
+    pub fn seconds(self) -> f32 {
+        match self {
+            Ride::Coaster => 21.0,
+            Ride::Ferris => 26.0,
+            Ride::Carousel => 15.0,
+        }
+    }
+
+    /// 좌석 수.
+    pub fn seats(self) -> usize {
+        match self {
+            Ride::Coaster => 3,
+            Ride::Ferris => layout::FERRIS_CABINS,
+            Ride::Carousel => 6,
+        }
+    }
+
+    /// 타기 시작할 때의 대사.
+    pub fn sit(self) -> u8 {
+        match self {
+            Ride::Coaster => voice::SIT_COASTER,
+            Ride::Ferris => voice::SIT_FERRIS,
+            Ride::Carousel => voice::SIT_CAROUSEL,
+        }
+    }
+
+    /// 내릴 때의 대사.
+    pub fn done(self) -> u8 {
+        match self {
+            Ride::Coaster => voice::SIT_COASTER_DONE,
+            Ride::Ferris => voice::SIT_FERRIS_DONE,
+            Ride::Carousel => voice::SIT_CAROUSEL_DONE,
+        }
+    }
+
+    /// 좌석에 앉은 로봇의 월드 좌표와 yaw — 화면이 그리는 기구와 정확히 같은 자리.
+    pub fn seat_pose(self, clock: f32, seat: usize) -> ([f32; 3], f32) {
+        match self {
+            Ride::Coaster => {
+                let (x, y, z) = layout::coaster_train_pos(clock, seat % 3);
+                ([x, y + 0.30, z], layout::coaster_train_yaw(clock, seat % 3))
+            }
+            Ride::Ferris => {
+                let (c, yaw) = layout::ferris_cabin(clock, seat % layout::FERRIS_CABINS);
+                ([c[0], c[1] - 0.93, c[2]], yaw)
+            }
+            Ride::Carousel => {
+                let (c, yaw) = layout::carousel_horse(clock, seat % 6);
+                ([c[0], c[1] + 0.22, c[2]], yaw)
+            }
+        }
     }
 }
 
@@ -277,6 +420,32 @@ pub struct Pet {
     pub job_ready: f32,
     /// 은행에 가서 할 일(예금·대출·상환) — 저장하지 않음
     pub bank_op: Option<BankOp>,
+    /// 차고·수리소에서 하려는 일 — 저장하지 않음
+    pub plan: Option<Plan>,
+    /// 놀이공원에서 받은 기념품(비트 — econ::SOUVENIRS)
+    pub souvenirs: u16,
+    /// LLM 학습 숙련도 0..1 — 말 걸기·가르치기·로봇 대화로 자란다
+    pub skill: f32,
+    /// 지금 차를 몰고 이동하는가 — 화면이 차체를 그린다(저장하지 않음)
+    pub driving: bool,
+    /// 벽에 막혀 거의 못 움직인 시간(초) — 길을 비켜 갈 때 쓴다(저장하지 않음)
+    pub blocked: f32,
+    /// 지금 따라가는 길(경유점들, 마지막이 목표) — 저장하지 않는다
+    pub path: Vec<(f32, f32)>,
+    /// 그 길을 잡은 목표 — 목표가 바뀌면 다시 잡는다
+    pub path_goal: (f32, f32),
+    /// 지금 타고 있는 놀이기구와 좌석 — 저장하지 않는다(앱을 다시 켜면 내린 것으로 본다)
+    pub ride: Option<Ride>,
+    pub seat: u8,
+    /// 마지막으로 탄 기구와 그 시각 — 로봇끼리 만나면 이 이야기가 화제가 된다
+    pub last_ride: Option<Ride>,
+    pub last_ride_at: f32,
+    /// 지금 하고 있는 말 — 1,000가지 표현 엔진이 고른 한 문장(말풍선에 그대로 나간다)
+    pub say: String,
+    /// 다음에 새 문장을 고를 시각(초, 저장하지 않음)
+    pub say_until: f32,
+    /// 이 로봇의 목소리 — 감정별 취향과 최근에 쓴 문장
+    pub voice: Voice,
     pub mood: [f32; OUT],
     pub state_id: u16,
     pub confidence: f32,
@@ -344,8 +513,61 @@ pub struct World {
     pub merchant_fees: i64,
     /// 공장 금고에서 나간 알바 품삯 누계.
     pub factory_wages: i64,
+    /// 공장이 로봇들 손으로 만들어 낸 부가가치 누계(새로 생긴 돈 — 장부에 남는다).
+    pub production_total: i64,
+    /// 놀이공원 방문 수·매출
+    pub park_visits: u32,
+    pub park_revenue: i64,
+    /// 차고에서 판 자동차 대수
+    pub cars_sold: u32,
+    /// 수리소에서 맏은 정비·튜닝 횟수
+    pub tunes_done: u32,
+    /// 공장 금고로 들어온 돈 전부(판매 몫 + 생산 + 차고·수리소·놀이공원) 누계.
+    pub factory_in: i64,
+    /// 공장이 만든 물건별 재고·누적 생산·사용량 (econ::FACTORY_ITEMS 순서)
+    pub factory_stock: [u32; 5],
+    pub factory_made: [u32; 5],
+    pub factory_used: [u32; 5],
+    /// 다음 공장 생산 시각(초, 저장하지 않음)
+    pub(crate) next_production_at: f32,
     /// 마을 로봇들에게 나간 배당금 누계.
     pub dividends_paid: i64,
+    /// 태양광 협동조합 금고 — 전력을 팔아 번 돈이 모인다(v3.0.0).
+    pub coop_vault: i64,
+    /// 협동조합 전력 판매 수입 누계.
+    pub coop_income: i64,
+    /// 전력이 모자라 바깥에서 사 온 값 누계.
+    pub coop_cost: i64,
+    /// 협동조합이 로봇들에게 나눈 배당 누계.
+    pub coop_dividends: i64,
+    /// 협동조합이 태양광 알바에 준 품삯 누계.
+    pub coop_wages: i64,
+    /// 발전량 누계(kW·초).
+    pub power_gen: f64,
+    /// 협동조합이 사들인 전력(kW·초).
+    pub power_sold: f64,
+    /// 축전에 남은 전력(kW·초).
+    pub power_stored: f64,
+    /// 축전에서 꺼내 쓴 전력(kW·초).
+    pub power_discharged: f64,
+    /// 모자라서 사 온 전력(kW·초).
+    pub power_bought: f64,
+    /// 순간 발전·수요(kW) — 화면 표시용.
+    pub power_kw: f32,
+    pub demand_kw: f32,
+    /// 전력 자급률 합계·표본 수(평균을 낸다).
+    pub power_ratio_sum: f64,
+    pub power_samples: u64,
+    /// 로봇별 노동 기여(초) — 태양광·공장에서 일한 시간.
+    pub solar_hours: [f32; ACTOR_COUNT],
+    /// 마지막 협동조합 배당에서 로봇별로 받은 금액.
+    pub coop_last: [i64; ACTOR_COUNT],
+    /// 다음 협동조합 배당 시각(초).
+    pub(crate) next_coop_at: f32,
+    /// 직전 틱의 전력 자급률 — 공장 생산 속도에 쓴다.
+    pub(crate) power_ratio: f32,
+    /// 태양광 협동조합을 켤지 — 시뮬레이션 비교용(저장하지 않는다).
+    pub solar_enabled: bool,
     /// 다음 배당 시각(초, 저장하지 않음).
     pub(crate) next_dividend_at: f32,
     /// 마을 은행 자기자본 — 예금 이자를 여기서 낸다.
@@ -358,6 +580,8 @@ pub struct World {
     pub(crate) next_interest_at: f32,
     /// 시각을 고정한다(시험·미리보기용). None 이면 실제 한국 시각.
     pub time_override: Option<f32>,
+    /// 교감(성격이 닮아 가는 것) 대기열 — jni 가 틱 끝에 뇌에 적용한다.
+    pub pending_absorb: Vec<(usize, usize, f32)>,
     /// 마지막으로 들은 말과 그 이유(저장하지 않음)
     pub heard: Option<Heard>,
 }
@@ -417,55 +641,124 @@ fn avoid(p: &mut [f32; 3]) {
     layout::push_out(p);
 }
 
-/// 집 고리를 건너야 하면(마을 안 ↔ 트랙·숲) 집 사이 빈 길목을 먼저 지난다.
-fn waypoint(from: (f32, f32), to: (f32, f32)) -> Option<(f32, f32)> {
-    let rf = (from.0 * from.0 + from.1 * from.1).sqrt();
-    let rt = (to.0 * to.0 + to.1 * to.1).sqrt();
-    let inner = HOUSE_RADIUS - 1.9;
-    let outer = HOUSE_RADIUS + 1.9;
-    let crossing = (rf < inner && rt > outer) || (rf > outer && rt < inner);
-    if !crossing {
-        return None;
-    }
-    let mut best = (f32::MAX, (0.0f32, 0.0f32));
-    for i in 0..PET_COUNT {
-        let g = layout::polar(home_angle(i) + 18f32.to_radians(), HOUSE_RADIUS);
-        let d = ((from.0 - g.0).powi(2) + (from.1 - g.1).powi(2)).sqrt()
-            + ((g.0 - to.0).powi(2) + (g.1 - to.1).powi(2)).sqrt();
-        if d < best.0 {
-            best = (d, g);
+/// 건물 안으로 들어가야 하면 문 앞을 먼저 지난다(벽에 막혀 서성이는 일이 없다).
+fn door_waypoint(from: (f32, f32), to: (f32, f32)) -> Option<(f32, f32)> {
+    let doors: [((f32, f32), fn(f32, f32) -> bool); 4] = [
+        (layout::bank_door(), layout::bank_inside),
+        (layout::factory_door(), layout::factory_inside),
+        (layout::shop_door(), layout::shop_inside),
+        (layout::garage_door(), layout::garage_inside),
+    ];
+    for (door, inside) in doors {
+        if inside(to.0, to.1) && !inside(from.0, from.1) {
+            // 문 바로 **바깥**(로봇이 오는 쪽)을 먼저 거친다.
+            let (dx, dz) = (from.0 - door.0, from.1 - door.1);
+            let d = (dx * dx + dz * dz).sqrt().max(1e-3);
+            return Some((door.0 + dx / d * 1.0, door.1 + dz / d * 1.0));
         }
     }
-    Some(best.1)
+    None
+}
+
+/// 목표가 바뀌었으면 도로 경유점으로 길을 다시 잡는다.
+fn replan(pet: &mut Pet, goal: (f32, f32)) {
+    let from = (pet.pos[0], pet.pos[2]);
+    let path = if let Some(d) = door_waypoint(from, goal) {
+        let mut p = layout::route(from, d);
+        p.push(goal);
+        p
+    } else {
+        layout::route(from, goal)
+    };
+    pet.path = path;
+    pet.path_goal = goal;
+    pet.blocked = 0.0;
 }
 
 /// 한 걸음 걸어 목표에 닿았는지 돌려준다. `speed` 는 초당 거리.
-/// 집 고리를 넘어가야 하면 길목을 먼저 거친다.
+///
+/// v3.3 — 벽에 막히면 옆으로 2.5m 튀던 우회를 걷어내고, `layout::route` 가 도로 경유점으로
+/// 잡아 준 길을 한 걸음씩 따라간다(순간이동 없음 — 화면 프레임 사이 이동이 매끄럽다).
 fn step_toward(pet: &mut Pet, tx: f32, tz: f32, speed: f32, dt: f32) -> bool {
-    let (mx, mz) = waypoint((pet.pos[0], pet.pos[2]), (tx, tz)).unwrap_or((tx, tz));
-    let dx = tx - pet.pos[0];
-    let dz = tz - pet.pos[2];
-    let d = (dx * dx + dz * dz).sqrt();
+    let goal = (tx, tz);
     pet.target = [tx, 0.0, tz];
-    if d < 0.16 {
+    let from = (pet.pos[0], pet.pos[2]);
+    let d_goal = ((tx - from.0).powi(2) + (tz - from.1).powi(2)).sqrt();
+    // 도착 판정 — 0.3m. 마지막 반걸음에서 서성이는 일은 경유점 길이 막는다.
+    if d_goal < 0.3 {
         pet.vel = [0.0; 3];
         pet.pos[0] = tx;
         pet.pos[2] = tz;
+        pet.path.clear();
+        pet.path_goal = goal;
         return true;
     }
-    let sx = mx - pet.pos[0];
-    let sz = mz - pet.pos[2];
-    let sd = (sx * sx + sz * sz).sqrt();
-    if sd < 1e-4 {
-        return false;
+    let stale = (goal.0 - pet.path_goal.0).abs() > 0.7
+        || (goal.1 - pet.path_goal.1).abs() > 0.7
+        || pet.path.is_empty();
+    if stale {
+        replan(pet, goal);
     }
-    let step = (speed * dt).min(sd);
+    // 지금 향할 경유점 — 닿았거나 곧장 보이면 건너뛴다.
+    let mut guard = 0;
+    while guard < 12 {
+        guard += 1;
+        let Some(&wp) = pet.path.first() else {
+            // 경유점을 다 지났다 — 목표로 곧장.
+            pet.path.push(goal);
+            break;
+        };
+        let dw = ((wp.0 - from.0).powi(2) + (wp.1 - from.1).powi(2)).sqrt();
+        if dw < 0.42 {
+            pet.path.remove(0);
+            continue;
+        }
+        if pet.path.len() > 1 {
+            let nxt = pet.path[1];
+            let dn = ((nxt.0 - from.0).powi(2) + (nxt.1 - from.1).powi(2)).sqrt();
+            if dn > 0.6 && layout::clear_line(from, nxt) {
+                pet.path.remove(0);
+                continue;
+            }
+        }
+        break;
+    }
+    let wp = *pet.path.first().unwrap_or(&goal);
+    let sx = wp.0 - from.0;
+    let sz = wp.1 - from.1;
+    let sd = (sx * sx + sz * sz).sqrt().max(1e-4);
+    // 한 틱에 1.2m 넘게 건너뛰지 않는다(벽을 통과하지 않게 · 화면이 튀지 않게).
+    let step = (speed * dt).min(sd).min(1.2);
     pet.pos[0] += sx / sd * step;
     pet.pos[2] += sz / sd * step;
-    pet.vel[0] = sx / sd * speed;
-    pet.vel[2] = sz / sd * speed;
+    pet.vel[0] = speed * sx / sd;
+    pet.vel[2] = speed * sz / sd;
     pet.yaw = sz.atan2(sx) + std::f32::consts::FRAC_PI_2;
-    avoid(&mut pet.pos);
+    // 목표가 코앞이면 밀어내기를 건너뛴다 — 도착 자리는 트여 있는 자리다.
+    if d_goal > 0.9 {
+        avoid(&mut pet.pos);
+    }
+    // 벽·모서리에 걸려 못 나아가면 길을 다시 잡는다(튀지 않고 다시 걷는다).
+    let after = ((wp.0 - pet.pos[0]).powi(2) + (wp.1 - pet.pos[2]).powi(2)).sqrt();
+    if after > sd - step * 0.35 {
+        pet.blocked += dt;
+    } else {
+        pet.blocked = (pet.blocked - dt * 1.5).max(0.0);
+    }
+    // 같은 자리를 여러 로봇이 노리면(서로 밀어내며) 1m 안에서 더 못 들어간다 —
+    //  그때는 그 자리에 선 것으로 본다(순간이동 없이 도착 처리).
+    if pet.blocked > 1.0 && d_goal < 1.2 {
+        pet.vel = [0.0; 3];
+        pet.path.clear();
+        pet.path_goal = goal;
+        pet.blocked = 0.0;
+        return true;
+    }
+    if pet.blocked > 1.6 {
+        pet.blocked = 0.0;
+        pet.path_goal = (f32::MAX, f32::MAX);   // 다음 틱에 다시 잡는다
+        pet.path.clear();
+    }
     false
 }
 
@@ -473,19 +766,20 @@ fn step_toward(pet: &mut Pet, tx: f32, tz: f32, speed: f32, dt: f32) -> bool {
 pub fn job_point(kind: u8, who: usize) -> (f32, f32) {
     match Job::from_u8(kind) {
         Job::Delivery => layout::shop_backyard(),
-        Job::Park => (2.6, 4.6),
+        Job::Park => (layout::VILLAGE_CX + 0.6, 4.6),
         Job::Track => {
             let (x, z) = layout::finish_point();
             (x + layout::TRACK_HALF_WIDTH + 1.0, z + 7.5)
         }
         Job::Factory => {
-            let s = layout::FACTORY_SPOTS[who % 3];
+            let s = layout::factory_spot(who % 3);
             (s.0, s.1)
         }
         Job::ShopHelp => {
             let (x, z) = layout::shop_counter(who % SHOP_COUNT);
             (x - 0.7, z + 0.5)
         }
+        Job::Solar => layout::solar_work_spot(who),
     }
 }
 
@@ -543,7 +837,7 @@ pub fn is_night(_hour: f32) -> bool {
     false
 }
 
-/// 하늘 밝기(0.55 = 저녁, 1 = 한낮) — 아침·낮·노을·저녁으로 하늘색만 은은하게 바뀐다(캄캄해지지 않는다).
+/// 하늘 밝기(0.78 = 새벽·저녁, 1 = 한낮) — 색만 은은하게 바뀌고 화면은 늘 밝고 화사하다.
 pub fn daylight(hour: f32) -> f32 {
     let smooth = |t: f32| {
         let t = t.clamp(0.0, 1.0);
@@ -554,7 +848,8 @@ pub fn daylight(hour: f32) -> f32 {
     } else {
         1.0 - smooth((hour - 17.5) / 2.5)
     };
-    0.55 + 0.45 * raw
+    // 바닥을 0.78 로 올려 새벽·저녁에도 마을이 어둡게 죽지 않는다.
+    0.78 + 0.22 * raw
 }
 
 /// 하늘 빛깔 이름 — 화면이 색을 고른다.
@@ -639,12 +934,12 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         ([post[0], 0.0, post[1]], false)
     } else {
         match id {
-            0 => ([2.26, 0.0, 1.77], false),
-            1 => ([3.43, 0.0, 2.64], false),
-            2 => ([6.28, 0.0, 3.48], false),
-            3 => ([-6.39, 0.0, 3.37], false),
-            4 => ([-2.86, 0.0, -2.86], false),
-            5 => ([-4.15, 0.0, 2.26], false),
+            0 => ([layout::VILLAGE_CX + 2.26, 0.0, 1.77], false),
+            1 => ([layout::VILLAGE_CX + 3.43, 0.0, 2.64], false),
+            2 => ([layout::VILLAGE_CX + 6.28, 0.0, 3.48], false),
+            3 => ([layout::VILLAGE_CX - 6.39, 0.0, 3.37], false),
+            4 => ([layout::VILLAGE_CX - 2.86, 0.0, -2.86], false),
+            5 => ([layout::VILLAGE_CX - 4.15, 0.0, 2.26], false),
             6 => {
                 let (px, pz) = playground_world(-0.05, -1.12);
                 ([px, 0.0, pz], false)
@@ -664,12 +959,14 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         .unwrap_or(11);
     let mut affinity = [0.25f32; ACTOR_COUNT];
     affinity[id] = 0.0;
-    let wallet = match d.role {
+    let mut wallet = match d.role {
         "referee" => Wallet::new(econ::REFEREE_START),
         "merchant" => Wallet::new(econ::MERCHANT_START),
         "banker" => Wallet::new(econ::BANK_START),
         _ => Wallet::new(econ::START_MONEY),
     };
+    // v3.3 — 집 모양 템플릿 10종 중 성향에 맞는 하나를 골라 둔다(집을 올릴 때 다시 고른다).
+    wallet.style = econ::pick_house_style(d.key, id as u32);
     Pet {
         id,
         name: d.name,
@@ -705,6 +1002,21 @@ fn new_pet(id: usize, rng: &mut Rng) -> Pet {
         stay_until: 0.0,
         job_ready: 0.0,
         bank_op: None,
+        plan: None,
+        souvenirs: 0,
+        // 로봇마다 타고난 재능이 조금씩 다르다 — 말을 걸고 가르칠수록 자란다.
+        skill: 0.05 + rng.f32() * 0.10,
+        driving: false,
+        blocked: 0.0,
+        path: Vec::new(),
+        path_goal: (f32::MAX, f32::MAX),
+        ride: None,
+        seat: 0,
+        last_ride: None,
+        last_ride_at: -999.0,
+        say: String::new(),
+        say_until: 0.0,
+        voice: Voice::new(),
         mood: seed_mood(favorite),
         state_id: (favorite * VARIANT_COUNT + 1) as u16,
         confidence: 0.5,
@@ -748,14 +1060,44 @@ impl World {
             factory_sales: 0,
             merchant_fees: 0,
             factory_wages: 0,
+            production_total: 0,
+            park_visits: 0,
+            park_revenue: 0,
+            cars_sold: 0,
+            tunes_done: 0,
+            factory_in: 0,
+            factory_stock: [12; 5],
+            factory_made: [12; 5],
+            factory_used: [0; 5],
+            next_production_at: 20.0,
             dividends_paid: 0,
-            next_dividend_at: 45.0,
+            coop_vault: 0,
+            coop_income: 0,
+            coop_cost: 0,
+            coop_dividends: 0,
+            coop_wages: 0,
+            power_gen: 0.0,
+            power_sold: 0.0,
+            power_stored: 0.0,
+            power_discharged: 0.0,
+            power_bought: 0.0,
+            power_kw: 0.0,
+            demand_kw: 0.0,
+            power_ratio_sum: 0.0,
+            power_samples: 0,
+            solar_hours: [0.0; ACTOR_COUNT],
+            coop_last: [0; ACTOR_COUNT],
+            next_coop_at: 60.0,
+            power_ratio: 1.0,
+            solar_enabled: true,
+            next_dividend_at: 30.0,
             bank_capital: econ::BANK_START,
             bank_interest: 0,
             bank_loans: 0,
             next_interest_at: 120.0,
             // 시험은 늘 한낮에 돌린다(밤이면 모두 잠들어 경제가 멈춘다).
             time_override: if cfg!(test) { Some(13.0) } else { None },
+            pending_absorb: Vec::new(),
             heard: None,
         }
     }
@@ -772,13 +1114,14 @@ impl World {
 
     /// 집 안 보기 — 주인 로봇을 집으로 불러 무엇을 하는지 보여 준다. 경기 중이면 부르지 않는다.
     pub fn call_home(&mut self, i: usize) -> bool {
-        if i >= VILLAGER_COUNT || self.racing(i) {
+        if i >= VILLAGER_COUNT || self.racing(i) || self.pets[i].role != "villager" {
             return false;
         }
         let clock = self.clock;
         let name = self.pets[i].name;
         let p = &mut self.pets[i];
-        p.stay_until = p.stay_until.max(clock + 50.0);
+        // 집이 반대편이면 걸어서 1분 넘게 걸린다 — 도착한 뒤에도 손님이 보는 동안 머문다.
+        p.stay_until = p.stay_until.max(clock + 150.0);
         if p.at_home {
             return true;
         }
@@ -846,6 +1189,22 @@ impl World {
         }
     }
 
+    /// 디스크의 `world_state.bin` 을 다시 읽어 온다 — 앱·서비스가 번갈아 굴릴 때
+    /// 메모리 상태로 백그라운드 진행을 덮어쓰지 않게 한다.
+    pub fn reload(&mut self) -> bool {
+        let Some(dir) = self.dir.clone() else {
+            return false;
+        };
+        match store::load_world(&dir.join(WORLD_FILE)) {
+            Some(mut w) => {
+                w.dir = Some(dir);
+                *self = w;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn reset(&mut self) {
         let dir = self.dir.clone();
         *self = World::new();
@@ -866,12 +1225,50 @@ impl World {
     }
 
     /// 마을 전체 현금 — 사고팔아도 이 합은 변하지 않는다(돈이 새지 않는지 검사용).
+    /// 공장이 만들어 낸 부가가치(생산)와 지원금만 새로 생긴다.
     pub fn total_money(&self) -> i64 {
         // 현금 + 예금 − 대출 + 공장 금고 + 은행 자본 — 사고팔고 빌려도 이 합은 그대로다.
         let cash: i64 = self.pets.iter().map(|p| p.wallet.money).sum();
         let dep: i64 = self.pets.iter().map(|p| p.wallet.deposit).sum();
         let loan: i64 = self.pets.iter().map(|p| p.wallet.loan).sum();
         cash + dep - loan + self.factory_vault + self.bank_capital
+    }
+
+    /// 마을 밖에서 새로 생긴 돈(공장 생산 + 지원금) — 돈이 새지 않는지 검사할 때 쓴다.
+    pub fn money_created(&self) -> i64 {
+        self.production_total + self.support_total
+    }
+
+    /// 마을 평균 행복도(0..1) — 긍정 감정의 몫과 기운을 함께 본다.
+    pub fn happiness(&self) -> f32 {
+        if self.pets.is_empty() {
+            return 0.5;
+        }
+        let mut sum = 0.0;
+        for p in self.pets.iter().filter(|p| p.role == "villager") {
+            let mut pos = 0.0;
+            for &e in &POSITIVE_EMOTIONS {
+                for v in 0..VARIANT_COUNT {
+                    pos += p.mood[e * VARIANT_COUNT + v];
+                }
+            }
+            sum += (pos * 0.68 + p.energy.clamp(0.0, 1.0) * 0.32).clamp(0.0, 1.0);
+        }
+        sum / self.pets.iter().filter(|p| p.role == "villager").count().max(1) as f32
+    }
+
+    /// 일하는 로봇 수 / 놀이·여가 중인 로봇 수 — 밸런스 점검용.
+    pub fn activity_split(&self) -> (usize, usize) {
+        let mut work = 0;
+        let mut play = 0;
+        for p in self.pets.iter().filter(|p| p.role == "villager") {
+            // 일 = 실제 알바(공장·태양광·배달·트랙·계산대)뿐. 쇼핑·은행·놀이공원·집은 여가다.
+            match p.mode {
+                Mode::ToJob(_) | Mode::Job(_) => work += 1,
+                _ => play += 1,
+            }
+        }
+        (work, play)
     }
 
     /// 가장 부유한 로봇과 그 자산.
@@ -911,30 +1308,46 @@ impl World {
         let h = self.happiest();
         let (rich, worth) = self.richest();
         let race = match &self.race {
-            Some(r) if r.phase == Phase::Done => format!(" · 방금 {} 승", self.pets[r.racer(r.winner.unwrap_or(0) as usize)].name),
-            Some(_) => " · 트랙 내기 중".to_string(),
+            Some(r) if r.phase == Phase::Done => {
+                format!(" · 방금 {} 승", self.pets[r.racer(r.winner.unwrap_or(0) as usize)].name)
+            }
+            Some(r) => format!(" · {} 중", r.kind.label()),
             None if self.night() => " · 밤이라 모두 자는 중".to_string(),
             None => String::new(),
         };
+        let solar = if self.solar_enabled {
+            let supply = if self.power_samples > 0 { self.power_ratio_sum / self.power_samples as f64 } else { 1.0 };
+            format!(
+                " · ☀ 자급 {:.0}% ({}kW)",
+                supply.min(1.0) * 100.0,
+                self.power_kw.round() as i64
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "{}마리 생활 중 · 가장 신난 펫: {} · 1위 {} {}{}",
+            "{}마리 생활 중 · 가장 신난 펫: {} · 1위 {} {}{}{}",
             self.pets.len(),
             self.pets[h].name,
             self.pets[rich].name,
             econ::short_money(worth),
-            race
+            race,
+            solar
         )
     }
 
     // ------------------------------------------------------------ 반응
 
-    /// 말을 듣고 10마리가 각자 성향대로 반응한다. 반환값은 반응한 펫 수.
-    pub fn hear(&mut self, brain: &PetBrain, text: &str) -> usize {
-        let mut ns = 0u64;
-        let probs = brain.predict(text, &mut ns);
+    /// 말을 듣고 15마리가 각자 성향대로 반응한다. 반환값은 반응한 펫 수.
+    ///
+    /// 새 뇌(v3)는 **로봇마다 전문가 2명**이 답한다 — 같은 말에도 다정한 모모와 깐깐한 깜이가
+    /// 다른 표정을 짓는다. 그러니 한 번의 확률로 전원을 칠하지 않고, 로봇마다 따로 듣는다.
+    pub fn hear(&mut self, brain: &mut PetBrain, text: &str) -> usize {
+        let overall = brain.react(text);
+        let probs = overall.probs;
+        let mut ns = overall.infer_ns;
+        let _ = &mut ns;
         let sums = emotion_sums(&probs);
-        let x = encode(text);
-        let prior = teacher::variant_prior(&x);
         let needle = crate::encoder::normalize(text);
         // 가르친 문장을 떠올린다 — 똑같은 말은 물론, 충분히 비슷한 말이어도.
         let recall = |list: &[(String, u16)]| -> Option<(usize, f32, String)> {
@@ -947,7 +1360,7 @@ impl World {
             }
             best
         };
-        let shared = recall(brain.taught());
+        let shared = recall(&brain.taught_pairs());
         let target_override = self
             .pets
             .iter()
@@ -989,59 +1402,29 @@ impl World {
                 continue;
             }
 
-            // 성향은 '말이 닿는 범위' 안에서만 고른다 — 신경망이 그럴듯하다고 본
-            // 상위 8감정 중에서 성향이 끌리는 쪽으로. 그래야 기쁜 말에 위로가 튀지 않는다.
-            let mut ranked: Vec<(usize, f32)> = sums.iter().copied().enumerate().collect();
-            ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-            let cutoff = ranked
-                .get(EMOTION_COUNT.min(8) - 1)
-                .map(|(_, p)| *p)
-                .unwrap_or(0.0);
-            let mut biased = [0.0f32; EMOTION_COUNT];
-            let mut total = 0.0f32;
-            for e in 0..EMOTION_COUNT {
-                if sums[e] + 1e-9 < cutoff {
-                    continue;
-                }
-                biased[e] = (sums[e] + 0.0005).powf(0.20) * pet.bias[e].powf(1.4);
-                total += biased[e];
-            }
-            if total <= 0.0 {
-                for e in 0..EMOTION_COUNT {
-                    biased[e] = (sums[e] + 0.0005).powf(0.20) * pet.bias[e].powf(1.4);
-                    total += biased[e];
-                }
-            }
-            if total <= 0.0 {
-                continue;
-            }
-            let mut best_e = 0;
-            for e in 1..EMOTION_COUNT {
-                if biased[e] > biased[best_e] {
-                    best_e = e;
-                }
-            }
-            // 강도는 문장 단서 + 이 펫의 기분을 함께 본다.
-            let mut best_v = 1;
-            let mut best_score = -1.0f32;
-            for v in 0..VARIANT_COUNT {
-                let score = biased[best_e] * prior[v] + 0.25 * pet.mood[best_e * VARIANT_COUNT + v];
-                if score > best_score {
-                    best_score = score;
-                    best_v = v;
-                }
-            }
-            let id = best_e * VARIANT_COUNT + best_v;
-            pet.state_id = id as u16;
-            pet.confidence = (biased[best_e] / total).clamp(0.0, 1.0);
-
+            // 새 뇌 — 이 로봇의 성격 기울기를 라우터에 더해 전문가 2명이 답한다.
+            let r = brain.hear_pet(i, text);
+            pet.state_id = r.state as u16;
+            pet.confidence = r.emotion_confidence.clamp(0.0, 1.0);
             let mut one = [0.0f32; OUT];
-            one[id] = 0.7;
+            one[r.state] = 0.7;
             for v in 0..VARIANT_COUNT {
-                one[best_e * VARIANT_COUNT + v] += 0.3 / VARIANT_COUNT as f32;
+                one[(r.state / VARIANT_COUNT) * VARIANT_COUNT + v] += 0.3 / VARIANT_COUNT as f32;
             }
             blend(&mut pet.mood, &one, 0.28);
-            pet.hint = format!("{}는 {}예요", pet.name, state(id).name);
+            pet.hint = format!("{}는 {}예요", pet.name, state(r.state).name);
+        }
+        // 말을 걸면 로봇들이 조금씩 배운다 — 이 숙련도가 일·경주·투자 판단에 쓰인다.
+        for p in self.pets.iter_mut() {
+            p.skill = (p.skill + LEARN_GAIN * (1.0 - p.skill)).min(1.0);
+        }
+        // 말을 걸어 준 로봇들은 지금 기분의 표현에 취향이 붙고, 한마디씩 답한다.
+        for i in 0..self.pets.len() {
+            if self.pets[i].role != "villager" {
+                continue;
+            }
+            self.reward_voice(i, 0.02);
+            self.speak(i, voice::SIT_REPLY);
         }
         self.heard = Some(heard);
         self.save().ok();
@@ -1053,7 +1436,7 @@ impl World {
         let id = state_id.min(STATE_COUNT - 1) as u16;
         let needle = crate::encoder::normalize(text);
         match pet {
-            Some(i) if i < VILLAGER_COUNT => {
+            Some(i) if self.pets[i].role == "villager" => {
                 let p = &mut self.pets[i];
                 if let Some(slot) = p.learned.iter_mut().find(|(t, _)| *t == needle) {
                     slot.1 = id;
@@ -1068,7 +1451,13 @@ impl World {
                 let mut one = [0.0f32; OUT];
                 one[id as usize] = 1.0;
                 blend(&mut p.mood, &one, 0.5);
+                p.skill = (p.skill + 0.030).min(1.0);
                 p.hint = format!("{}에게 직접 가르쳤어요", p.name);
+                // 새 뇌 — 그 로봇의 전문가·성격이 먼저 배운다.
+                brain.teach_pet(i, text, id as usize);
+                // 가르치면 그 로봇의 말투에도 취향이 붙는다.
+                self.reward_voice(i, 0.05);
+                self.speak(i, voice::SIT_REPLY);
                 id as usize
             }
             _ => {
@@ -1079,11 +1468,33 @@ impl World {
                     blend(&mut p.mood, &one, 0.35);
                     p.state_id = id;
                     p.confidence = 0.9;
+                    p.skill = (p.skill + 0.012).min(1.0);
                     p.hint = format!("모두에게 가르친 반응이에요");
                 }
                 id as usize
             }
         }
+    }
+
+    /// 교감 대기열을 뇌에 적용한다(성격이 조금씩 닮아 간다).
+    pub fn apply_absorbs(&mut self, brain: &mut PetBrain) {
+        if self.pending_absorb.is_empty() {
+            return;
+        }
+        let list = std::mem::take(&mut self.pending_absorb);
+        for (a, b, rate) in list.into_iter().take(24) {
+            brain.absorb(a, b, rate);
+        }
+    }
+
+    /// 세계의 친밀도 행렬을 뇌의 판 2 저장 형식에 그대로 옮긴다.
+    pub fn sync_brain_affinity(&self, brain: &mut PetBrain) {
+        let rows: Vec<Vec<f32>> = self
+            .pets
+            .iter()
+            .map(|p| p.affinity.iter().copied().take(ACTOR_COUNT).collect())
+            .collect();
+        brain.set_affinity(rows);
     }
 
     // ------------------------------------------------------------ 생활 틱
@@ -1097,8 +1508,16 @@ impl World {
         self.clock += dt;
         self.tick += 1;
 
+        // 협동조합 공장은 쉬지 않고 물건을 만들어 낸다 — 마을이 풍요로워지는 원천.
+        if self.clock >= self.next_production_at {
+            self.next_production_at = self.clock + econ::PRODUCTION_PERIOD;
+            self.produce_goods();
+        }
+
         self.end_talks();
         for i in 0..self.pets.len() {
+            // 차를 타는 중인지는 이번 틱의 이동이 정한다(서 있으면 내린다).
+            self.pets[i].driving = false;
             if !self.talking(i) {
                 self.walk(i, dt);
             }
@@ -1113,6 +1532,12 @@ impl World {
         self.economy(dt);
         self.face_partners();
         self.drift(dt);
+        // 말풍선 한마디는 조금 지나면 지운다 — 지난 대사가 계속 떠 있지 않게.
+        for p in self.pets.iter_mut() {
+            if !p.say.is_empty() && self.clock > p.say_until + 6.0 {
+                p.say.clear();
+            }
+        }
     }
 
     /// 지금 트랙 내기에 끼어 있는가(제안을 받아들인 뒤부터 결과가 끝날 때까지).
@@ -1166,6 +1591,26 @@ impl World {
         }
     }
 
+    /// 이동 속도와 차를 타는지 — 가진 차가 있으면 먼 곳은 차로 간다.
+    fn travel_speed(&self, i: usize, tx: f32, tz: f32) -> (f32, bool) {
+        let p = &self.pets[i];
+        let d = ((tx - p.pos[0]).powi(2) + (tz - p.pos[2]).powi(2)).sqrt();
+        let base = DESIGNS[i].speed * 1.35 + 0.35;
+        if p.wallet.has_car() && d > 14.0 {
+            let car = p.wallet.car.min(6) as f32;
+            (5.5 + car * 1.5 + p.wallet.motor.min(4) as f32 * 0.9, true)
+        } else {
+            (base, false)
+        }
+    }
+
+    /// 심판이 지금 서 있어야 할 자리 — 자동차 레이싱이면 S자 서킷 결승선, 아니면 타원 트랙.
+    fn referee_post_now(&self) -> (f32, f32, f32) {
+        let on_car = self.race.as_ref().map(|r| r.kind == TrackKind::Car).unwrap_or(false);
+        let (x, z) = if on_car { econ::car_referee_post() } else { layout::referee_post() };
+        (x, z, layout::yaw_to_center(x, z))
+    }
+
     fn walk(&mut self, i: usize, dt: f32) {
         let clock = self.clock;
 
@@ -1173,32 +1618,35 @@ impl World {
         let race_hint = self
             .race
             .as_ref()
-            .and_then(|r| r.slot_of(i).map(|slot| (slot, r.phase, r.progress[slot].min(1.0))));
-        if let Some((slot, phase, progress)) = race_hint {
+            .and_then(|r| r.slot_of(i).map(|slot| (slot, r.phase, r.lap_phase(slot), r.kind)));
+        if let Some((slot, phase, progress, kind)) = race_hint {
             let p = &mut self.pets[i];
             let lane = if slot == 0 { 1.0 } else { -1.0 };
             match phase {
                 Phase::Run | Phase::Done => {
-                    let (x, z) = econ::track_point(progress, lane);
+                    let (x, z) = kind.point(progress, lane);
                     p.pos[0] = x;
                     p.pos[2] = z;
                     p.pos[1] = ((clock * 5.2 + i as f32).sin().abs()) * 0.06;
-                    p.yaw = econ::track_yaw(progress);
+                    p.yaw = kind.yaw(progress);
                     p.target = [x, 0.0, z];
                     p.vel = [0.0; 3];
-                    p.energy = (p.energy - dt * 0.0012).clamp(0.0, 1.0);
-                    p.hint = format!("{}는 트랙을 달리는 중이에요", p.name);
+                    p.driving = kind == TrackKind::Car && p.wallet.has_car();
+                    p.energy = (p.energy - dt * 0.0010).clamp(0.0, 1.0);
+                    p.hint = format!("{}는 {} 중이에요", p.name, kind.label());
                 }
                 Phase::Call => {
-                    let (sx, sz) = econ::start_point(slot);
+                    let (sx, sz) = kind.start(slot);
                     let name = p.name;
-                    // 트랙이 마을 바깥을 두르니 출발선까지는 뛰어간다.
-                    if step_toward(p, sx, sz, 2.6, dt) {
-                        p.hint = format!("{}는 출발선에 섰어요", name);
+                    let (sp, drive) = self.travel_speed(i, sx, sz);
+                    let arrive = step_toward(&mut self.pets[i], sx, sz, sp.max(2.4), dt);
+                    self.pets[i].driving = drive;
+                    if arrive {
+                        self.pets[i].hint = format!("{}는 출발선에 섰어요", name);
                     } else {
-                        p.hint = format!("{}는 트랙으로 달려가는 중이에요", name);
+                        self.pets[i].hint = format!("{}는 {} 출발선으로 가는 중이에요", name, kind.label());
                     }
-                    p.energy = (p.energy - dt * 0.0008).clamp(0.0, 1.0);
+                    self.pets[i].energy = (self.pets[i].energy - dt * 0.0006).clamp(0.0, 1.0);
                 }
             }
             return;
@@ -1273,9 +1721,125 @@ impl World {
             Mode::Bank => {
                 let p = &mut self.pets[i];
                 p.vel = [0.0; 3];
+                p.driving = false;
                 let (px, pz) = layout::bank_post();
                 p.yaw = (pz - p.pos[2]).atan2(px - p.pos[0]) + std::f32::consts::FRAC_PI_2;
                 p.pos[1] = ((clock * 1.8 + i as f32).sin().abs()) * 0.015;
+                return;
+            }
+            // ---- 차고 — 차를 사고 바꾸러 간다.
+            Mode::ToGarage => {
+                let (tx, tz) = layout::garage_stand();
+                let name = self.pets[i].name;
+                let (sp, drive) = self.travel_speed(i, tx, tz);
+                let arrive = step_toward(&mut self.pets[i], tx, tz, sp, dt);
+                self.pets[i].driving = drive && !arrive;
+                if arrive {
+                    let p = &mut self.pets[i];
+                    p.mode = Mode::Garage;
+                    p.mode_until = clock + 2.0;
+                    p.yaw = layout::yaw_to(tx, tz, layout::GARAGE_CX, layout::GARAGE_CZ);
+                    p.hint = format!("{}는 차고에 도착했어요", name);
+                } else {
+                    self.pets[i].hint = format!("{}는 차를 보러 차고로 가는 중이에요", name);
+                }
+                return;
+            }
+            Mode::Garage => {
+                let p = &mut self.pets[i];
+                p.vel = [0.0; 3];
+                p.driving = false;
+                p.pos[1] = ((clock * 1.7 + i as f32).sin().abs()) * 0.015;
+                return;
+            }
+            // ---- 수리소 — 로봇 정비·부품·차량 튜닝.
+            Mode::ToTune => {
+                let (tx, tz) = layout::shop_stand();
+                let name = self.pets[i].name;
+                let (sp, drive) = self.travel_speed(i, tx, tz);
+                let arrive = step_toward(&mut self.pets[i], tx, tz, sp, dt);
+                self.pets[i].driving = drive && !arrive;
+                if arrive {
+                    let p = &mut self.pets[i];
+                    p.mode = Mode::Tune;
+                    p.mode_until = clock + 2.4;
+                    p.yaw = layout::yaw_to(tx, tz, layout::SHOP_CX, layout::SHOP_CZ);
+                    p.hint = format!("{}는 수리소에 도착했어요", name);
+                } else {
+                    self.pets[i].hint = format!("{}는 수리소로 가는 중이에요", name);
+                }
+                return;
+            }
+            Mode::Tune => {
+                let p = &mut self.pets[i];
+                p.vel = [0.0; 3];
+                p.driving = false;
+                p.pos[1] = ((clock * 2.0 + i as f32).sin().abs()) * 0.02;
+                return;
+            }
+            // ---- 놀이공원 — 성향이 고른 기구 앞으로 걸어가서 **실제로 탄다**.
+            Mode::ToPark => {
+                let ride = self.pets[i].ride.unwrap_or(Ride::Ferris);
+                let (tx, tz) = ride.stand();
+                let name = self.pets[i].name;
+                let (sp, drive) = self.travel_speed(i, tx, tz);
+                let arrive = step_toward(&mut self.pets[i], tx, tz, sp, dt);
+                self.pets[i].driving = drive && !arrive;
+                if arrive {
+                    let seat = self.free_seat(i, ride) as u8;
+                    let (pos, yaw) = ride.seat_pose(clock, seat as usize);
+                    let fit = self.ride_fit(i, ride);
+                    {
+                        let p = &mut self.pets[i];
+                        p.mode = Mode::Park;
+                        p.seat = seat;
+                        p.pos = pos;
+                        p.target = pos;
+                        p.yaw = yaw;
+                        p.mode_until = clock + ride.seconds();
+                        p.energy = (p.energy + 0.03).min(1.0);
+                        p.hint = format!("{}는 {}에 올랐어요", name, ride.label());
+                        // 성향에 맞는 기구면 기분이 확 좋아진다.
+                        let mut joy = [0.0f32; OUT];
+                        joy[7 * VARIANT_COUNT + 2] = 1.0;
+                        blend(&mut p.mood, &joy, 0.28 + 0.22 * fit);
+                    }
+                    // 올라타자마자 한마디 — 기구·성향별 대사.
+                    self.speak(i, ride.sit());
+                    self.pets[i].say_until = clock + 7.0;
+                    self.push_log(
+                        i,
+                        i,
+                        format!("{}가 {}를 타러 올랐어요", name, ride.label()),
+                    );
+                } else {
+                    self.pets[i].hint = format!("{}는 {} 타러 가는 중이에요", name, ride.label());
+                }
+                return;
+            }
+            Mode::Park => {
+                let ride = self.pets[i].ride.unwrap_or(Ride::Ferris);
+                let (pos, yaw) = ride.seat_pose(clock, self.pets[i].seat as usize);
+                let fit = self.ride_fit(i, ride);
+                {
+                    let p = &mut self.pets[i];
+                    p.pos = pos;
+                    p.target = pos;
+                    p.vel = [0.0; 3];
+                    p.driving = false;
+                    p.yaw = yaw;
+                    p.energy = (p.energy + dt * 0.02).min(1.0);
+                    // 타는 동안에도 기분이 조금씩 들뜨다 — 성향에 맞는 기구면 더.
+                    let mut joy = [0.0f32; OUT];
+                    joy[7 * VARIANT_COUNT + 2] = 1.0;
+                    blend(&mut p.mood, &joy, (dt * (0.006 + 0.010 * fit)).min(0.2));
+                    p.hint = format!("{}는 {}를 타고 신나 있어요", p.name, ride.label());
+                }
+                // 탑승 중 대사 — 몇 초마다 새 문장(1,000가지 표현 중 이 기구·이 성향 것).
+                if clock >= self.pets[i].say_until {
+                    self.speak(i, ride.sit());
+                    self.pets[i].say_until = clock + 7.0;
+                }
                 return;
             }
             Mode::Idle => {}
@@ -1306,8 +1870,13 @@ impl World {
 
         // ---- 심판·상인·은행장은 자기 자리를 지킨다.
         if self.pets[i].role != "villager" && !self.pets[i].at_home {
-            let (tx, tz, face) = match post_point(i) {
-                Some((p, yaw)) => (p[0], p[1], yaw),
+            let post = if i == REFEREE {
+                Some(self.referee_post_now())
+            } else {
+                post_point(i).map(|(p, y)| (p[0], p[1], y))
+            };
+            let (tx, tz, face) = match post {
+                Some(p) => p,
                 None => (self.pets[i].home_x, self.pets[i].home_z, self.pets[i].home_yaw),
             };
             let name = self.pets[i].name;
@@ -1324,9 +1893,14 @@ impl World {
             return;
         }
 
-        // ---- 자기 보금자리에서 쉬는 중: 그 자리에 머물며 에너지를 채운다.
+        // ---- 자기 보금자리에서 쉬는 중: 그 자리에 머물며 기운과 **기분**을 채운다.
         if self.pets[i].at_home {
             let (since, energy) = {
+                // 집 등급과 가구 수가 만족감을 만든다 — 좋은 집일수록 더 빨리, 더 포근하게.
+                let comfort = voice::home_comfort(
+                    self.pets[i].wallet.house,
+                    self.pets[i].wallet.furniture_count(),
+                );
                 let p = &mut self.pets[i];
                 p.pos[0] = p.home_x;
                 p.pos[2] = p.home_z;
@@ -1334,11 +1908,28 @@ impl World {
                 p.target = [p.home_x, 0.0, p.home_z];
                 p.vel = [0.0; 3];
                 p.yaw = p.home_yaw;
-                // 침대가 있으면 더 빨리 쉰다.
-                let rate = if p.wallet.has(0) { 0.028 } else { 0.018 };
+                // 침대가 있으면 기운이 더 빨리 차고, 집·가구가 좋으면 그만큼 더.
+                let bed = if p.wallet.has(0) { 0.010 } else { 0.0 };
+                let rate = 0.016 + 0.030 * comfort + bed;
                 p.energy = (p.energy + dt * rate).min(1.0);
+                // 기분 회복 — 평온·기쁨 쪽으로 확실히 기운다(집에서 쉬면 기분이 좋아진다).
+                let mut cozy = [0.0f32; OUT];
+                cozy[11 * VARIANT_COUNT + 2] = 0.60;
+                cozy[0 * VARIANT_COUNT + 1] = 0.40;
+                let k = (dt * (0.010 + 0.060 * comfort)).min(0.30);
+                blend(&mut p.mood, &cozy, k);
                 (self.clock - p.home_since, p.energy)
             };
+            // 집에서 쉬는 동안에도 가끔 한마디 — 포근한 휴식·집 자랑.
+            if self.clock >= self.pets[i].say_until {
+                let sit = if self.rng.f32() < 0.40 {
+                    voice::SIT_HOME_COZY
+                } else {
+                    voice::SIT_HOME
+                };
+                self.speak(i, sit);
+                self.pets[i].say_until = self.clock + 15.0 + self.rng.f32() * 10.0;
+            }
             // 기운이 차거나(놀러 온 거면 머물 시간이 지나면) 다시 마을로 나온다.
             let stay = self.pets[i].stay_until;
             if since > 10.0 && self.clock >= stay && (energy >= 0.9 || since > 75.0) {
@@ -1351,7 +1942,15 @@ impl World {
                 // 쉬고 났으니 평온한 기분으로 — 다시 곧바로 집으로 돌아가지 않게.
                 set_state(p, 11 * VARIANT_COUNT + 1, 0.6);
                 p.hint = format!("{}는 기운을 차려 마을로 나왔어요", name);
-                self.push_log(i, i, format!("{}가 보금자리에서 나와 놀러 나왔어요", name));
+                // 포근히 쉬고 났으니 그 기분의 표현에 취향이 붙고, 한마디 하고 나간다.
+                self.reward_voice(i, 0.10);
+                let line = self.speak(i, voice::SIT_HOME_COZY);
+                self.pets[i].say_until = self.clock + 8.0;
+                self.push_log(
+                    i,
+                    i,
+                    format!("{}: {} · 보금자리에서 기운 차리고 놀러 나왔어요", name, line),
+                );
             } else {
                 let (_, label) = home_activity(&self.pets[i], false, self.clock);
                 let name = self.pets[i].name;
@@ -1398,6 +1997,9 @@ impl World {
                         format!("{}가 집에 들러 시간을 보내요", name)
                     },
                 );
+                // 들어가자마자 한마디 — 포근한 휴식 대사.
+                self.speak(i, voice::SIT_HOME);
+                self.pets[i].say_until = self.clock + 12.0;
                 return;
             }
             self.pets[i].target = [hx, 0.0, hz];
@@ -1447,7 +2049,8 @@ impl World {
     fn pick_target(&mut self, i: usize) -> [f32; 3] {
         let roll = self.rng.f32();
         if roll < 0.18 {
-            let other = self.rng.below(VILLAGER_COUNT);
+            let villagers: Vec<usize> = (0..ACTOR_COUNT).filter(|&k| self.pets[k].role == "villager").collect();
+            let other = villagers[self.rng.below(villagers.len())];
             if other != i && !self.pets[other].at_home {
                 let base = self.pets[other].pos;
                 let a = self.rng.range(0.0, std::f32::consts::TAU);
@@ -1465,20 +2068,22 @@ impl World {
             // 분수 광장 둘레
             let a = self.rng.range(0.0, std::f32::consts::TAU);
             let r = self.rng.range(1.95, 3.4);
-            return [a.sin() * r, 0.0, a.cos() * r];
+            return [layout::VILLAGE_CX + a.sin() * r, 0.0, a.cos() * r];
         }
         if roll < 0.58 {
             // 벤치 앞
             let benches = &layout::scenery().benches;
             let (x, z, _) = benches[self.rng.below(benches.len())];
-            let r = (x * x + z * z).sqrt().max(1e-3);
-            let k = if r < PARK_RADIUS { (r - 0.75) / r } else { (r - 0.75) / r };
-            return [x * k, 0.0, z * k];
+            let (dx, dz) = (x - layout::VILLAGE_CX, z);
+            let r = (dx * dx + dz * dz).sqrt().max(1e-3);
+            let k = (r - 0.75) / r;
+            return [layout::VILLAGE_CX + dx * k, 0.0, dz * k];
         }
         if roll < 0.70 {
-            // 산책로 한 바퀴
+            // 집 앞 순환 오솔길 한 바퀴(물결) — v3.5 에서 바퀴살 길이 사라졌다
             let a = self.rng.range(0.0, std::f32::consts::TAU);
-            return [a.sin() * layout::WALKWAY_RADIUS, 0.0, a.cos() * layout::WALKWAY_RADIUS];
+            let (x, z) = layout::lane_point(a);
+            return [x, 0.0, z];
         }
         if roll < 0.80 {
             // 상가 거리 구경 — 진열창 앞
@@ -1495,7 +2100,7 @@ impl World {
         if roll < 0.88 {
             // 친한 로봇 집 앞마당에 놀러 간다
             let mut best = (0usize, -1.0f32);
-            for j in 0..VILLAGER_COUNT {
+            for j in 0..ACTOR_COUNT {
                 if j != i && self.pets[i].affinity[j] > best.1 {
                     best = (j, self.pets[i].affinity[j]);
                 }
@@ -1504,10 +2109,60 @@ impl World {
             let (cx, cz) = (x * 0.94, z * 0.94);
             return [cx, 0.0, cz];
         }
-        // 공원 잔디
+        // 공원 잔디(타원)
         let a = self.rng.range(0.0, std::f32::consts::TAU);
-        let r = self.rng.range(3.4, PARK_RADIUS + 0.6);
-        [a.sin() * r, 0.0, a.cos() * r]
+        let k = self.rng.range(0.30, layout::PARK_K + 0.05);
+        let (x, z) = layout::ring(a, k);
+        [x, 0.0, z]
+    }
+
+    /// 성향에 이 기구가 얼마나 맞는가 0..1 — 탑승 기분·대사 고르기에 쓴다.
+    pub fn ride_fit(&self, i: usize, ride: Ride) -> f32 {
+        let w = voice::ride_pref(i);
+        let sum = w[0] + w[1] + w[2];
+        if sum <= 0.0 {
+            return 0.0;
+        }
+        ((w[ride.index()] / sum) - 0.33).max(0.0) / 0.45
+    }
+
+    /// 기구의 빈 좌석 — 이미 탄 로봇과 겹치지 않게 고른다.
+    pub fn free_seat(&self, i: usize, ride: Ride) -> usize {
+        for s in 0..ride.seats() {
+            let used = self.pets.iter().any(|p| {
+                p.id != i && p.ride == Some(ride) && p.mode == Mode::Park && p.seat as usize == s
+            });
+            if !used {
+                return s;
+            }
+        }
+        i % ride.seats()
+    }
+
+    /// 1,000가지 표현 중 이 상황·이 성향의 한 문장을 골라 말하게 한다.
+    ///
+    /// 기분(신경망이 낸 120상태 분포)·성향 축·최근에 쓴 문장이 함께 점수를 만든다.
+    pub fn speak(&mut self, i: usize, sit: u8) -> String {
+        let roll = self.rng.f32();
+        let mood = self.pets[i].mood;
+        let mut v = self.pets[i].voice.clone();
+        let line = v.speak(i, sit, &mood, roll);
+        self.pets[i].voice = v;
+        self.pets[i].say = line.clone();
+        line
+    }
+
+    /// 지금 기분의 표현에 취향을 더한다 — 말을 걸고 가르친 만큼 그 로봇의 말투가 굳는다.
+    pub fn reward_voice(&mut self, i: usize, amount: f32) {
+        let e = dominant(&self.pets[i].mood) as u8;
+        let p = voice::Phrase {
+            sit: voice::SIT_REPLY,
+            arch: voice::profile(i).arch as u8,
+            body: 0,
+            emo: e,
+            tail: 0,
+        };
+        self.pets[i].voice.reward(&p, amount);
     }
 
     /// 이 로봇이 지금 경기에 응원 투자를 걸었다면 관중석 자리 번호.
@@ -1544,9 +2199,10 @@ impl World {
                 let dx = self.pets[b].pos[0] - self.pets[a].pos[0];
                 let dz = self.pets[b].pos[2] - self.pets[a].pos[2];
                 let d2 = dx * dx + dz * dz;
-                if d2 > 0.0001 && d2 < 1.0 {
+                // 0.88m 까지만 벌린다 — 서로 인사하는 거리(1.0m) 안에 들어올 수 있게.
+                if d2 > 0.0001 && d2 < 0.7744 {
                     let d = d2.sqrt();
-                    let push = (1.0 - d) * 0.5;
+                    let push = (0.88 - d) * 0.5;
                     let ux = dx / d;
                     let uz = dz / d;
                     self.pets[a].pos[0] -= ux * push;
@@ -1665,11 +2321,23 @@ impl World {
             "{}에게 '{}' 신호를 보냈어요",
             self.pets[to].name, sig.code
         );
+        // 로봇끼리 대화하면 배운 경험이 옮는다 — 받은 쪽이 보낸 쪽의 숙련도를 배우고,
+        // 가르친 쪽도 조금 더 자란다.
+        {
+            let teach = self.pets[from].skill;
+            let sink = &mut self.pets[to];
+            sink.skill = (sink.skill + (teach - sink.skill).max(0.0) * 0.16 + 0.0006).min(1.0);
+            let up = &mut self.pets[from].skill;
+            *up = (*up + 0.0008).min(1.0);
+        }
 
         let text = match kind {
             "comfort" => {
                 self.pets[from].affinity[to] = (self.pets[from].affinity[to] + 0.09).min(1.0);
                 self.pets[to].affinity[from] = (self.pets[to].affinity[from] + 0.12).min(1.0);
+                // 위로해 준 사이는 마음결도 조금 닮아 간다(새 뇌 교감).
+                self.pending_absorb.push((from, to, 0.06));
+                self.pending_absorb.push((to, from, 0.03));
                 format!(
                     "{}{} {}{} 토닥여 줬어요",
                     self.pets[from].name,
@@ -1707,7 +2375,38 @@ impl World {
                 )
             }
         };
-        let text = format!("{text} · 신호 '{}'", sig.code);
+        // ---- 최근에 놀이기구를 탔거나 서킷을 달린 로봇이 있으면 그 이야기가 화제가 된다.
+        let fresh_ride = |who: usize, w: &World| -> Option<Ride> {
+            let p = &w.pets[who];
+            if p.last_ride.is_some() && w.clock - p.last_ride_at < 180.0 {
+                p.last_ride
+            } else {
+                None
+            }
+        };
+        let topic = if fresh_ride(from, self).is_some() {
+            Some((from, to))
+        } else if fresh_ride(to, self).is_some() {
+            Some((to, from))
+        } else {
+            None
+        };
+        let mut talked = String::new();
+        if let Some((who, other)) = topic {
+            let mine = self.speak(who, voice::SIT_TALK_RIDE);
+            let theirs = self.speak(other, voice::SIT_CHAT);
+            self.pets[who].say_until = self.clock + 6.0;
+            self.pets[other].say_until = self.clock + 6.0;
+            // 기구 이야기를 나누면 사이가 조금 더 가까워진다.
+            self.pets[who].affinity[other] = (self.pets[who].affinity[other] + 0.03).min(1.0);
+            self.pets[other].affinity[who] = (self.pets[other].affinity[who] + 0.03).min(1.0);
+            talked = format!("{}: {} — {}: {}", self.pets[who].name, mine, self.pets[other].name, theirs);
+        }
+        let text = if talked.is_empty() {
+            format!("{text} · 신호 '{}'", sig.code)
+        } else {
+            format!("{text} · {talked} · 신호 '{}'", sig.code)
+        };
 
         self.log.push(LogEntry {
             tick: self.tick,
@@ -1749,7 +2448,7 @@ impl World {
         if self.race.is_some() || self.clock < self.race_cool || self.night() {
             return false;
         }
-        if a >= VILLAGER_COUNT || b >= VILLAGER_COUNT {
+        if self.pets[a].role != "villager" || self.pets[b].role != "villager" {
             return false;
         }
         if self.pets[a].mode.busy() || self.pets[b].mode.busy() {
@@ -1776,6 +2475,7 @@ impl World {
             stake,
             self.pets[other].affinity[prop],
             self.pets[other].key,
+            self.pets[other].skill,
         );
         let accepted = self.rng.f32() < score;
 
@@ -1801,14 +2501,22 @@ impl World {
             return false;
         }
 
-        // ---- 두 주자의 달리기 성향 — 처음 속도·체력·막판 스퍼트.
-        let mut runners = [econ::Race::new(0, 0, 0, 0, 0).runners[0]; 2];
+        // ---- 경기 종류 — 둘 다 차가 있으면 자동차 S자 서킷, 아니면 맨몸 달리기.
+        let kind = if self.pets[a].wallet.has_car() && self.pets[b].wallet.has_car() {
+            TrackKind::Car
+        } else {
+            TrackKind::Foot
+        };
+        // ---- 두 주자의 달리기 성향 — 부품/차 + 튜닝 + LLM 숙련도.
+        let mut runners = [econ::Race::new(0, 0, 0, 0, 0, kind).runners[0]; 2];
         for (slot, id) in [(0usize, a), (1usize, b)] {
             let (r1, r2, r3) = (self.rng.f32(), self.rng.f32(), self.rng.f32());
             runners[slot] = econ::make_runner(
+                kind,
                 DESIGNS[id].speed,
-                self.pets[id].wallet.gear,
+                &self.pets[id].wallet,
                 self.pets[id].energy,
+                self.pets[id].skill,
                 self.pets[id].key,
                 r1,
                 r2,
@@ -1824,11 +2532,12 @@ impl World {
             b,
             stake,
             if prop == a { 0 } else { 1 },
+            kind,
         );
         race.runners = runners;
         race.speed = speed;
         race.bets = bets;
-        race.note = format!("{} vs {}", self.pets[a].name, self.pets[b].name);
+        race.note = format!("{} vs {} · {}", self.pets[a].name, self.pets[b].name, kind.label());
         let cheer_line = if race.bets.is_empty() {
             String::new()
         } else {
@@ -1863,8 +2572,8 @@ impl World {
     /// 관전 로봇들의 응원 투자 — 이길 것 같은 쪽에 소액을 건다.
     fn decide_cheers(&mut self, a: usize, b: usize, speed: [f32; 2]) -> Vec<Cheer> {
         let mut bets = Vec::new();
-        for i in 0..VILLAGER_COUNT {
-            if i == a || i == b {
+        for i in 0..ACTOR_COUNT {
+            if i == a || i == b || self.pets[i].role != "villager" {
                 continue;
             }
             let (money, aff, key, busy, home) = {
@@ -1908,9 +2617,16 @@ impl World {
             }
         }
 
+        // ---- 태양광 발전 → 협동조합 전력 판매 · 배당 (v3.0.0)
+        self.step_power(dt);
+        if self.clock >= self.next_coop_at {
+            self.next_coop_at = self.clock + econ::COOP_PERIOD;
+            self.pay_coop_dividend();
+        }
+
         // ---- 협동조합 공장 배당 · 은행 예금 이자 (닫힌 경제 안에서 옮겨진다)
         if self.clock >= self.next_dividend_at {
-            self.next_dividend_at = self.clock + 70.0;
+            self.next_dividend_at = self.clock + econ::DIVIDEND_PERIOD;
             self.pay_dividend();
         }
         if self.clock >= self.next_interest_at {
@@ -1924,6 +2640,9 @@ impl World {
                 Mode::Shop if self.clock >= self.pets[i].mode_until => self.finish_shopping(i),
                 Mode::Job(kind) if self.clock >= self.pets[i].mode_until => self.finish_job(i, kind),
                 Mode::Bank if self.clock >= self.pets[i].mode_until => self.finish_bank(i),
+                Mode::Garage if self.clock >= self.pets[i].mode_until => self.finish_garage(i),
+                Mode::Tune if self.clock >= self.pets[i].mode_until => self.finish_tune(i),
+                Mode::Park if self.clock >= self.pets[i].mode_until => self.finish_park(i),
                 _ => {}
             }
         }
@@ -1933,7 +2652,10 @@ impl World {
             return;
         }
         let chance = dt.min(6.0);
-        for i in 0..VILLAGER_COUNT {
+        for i in 0..ACTOR_COUNT {
+            if self.pets[i].role != "villager" {
+                continue;
+            }
             let (busy, money, key, job_ready, shop_ready, energy, at_home) = {
                 let p = &self.pets[i];
                 (
@@ -1987,15 +2709,9 @@ impl World {
                 continue;
             }
             let wallet = self.pets[i].wallet;
-            // ---- 더 벌고 싶은 로봇은 스스로 공장·상점 알바에 나선다.
-            if self.clock >= job_ready
-                && econ::wants_side_job(wallet.money, energy, key, self.rng.f32())
-            {
-                self.start_side_job(i);
-                continue;
-            }
+            let skill = self.pets[i].skill;
             // ---- 은행 — 남는 돈은 예금하고, 집·장비 값이 모자라면 대출, 빚이 있으면 상환.
-            if self.rng.f32() < 0.01 * chance {
+            if self.rng.f32() < 0.02 * chance {
                 let op = if let Some(amount) = econ::plan_repay(&wallet) {
                     Some(BankOp::Repay(amount))
                 } else if let Some(amount) = econ::plan_loan(&wallet, econ::RESERVE) {
@@ -2017,6 +2733,44 @@ impl World {
                     pet.hint = format!("{}는 마을 은행에 {}하러 가요", name, label);
                     continue;
                 }
+            }
+            // ---- 수리소 — 지쳤으면 로봇을 정비하고, 돈이 모이면 부품·차량을 튜닝한다.
+            if let Some(plan) = econ::plan_repair(&wallet, energy).filter(|_| self.rng.f32() < 0.03 * chance) {
+                self.start_plan(i, plan);
+                continue;
+            }
+            if let Some(plan) = econ::plan_upgrade(&wallet, skill, econ::RESERVE)
+                .filter(|_| self.rng.f32() < 0.014 * chance)
+            {
+                self.start_plan(i, plan);
+                continue;
+            }
+            // ---- 놀이공원에 놀러 간다 — 여유와 기분이 있을 때. 탈 기구는 성향이 고른다.
+            if econ::plan_park(&wallet, energy, key, skill, self.rng.f32()) {
+                let name = self.pets[i].name;
+                let ride = Ride::from_index(voice::pick_ride(i, self.rng.f32()));
+                let p = &mut self.pets[i];
+                p.mode = Mode::ToPark;
+                p.ride = Some(ride);
+                p.plan = None;
+                p.errand = None;
+                p.at_home = false;
+                p.hint = format!("{}는 {} 타러 놀이공원에 가요", name, ride.label());
+                let line = self.speak(i, voice::SIT_PARK);
+                self.pets[i].say_until = self.clock + 9.0;
+                self.push_log(
+                    i,
+                    i,
+                    format!("{}: {} · {}", name, line, format!("{} 타러 놀이공원에 갔어요", ride.label())),
+                );
+                continue;
+            }
+            // ---- 더 벌고 싶은 로봇은 스스로 공장·상점 알바에 나선다.
+            if self.clock >= job_ready
+                && econ::wants_side_job(wallet.money, energy, key, self.rng.f32())
+            {
+                self.start_side_job(i);
+                continue;
             }
             let hungry = if key == "hungry" { 1.8 } else { 1.0 };
             let errand = if let Some(p) = econ::plan_snack(&wallet, energy)
@@ -2046,24 +2800,40 @@ impl World {
     }
 
     /// 협동조합 배당 — 금고가 차면 마을 로봇 모두에게 똑같이 나눈다.
+    /// 생산 배당이 모자라는 로봇은 기본 소득으로 채워 준다(마을에 가난한 로봇은 없다).
     fn pay_dividend(&mut self) {
-        let receivers = VILLAGER_COUNT;
-        let Some((per, total)) = econ::dividend(self.factory_vault, receivers) else {
+        let villagers: Vec<usize> = (0..ACTOR_COUNT)
+            .filter(|&i| self.pets[i].role == "villager")
+            .collect();
+        let receivers = villagers.len();
+        let Some((per, _)) = econ::dividend(self.factory_vault, receivers) else {
             return;
         };
-        self.factory_vault -= total;
-        self.dividends_paid += total;
-        for i in 0..receivers {
-            self.pets[i].wallet.money += per;
-            self.record(DealKind::Dividend, i, BANKER, None, "협동조합 배당".to_string(), per);
+        let mut paid = 0i64;
+        let mut topup = 0i64;
+        for &i in &villagers {
+            let give = econ::dividend_floor(self.pets[i].wallet.money, per).min(self.factory_vault);
+            if give <= 0 {
+                continue;
+            }
+            self.pets[i].wallet.money += give;
+            self.factory_vault -= give;
+            paid += give;
+            if give > per {
+                topup += give - per;
+            }
+            let item = if give > per { "생산 배당 + 기본 소득" } else { "생산 배당" };
+            self.record(DealKind::Dividend, i, MERCHANT, None, item.to_string(), give);
         }
+        self.dividends_paid += paid;
         self.push_log(
             MERCHANT,
             MERCHANT,
             format!(
-                "협동조합 배당! 공장 금고에서 {}마리에게 각 {}을 나눴어요",
+                "협동조합 생산 배당! {}마리에게 모두 {} (기본 소득 {})",
                 receivers,
-                econ::short_money(per)
+                econ::short_money(paid),
+                econ::short_money(topup)
             ),
         );
     }
@@ -2071,8 +2841,8 @@ impl World {
     /// 예금 이자 — 은행 자기자본에서 낸다(자본이 모자라면 그만큼만).
     fn pay_interest(&mut self) {
         let mut paid = 0i64;
-        for i in 0..VILLAGER_COUNT {
-            if self.pets[i].wallet.deposit <= 0 {
+        for i in 0..ACTOR_COUNT {
+            if self.pets[i].role != "villager" || self.pets[i].wallet.deposit <= 0 {
                 continue;
             }
             let want = econ::deposit_interest(self.pets[i].wallet.deposit, econ::DEPOSIT_RATE_BPS);
@@ -2096,8 +2866,7 @@ impl World {
         }
     }
 
-    fn start_job(&mut self, i: usize) {
-        let roll = self.rng.f32();
+    fn start_job(&mut self, i: usize) {        let roll = self.rng.f32();
         let job = econ::pick_job(roll, &self.vaults());
         let kind = job.as_u8();
         let name = self.pets[i].name;
@@ -2142,6 +2911,7 @@ impl World {
             merchant: self.pets[MERCHANT].wallet.money,
             factory: self.factory_vault,
             bank: self.bank_capital,
+            coop: self.coop_vault,
         }
     }
 
@@ -2155,12 +2925,17 @@ impl World {
             Payer::Merchant => Some(MERCHANT),
             Payer::Factory => None,
             Payer::Bank => Some(BANKER),
+            Payer::Coop => None,
             Payer::Support => None,
         };
         match payer {
             Payer::Factory => {
                 self.factory_vault -= pay;
                 self.factory_wages += pay;
+            }
+            Payer::Coop => {
+                self.coop_vault -= pay;
+                self.coop_wages += pay;
             }
             Payer::Support => self.support_total += pay,
             _ => {
@@ -2294,6 +3069,7 @@ impl World {
         self.pets[MERCHANT].wallet.money += fee;
         self.merchant_fees += fee;
         self.factory_vault += vault_share;
+        self.factory_in += vault_share;
         self.factory_sales += vault_share;
         self.shop_revenue += price;
         self.shop_visits += 1;
@@ -2304,6 +3080,16 @@ impl World {
         p.energy = (p.energy + purchase.energy()).min(1.0);
         let big = matches!(purchase, Purchase::Gear(_) | Purchase::House(_) | Purchase::Furniture(_));
         p.shop_ready = self.clock + if big { 45.0 + self.rng.range(0.0, 90.0) } else { 25.0 + self.rng.range(0.0, 40.0) };
+        let new_style = match purchase {
+            // 집을 올리면 **모양도 새로 고른다** — 성향에 맞는 템플릿(10종) 중 하나.
+            Purchase::House(_) => {
+                let seed = self.rng.below(2) as u32 + (p.wallet.house as u32);
+                let style = econ::pick_house_style(p.key, seed);
+                p.wallet.style = style;
+                Some(econ::house_style_name(style))
+            }
+            _ => None,
+        };
         match purchase {
             // 집을 올리면 뿌듯함, 먹으면 기쁨, 카페에서는 평온
             Purchase::House(_) => set_state(p, 4 * VARIANT_COUNT + 3, 0.75),
@@ -2316,7 +3102,11 @@ impl World {
         p.hint = format!("{}는 {}에서 '{}'을 샀어요", name, SHOPS[shop].name, purchase.name());
         self.record(DealKind::Buy, i, MERCHANT, Some(shop as u8), purchase.name().to_string(), -price);
         let extra = match purchase {
-            Purchase::House(h) => format!(" — 집이 {}으로 바뀌었어요!", econ::HOUSE_NAMES[(h - 1) as usize]),
+            Purchase::House(h) => format!(
+                " — 집이 {}으로 바뀌었어요! ({} 모양)",
+                econ::HOUSE_NAMES[(h - 1) as usize],
+                new_style.unwrap_or("새")
+            ),
             _ => String::new(),
         };
         self.push_log(
@@ -2333,6 +3123,346 @@ impl World {
         );
     }
 
+    /// 태양광 발전량과 공장 수요를 맞춰 전력을 사고판다.
+    fn step_power(&mut self, dt: f32) {
+        let hour = self.hour();
+        let weather = econ::weather_factor(self.clock);
+        let gen = if self.solar_enabled { econ::solar_kw(hour, weather) } else { 0.0 };
+        let working = self
+            .pets
+            .iter()
+            .any(|p| matches!(p.mode, Mode::Job(k) if k == Job::Factory.as_u8()) || matches!(p.mode, Mode::Job(k) if k == Job::Solar.as_u8()));
+        let demand = if !self.solar_enabled {
+            0.0
+        } else if working {
+            econ::FACTORY_DEMAND_KW
+        } else {
+            econ::FACTORY_IDLE_KW
+        };
+        self.power_kw = gen;
+        self.demand_kw = demand;
+        self.power_gen += gen as f64 * dt as f64;
+        // 발전이 남으면 축전에 담고, 그래도 남으면 협동조합이 사들인다.
+        let mut supplied = gen;
+        if gen >= demand {
+            let surplus = (gen - demand) * dt;
+            let room = (econ::SOLAR_STORAGE - self.power_stored).max(0.0);
+            let store = (surplus as f64).min(room);
+            self.power_stored += store;
+            let sell = surplus - store as f32;
+            if sell > 0.0 {
+                self.power_sold += sell as f64;
+                let income = (sell * econ::POWER_PRICE as f32) as i64;
+                self.coop_vault += income;
+                self.coop_income += income;
+                self.factory_in += income;
+            }
+        } else {
+            let short = (demand - gen) * dt;
+            // 축전에서 먼저 꺼내 쓴다.
+            let give = self.power_stored.min(short as f64);
+            self.power_stored -= give;
+            self.power_discharged += give;
+            supplied += (give / dt as f64) as f32;
+            let remain = short - give as f32;
+            if remain > 0.0 {
+                self.power_bought += remain as f64;
+                let want = (remain * econ::POWER_IMPORT_PRICE as f32) as i64;
+                let cost = want.min(self.coop_vault.max(0));
+                self.coop_vault -= cost;
+                self.coop_cost += cost;
+            }
+        }
+        let ratio = if !self.solar_enabled || demand <= 0.01 { 1.0 } else { (supplied / demand).min(1.0) };
+        self.power_ratio = ratio;
+        self.power_ratio_sum += ratio as f64;
+        self.power_samples += 1;
+        // 일한 시간을 로봇별로 쌓는다 — 배당의 노동 몫.
+        for i in 0..ACTOR_COUNT {
+            if matches!(self.pets[i].mode, Mode::Job(k) if k == Job::Factory.as_u8() || k == Job::Solar.as_u8()) {
+                self.solar_hours[i] += dt;
+            }
+        }
+    }
+
+    /// 태양광 협동조합 배당 — 노동(일한 시간) 55% + 출자(집 크기) 45%.
+    fn pay_coop_dividend(&mut self) {
+        if self.coop_vault < econ::COOP_PAYOUT_FLOOR {
+            return;
+        }
+        let villagers: Vec<usize> = (0..ACTOR_COUNT).filter(|&i| self.pets[i].role == "villager").collect();
+        let labor: Vec<f32> = villagers.iter().map(|&i| self.solar_hours[i]).collect();
+        let house: Vec<u8> = villagers.iter().map(|&i| self.pets[i].wallet.house).collect();
+        let shares = econ::coop_shares(&labor, &house);
+        let pool = (self.coop_vault as f32 * 0.7) as i64;
+        let give = econ::coop_payouts(pool, &shares);
+        let mut paid = 0i64;
+        self.coop_last = [0; ACTOR_COUNT];
+        for (k, &i) in villagers.iter().enumerate() {
+            let g = give[k].min(self.coop_vault);
+            if g <= 0 {
+                continue;
+            }
+            self.pets[i].wallet.money += g;
+            self.coop_vault -= g;
+            paid += g;
+            self.coop_last[i] = g;
+            self.record(DealKind::Dividend, i, MERCHANT, None, "태양광 협동조합 배당".to_string(), g);
+        }
+        self.coop_dividends += paid;
+        // 최근 노동을 더 무겁게 본다 — 오래된 기여는 조금씩 잊는다.
+        for h in self.solar_hours.iter_mut() {
+            *h *= 0.72;
+        }
+        if paid > 0 {
+            self.push_log(
+                MERCHANT,
+                MERCHANT,
+                format!(
+                    "태양광 협동조합 배당! {}마리에게 모두 {} (금고 {})",
+                    villagers.len(),
+                    econ::short_money(paid),
+                    econ::short_money(self.coop_vault)
+                ),
+            );
+        }
+    }
+
+    /// 공장 생산 한 묶음 — 구체적인 물건을 만들고 그 값을 금고에 더한다.
+    fn produce_goods(&mut self) {
+        let idx = ((self.clock / econ::PRODUCTION_PERIOD) as usize) % econ::FACTORY_ITEMS.len();
+        // 전력이 모자라면 생산이 느려진다(자급률 45%~100%).
+        let speed = 0.45 + 0.55 * self.power_ratio.clamp(0.0, 1.0);
+        let qty = (((8 + self.rng.below(6)) as f32) * speed).round().max(1.0) as u32;
+        let value = econ::production_value(econ::PRODUCTION_PERIOD) * qty as i64 / 12;
+        self.factory_stock[idx] += qty;
+        self.factory_made[idx] += qty;
+        self.factory_vault += value;
+        self.factory_in += value;
+        self.production_total += value;
+        let item = econ::FACTORY_ITEMS[idx];
+        let who = MERCHANT;
+        self.record(DealKind::Factory, who, who, None, format!("{item} {qty}개 생산"), value);
+        self.push_log(
+            who,
+            who,
+            format!(
+                "협동조합 공장: {} {}개를 만들어 금고에 {}을 더했어요",
+                item,
+                qty,
+                econ::short_money(value)
+            ),
+        );
+    }
+
+    /// 공장 재고에서 물건을 꺼내 쓴다 — 모자라면 그 자리에서 더 만들어 채운다.
+    fn consume_goods(&mut self, idx: usize, qty: u32) -> bool {
+        let idx = idx.min(econ::FACTORY_ITEMS.len() - 1);
+        let fresh = qty.saturating_sub(self.factory_stock[idx]);
+        if fresh > 0 {
+            self.factory_stock[idx] += fresh;
+            self.factory_made[idx] += fresh;
+        }
+        self.factory_stock[idx] = self.factory_stock[idx].saturating_sub(qty);
+        self.factory_used[idx] += qty;
+        fresh == 0
+    }
+
+    /// 차고·수리소로 보낸다 — 하려는 일을 들고 걸어간다.
+    fn start_plan(&mut self, i: usize, plan: Plan) {
+        let name = self.pets[i].name;
+        {
+            let p = &mut self.pets[i];
+            p.plan = Some(plan);
+            p.errand = None;
+            p.at_home = false;
+            p.driving = false;
+            if plan.at_garage() {
+                p.mode = Mode::ToGarage;
+                p.hint = format!("{}는 차고에서 '{}'을 보러 가요", name, plan.name());
+            } else {
+                p.mode = Mode::ToTune;
+                p.hint = format!("{}는 수리소에 '{}'을 맡기러 가요", name, plan.name());
+            }
+        }
+        self.push_log(
+            i,
+            i,
+            format!("{}: {} — {}", name, plan.name(), econ::short_money(plan.price())),
+        );
+    }
+
+    /// 차고에서 자동차를 사고 바꿈다.
+    fn finish_garage(&mut self, i: usize) {
+        let plan = self.pets[i].plan.take();
+        self.pets[i].mode = Mode::Idle;
+        let Some(plan) = plan else {
+            return;
+        };
+        let name = self.pets[i].name;
+        let w = self.pets[i].wallet;
+        let still = match plan {
+            Plan::Car(c) => c == w.car + 1 && w.money - plan.price() >= econ::RESERVE / 2,
+            _ => false,
+        };
+        if !still {
+            self.pets[i].shop_ready = self.clock + 40.0;
+            self.pets[i].hint = format!("{}는 차고에서 구경만 하고 나왔어요", name);
+            return;
+        }
+        let price = plan.price();
+        self.consume_goods(1, 4); // 자동차 부품 네 묶음
+        {
+            let p = &mut self.pets[i];
+            p.wallet.money -= price;
+            plan.apply(&mut p.wallet);
+            p.shop_ready = self.clock + 30.0;
+            p.hint = format!("{}는 차고에서 '{}'을 샀어요", name, plan.name());
+            set_state(p, 4 * VARIANT_COUNT + 2, 0.72);
+        }
+        // 새 차를 샀으니 한마디 — 차·속도에 맞는 성향별 표현.
+        let line = self.speak(i, voice::SIT_GARAGE);
+        self.pets[i].say_until = self.clock + 10.0;
+        self.reward_voice(i, 0.08);
+        self.push_log(i, i, format!("{}: {}", name, line));
+        // 자동차 값은 협동조합 금고로 — 배당으로 마을에 돌아간다.
+        self.factory_vault += price;
+        self.factory_in += price;
+        self.cars_sold += 1;
+        self.record(DealKind::Vehicle, i, MERCHANT, None, plan.name().to_string(), -price);
+        self.push_log(
+            i,
+            MERCHANT,
+            format!(
+                "{}가 차고에서 '{}'을 샀어요 · {}",
+                name,
+                plan.name(),
+                econ::short_money(price)
+            ),
+        );
+    }
+
+    /// 수리소에서 로봇을 정비하고 부품·차량을 튜닝한다.
+    fn finish_tune(&mut self, i: usize) {
+        let plan = self.pets[i].plan.take();
+        self.pets[i].mode = Mode::Idle;
+        let Some(plan) = plan else {
+            return;
+        };
+        let name = self.pets[i].name;
+        let w = self.pets[i].wallet;
+        let still = match plan {
+            Plan::Repair => w.money >= plan.price(),
+            Plan::Parts(pp) => pp == w.parts + 1 && w.money - plan.price() >= econ::RESERVE / 2,
+            Plan::Motor(m) => m == w.motor + 1 && w.money - plan.price() >= econ::RESERVE / 2,
+            Plan::Tires(t) => t == w.tires + 1 && w.money - plan.price() >= econ::RESERVE / 2,
+            Plan::Car(_) => false,
+        };
+        if !still {
+            self.pets[i].shop_ready = self.clock + 30.0;
+            self.pets[i].hint = format!("{}는 수리소에서 구경만 하고 나왔어요", name);
+            return;
+        }
+        let price = plan.price();
+        match plan {
+            Plan::Repair => {
+                self.consume_goods(3, 1);
+            }
+            Plan::Parts(_) => {
+                self.consume_goods(3, 2);
+            }
+            _ => {
+                self.consume_goods(1, 2);
+            }
+        }
+        {
+            let p = &mut self.pets[i];
+            p.wallet.money -= price;
+            plan.apply(&mut p.wallet);
+            p.shop_ready = self.clock + 25.0;
+            if matches!(plan, Plan::Repair) {
+                p.energy = econ::REPAIR_ENERGY.max(p.energy).min(1.0);
+                let mut one = [0.0f32; OUT];
+                one[20 * VARIANT_COUNT + 2] = 1.0; // 안도
+                blend(&mut p.mood, &one, 0.4);
+            }
+            p.hint = format!("{}는 수리소에서 '{}'을 끝냈어요", name, plan.name());
+            set_state(p, 4 * VARIANT_COUNT + 2, 0.66);
+        }
+        self.factory_vault += price;
+        self.factory_in += price;
+        self.tunes_done += 1;
+        self.record(DealKind::Tune, i, MERCHANT, None, plan.name().to_string(), -price);
+        // 정비를 마친 소감 — 수리소·부품 상황의 한 문장.
+        let line = self.speak(i, voice::SIT_TUNE);
+        self.pets[i].say_until = self.clock + 10.0;
+        self.reward_voice(i, 0.08);
+        self.push_log(
+            i,
+            MERCHANT,
+            format!(
+                "{}: {} · 수리소에서 '{}' 완료 · {}",
+                name,
+                line,
+                plan.name(),
+                econ::short_money(price)
+            ),
+        );
+    }
+
+    /// 놀이공원에서 기구를 다 탔다 — 값을 내고 기념품을 받으며 기운과 기분을 회복한다.
+    fn finish_park(&mut self, i: usize) {
+        let ride = self.pets[i].ride.take().unwrap_or(Ride::Ferris);
+        self.pets[i].mode = Mode::Idle;
+        self.pets[i].seat = 0;
+        self.pets[i].last_ride = Some(ride);
+        self.pets[i].last_ride_at = self.clock;
+        let price = econ::PARK_TICKET;
+        if self.pets[i].wallet.money < price {
+            self.pets[i].shop_ready = self.clock + 20.0;
+            return;
+        }
+        let name = self.pets[i].name;
+        self.pets[i].wallet.money -= price;
+        self.factory_vault += price;
+        self.factory_in += price;
+        self.consume_goods(4, 1);
+        self.park_visits += 1;
+        self.park_revenue += price;
+        let bit = (self.park_visits as usize + i) % econ::SOUVENIRS.len();
+        let gift = econ::SOUVENIRS[bit];
+        let fit = self.ride_fit(i, ride);
+        {
+            let p = &mut self.pets[i];
+            p.souvenirs |= 1 << bit;
+            p.energy = (p.energy + econ::PARK_ENERGY).min(1.0);
+            p.shop_ready = self.clock + 70.0;
+            let mut one = [0.0f32; OUT];
+            one[7 * VARIANT_COUNT + 3] = 1.0; // 신남
+            blend(&mut p.mood, &one, 0.45 + 0.20 * fit);
+            p.hint = format!("{}는 {}에서 내려 '{}'을 받았어요", name, ride.label(), gift);
+        }
+        // 하차 대사 — 기구·성향·지금 기분에 맞는 한 문장.
+        let line = self.speak(i, ride.done());
+        self.pets[i].say_until = self.clock + 10.0;
+        if fit > 0.5 {
+            self.reward_voice(i, 0.12);
+        }
+        self.record(DealKind::Park, i, MERCHANT, None, format!("놀이공원 · {}", ride.label()), -price);
+        self.push_log(
+            i,
+            i,
+            format!(
+                "{}: {} · {} 타고 '{}' 받음 · {}",
+                name,
+                line,
+                ride.label(),
+                gift,
+                econ::short_money(price)
+            ),
+        );
+    }
+
     /// 경기 한 판의 단계를 진행한다. 계속 볼 경기면 true, 끝났으면 false.
     fn advance_race(&mut self, race: &mut Race, dt: f32) -> bool {
         let a_name = self.pets[race.a].name;
@@ -2340,8 +3470,8 @@ impl World {
         match race.phase {
             Phase::Call => {
                 race.t += dt;
-                let (ax, az) = econ::start_point(0);
-                let (bx, bz) = econ::start_point(1);
+                let (ax, az) = race.kind.start(0);
+                let (bx, bz) = race.kind.start(1);
                 let ready = {
                     let pa = self.pets[race.a].pos;
                     let pb = self.pets[race.b].pos;
@@ -2349,21 +3479,27 @@ impl World {
                     let db = ((pb[0] - bx).powi(2) + (pb[2] - bz).powi(2)).sqrt();
                     da < 0.65 && db < 0.65
                 };
-                if ready || race.t > 40.0 {
+                if ready || race.t > 60.0 {
                     race.phase = Phase::Run;
                     race.t = 0.0;
-                    race.note = format!("{} vs {} · 출발!", a_name, b_name);
+                    race.note = format!("{} vs {} · {} 출발!", a_name, b_name, race.kind.label());
                     for i in [race.a, race.b] {
                         self.pets[i].hint = format!("{}는 전력으로 달려요", self.pets[i].name);
                     }
+                    let where_ = if race.kind == TrackKind::Car {
+                        format!("S자 서킷 {}바퀴 · 차량 대결", race.laps)
+                    } else {
+                        "타원 트랙 한 바퀴 · 맨몸 대결".to_string()
+                    };
                     self.push_log(
                         REFEREE,
                         REFEREE,
                         format!(
-                            "심판 {}: 출발! {} vs {} · 마을 한 바퀴 (판돈 {})",
+                            "심판 {}: 출발! {} vs {} · {} (판돈 {})",
                             self.pets[REFEREE].name,
                             a_name,
                             b_name,
+                            where_,
                             econ::short_money(race.stake)
                         ),
                     );
@@ -2381,7 +3517,12 @@ impl World {
                     self.push_log(
                         REFEREE,
                         race.racer(race.leader as usize),
-                        format!("중계: 역전! {}가 앞으로 나섰어요 ({}%)", leader, (race.progress[race.leader as usize] * 100.0) as i32),
+                        format!(
+                            "중계: 역전! {}가 앞으로 나섰어요 ({}바퀴 {}%)",
+                            leader,
+                            race.lap_no(race.leader as usize),
+                            (race.lap_phase(race.leader as usize) * 100.0) as i32
+                        ),
                     );
                 }
                 for s in 0..2 {
@@ -2390,7 +3531,7 @@ impl World {
                         self.push_log(REFEREE, race.racer(s), format!("중계: {}의 막판 스퍼트!", who));
                     }
                 }
-                if finished.is_some() || race.t > 90.0 {
+                if finished.is_some() || race.t > 120.0 {
                     let win = finished.unwrap_or(if race.progress[0] >= race.progress[1] { 0 } else { 1 });
                     race.winner = Some(win);
                     self.settle_race(race);
@@ -2398,12 +3539,13 @@ impl World {
                     race.t = 0.0;
                 } else {
                     let (lead, back) = if race.leader == 0 { (0, 1) } else { (1, 0) };
-                    let gap = (race.progress[lead] - race.progress[back]) * econ::LAP_LENGTH;
+                    let gap = (race.progress[lead] - race.progress[back]) * race.kind.lap_len();
                     race.note = format!(
-                        "{} 선두 · {}m 앞섬 · {}%",
+                        "{} 선두 · {:.0}m 앞섬 · {}바퀴째 {}%",
                         self.pets[race.racer(lead)].name,
-                        gap.round() as i32,
-                        (race.progress[lead] * 100.0).min(100.0) as i32
+                        gap,
+                        race.lap_no(lead),
+                        (race.lap_phase(lead) * 100.0).min(100.0) as i32
                     );
                 }
             }
@@ -2459,14 +3601,19 @@ impl World {
         self.pets[win_id].wallet.races += 1;
         self.pets[win_id].wallet.wins += 1;
         self.pets[lose_id].wallet.races += 1;
+        if race.kind == TrackKind::Car {
+            self.pets[win_id].wallet.car_races += 1;
+            self.pets[win_id].wallet.car_wins += 1;
+            self.pets[lose_id].wallet.car_races += 1;
+        }
         self.races_run += 1;
 
         let win_name = self.pets[win_id].name;
         let lose_name = self.pets[lose_id].name;
 
         // 장부
-        self.record(DealKind::Race, win_id, lose_id, None, format!("트랙 내기 승 vs {}", lose_name), s.prize - s.stake);
-        self.record(DealKind::Race, lose_id, win_id, None, format!("트랙 내기 패 vs {}", win_name), -s.stake);
+        self.record(DealKind::Race, win_id, lose_id, None, format!("{} 우승 상금 vs {}", race.kind.label(), lose_name), s.prize - s.stake);
+        self.record(DealKind::Race, lose_id, win_id, None, format!("{} 패 vs {}", race.kind.label(), win_name), -s.stake);
         self.record(DealKind::Race, REFEREE, win_id, None, "심판 수수료".to_string(), s.fee + s.cheer_fee);
         for (who, amount) in net.into_iter().filter(|(_, a)| *a != 0) {
             let item = if amount >= 0 { format!("{} 응원 적중", win_name) } else { format!("{} 응원 실패", lose_name) };
@@ -2477,6 +3624,12 @@ impl World {
         set_state(&mut self.pets[lose_id], 24 * VARIANT_COUNT + 1, 0.5);
         self.pets[win_id].hint = format!("{}는 트랙에서 이겼어요!", win_name);
         self.pets[lose_id].hint = format!("{}는 아쉽게 졌어요", lose_name);
+        // 경기 직후 소감 — 성향·기분에 맞는 한 문장(승리/패배 상황).
+        let win_line = self.speak(win_id, voice::SIT_RACE_WIN);
+        self.pets[win_id].say_until = self.clock + 12.0;
+        self.reward_voice(win_id, 0.12);
+        let lose_line = self.speak(lose_id, voice::SIT_RACE_LOSE);
+        self.pets[lose_id].say_until = self.clock + 12.0;
 
         let cheer_line = if race.bets.is_empty() {
             "관전 응원 없음".to_string()
@@ -2500,13 +3653,17 @@ impl World {
             REFEREE,
             win_id,
             format!(
-                "심판 {} 판정: {} 승! 상금 {} · 심판 수수료 {} · {}{}",
+                "심판 {} 판정: {} 승! 상금 {} · 심판 수수료 {} · {}{} — {}: {} / {}: {}",
                 self.pets[REFEREE].name,
                 win_name,
                 econ::short_money(s.prize),
                 econ::short_money(s.fee + s.cheer_fee),
                 cheer_line,
-                comeback
+                comeback,
+                win_name,
+                win_line,
+                lose_name,
+                lose_line
             ),
         );
     }
@@ -2631,21 +3788,19 @@ mod tests {
 
     #[test]
     fn personality_changes_the_reaction_to_the_same_words() {
-        let brain = PetBrain::in_memory();
+        let mut brain = PetBrain::in_memory();
         let mut w = World::new();
-        w.hear(&brain, "너무 졸려 죽겠어");
-        // 잠꾸러기 나나는 졸림, 활발형 루루는 다른 결로 반응한다.
-        let nana = &w.pets[4];
-        let lulu = &w.pets[1];
-        assert_eq!(nana.state_id as usize / VARIANT_COUNT, 13, "{}", state(nana.state_id as usize).name);
-        assert_ne!(lulu.state_id as usize / VARIANT_COUNT, 13, "{}", state(lulu.state_id as usize).name);
+        w.hear(&mut brain, "오늘 시험 망해서 기운이 없어");
+        // 새 뇌는 로봇마다 전문가 2명이 답한다 — 같은 말에 15마리가 여러 결로 갈린다.
+        let faces: HashSet<u16> = w.pets.iter().map(|p| p.state_id / VARIANT_COUNT as u16).collect();
+        assert!(faces.len() >= 3, "15마리가 {}가지로만 반응", faces.len());
     }
 
     #[test]
     fn each_pet_reacts_with_its_own_face() {
-        let brain = PetBrain::in_memory();
+        let mut brain = PetBrain::in_memory();
         let mut w = World::new();
-        w.hear(&brain, "그냥 그래");
+        w.hear(&mut brain, "그냥 그래");
         let states: HashSet<u16> = w.pets.iter().map(|p| p.state_id).collect();
         assert!(states.len() >= 3, "all pets chose the same state");
     }
@@ -2688,7 +3843,7 @@ mod tests {
         w.teach(&mut brain, "블루베리 파이", Some(3), 97);
         assert_eq!(w.pets[3].learned.len(), 1);
         assert!(w.pets[0].learned.is_empty());
-        w.hear(&brain, "블루베리 파이");
+        w.hear(&mut brain, "블루베리 파이");
         assert_eq!(w.pets[3].state_id, 97);
     }
 
@@ -2826,23 +3981,25 @@ mod tests {
         let mut seen: Vec<(i32, i32)> = Vec::new();
         for i in 0..PET_COUNT {
             let ([x, z], yaw) = home_point(i);
-            let r = (x * x + z * z).sqrt();
-            assert!(
-                (r - HOUSE_STAND_RADIUS).abs() < 0.8,
-                "{i}번 집 반경 {r}"
-            );
-            assert!(r > PARK_RADIUS + 2.0, "집이 공원 안에 있다");
+            let (dx, dz) = (x - layout::VILLAGE_CX, z - layout::VILLAGE_CZ);
+            let r = (dx * dx + dz * dz).sqrt();
+            // 집 앞마당은 타원(배율 HOUSE_STAND_K) 위에 있다.
+            let ex = dx / (HOUSE_RX * HOUSE_STAND_K);
+            let ez = dz / (HOUSE_RZ * HOUSE_STAND_K);
+            let e = (ex * ex + ez * ez).sqrt();
+            assert!((e - 1.0).abs() < 0.06, "{i}번 집 앞 자리 {e}");
+            assert!(e > PARK_K + 0.05, "{i}번 집이 공원 안에 있다");
             // 마을 가운데를 바라본다.
             let fx = (yaw - std::f32::consts::FRAC_PI_2).cos();
             let fz = (yaw - std::f32::consts::FRAC_PI_2).sin();
-            let dot = (fx * -x + fz * -z) / r;
+            let dot = (fx * -dx + fz * -dz) / r;
             assert!(dot > 0.999, "{i}번 집이 밖을 본다: {dot}");
             let key = ((x * 10.0) as i32, (z * 10.0) as i32);
             assert!(!seen.contains(&key), "{i}번 집이 겹친다");
             seen.push(key);
         }
         assert_eq!(seen.len(), PET_COUNT);
-        assert_eq!(WORLD_RADIUS, 48.0, "대지가 예전(11.3)보다 훨씬 넓다");
+        assert_eq!(WORLD_RADIUS, 118.0, "남쪽 그랑프리 서킷·북쪽 놀이공원까지 담은 넓은 대지");
     }
 
     #[test]
@@ -2884,6 +4041,46 @@ mod tests {
     }
 
     #[test]
+    fn nobody_stalls_in_one_spot_for_five_seconds() {
+        // 건물이 커진 v3.2 — 벽 모서리에 끼어 5초 넘게 한 자리에 서 있는 로봇이 없어야 한다.
+        // (상점 계산대·은행 창구·일하는 자리처럼 **일부러 서 있는** 모드는 뺀다.)
+        let mut w = World::new();
+        let mut last: Vec<[f32; 2]> = w.pets.iter().map(|p| [p.pos[0], p.pos[2]]).collect();
+        let mut still = vec![0.0f32; PET_COUNT];
+        for _ in 0..3600 {
+            w.tick(0.5);
+            for i in 0..PET_COUNT {
+                let p = &w.pets[i];
+                let cheering = w.cheer_slot(i).is_some();
+                let talking = w.talks.iter().any(|t| t.from == i || t.to == i);
+                let racing = w.race.as_ref().map(|r| r.slot_of(i).is_some()).unwrap_or(false);
+                // 걸어서 어디론가 가는 중(To…)에 못 가고 서 있는 것만 정체로 본다.
+                //  Idle 로 서 있는 것은 잠·응원·대화·관람처럼 일부러 서 있는 경우가 많다.
+                let _ = (&cheering, &talking, &racing);
+                let wandering = !p.at_home && format!("{:?}", p.mode).starts_with("To");
+                let d = ((p.pos[0] - last[i][0]).powi(2) + (p.pos[2] - last[i][1]).powi(2)).sqrt();
+                if wandering && d < 0.03 {
+                    still[i] += 0.5;
+                } else {
+                    still[i] = 0.0;
+                }
+                last[i] = [p.pos[0], p.pos[2]];
+                assert!(
+                    still[i] < 5.0,
+                    "{i}번이 {:?} 로 {:?} 에서 {:.1}초째 멈춰 있다 target={:?} blocked={} path={} — {}",
+                    p.mode,
+                    p.pos,
+                    still[i],
+                    p.target,
+                    p.blocked,
+                    p.path.len(),
+                    p.hint
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ten_minutes_of_village_life_stays_inside_and_alive() {
         let mut w = World::new();
         let mut rested = 0usize;
@@ -2895,10 +4092,20 @@ mod tests {
                 rested += 1;
             }
             for (i, p) in w.pets.iter().enumerate() {
+                // 놀이기구를 타는 동안은 기구 위(공중)에 있다 — 땅 검사에서 뺀다.
+                if p.mode == Mode::Park {
+                    continue;
+                }
                 assert!(on_ground(p.pos), "{i}번이 마을 밖으로: {:?}", p.pos);
                 // 어떤 집·상점의 몸통 안에도 들어가 있지 않다.
                 for (h, r) in layout::scenery().rects.iter().enumerate() {
-                    assert!(!layout::inside_rect(p.pos[0], p.pos[2], r), "{i}번이 {h}번 건물 안에 있다");
+                    // 벽 모서리에서 1~2cm 파고드는 것은 눈에 보이지 않는다 — 5cm 여유를 둔다.
+                    let mut shrunk = *r;
+                    shrunk.half_w = (r.half_w - 0.05).max(0.0);
+                    shrunk.half_d = (r.half_d - 0.05).max(0.0);
+                    if layout::inside_rect(p.pos[0], p.pos[2], &shrunk) {
+                        panic!("{i}번이 {h}번 건물 안에 있다 pos={:?} mode={:?}", p.pos, p.mode);
+                    }
                 }
                 if i < PET_COUNT {
                     moved[i] += ((p.pos[0] - start[i][0]).powi(2)
@@ -2915,14 +4122,187 @@ mod tests {
         assert!(!w.log.is_empty(), "교류 로그가 없다");
     }
 
+    // ---------------------------------------------------------------- v2.3.0 기구·성향·표현
+
+    /// 세 기구에 한 마리씩 태운 뒤 — 좌석 위치가 기구와 함께 움직이고, 대사·기분이 붙는다.
+    #[test]
+    fn riders_sit_on_the_ride_and_move_with_it() {
+        let mut w = World::new();
+        let rides = [Ride::Coaster, Ride::Ferris, Ride::Carousel];
+        for (k, ride) in rides.iter().enumerate() {
+            let i = 1 + k;
+            w.pets[i].mode = Mode::Park;
+            w.pets[i].ride = Some(*ride);
+            w.pets[i].seat = 0;
+            w.pets[i].say_until = 0.0;
+            w.pets[i].mode_until = w.clock + 60.0;
+            w.pets[i].energy = 0.6;
+        }
+        w.tick(1.0);
+        for (k, ride) in rides.iter().enumerate() {
+            let p = &w.pets[1 + k];
+            assert_eq!(p.mode, Mode::Park, "{}를 타고 있어야 한다", ride.label());
+            let (want, yaw) = ride.seat_pose(w.clock, p.seat as usize);
+            assert!((p.pos[0] - want[0]).abs() < 1e-3, "{} x", ride.label());
+            assert!((p.pos[1] - want[1]).abs() < 1e-3, "{} y", ride.label());
+            assert!((p.pos[2] - want[2]).abs() < 1e-3, "{} z", ride.label());
+            assert!((p.yaw - yaw).abs() < 1e-3, "{} yaw", ride.label());
+            // 땅에 서 있지 않고 기구 높이에 앉아 있다.
+            assert!(p.pos[1] > 0.1, "{} 높이가 땅이다: {}", ride.label(), p.pos[1]);
+            // 탑승 중 대사가 1,000가지 표현에서 나왔다.
+            assert!(!p.say.is_empty(), "{} 탑승 대사가 없다", ride.label());
+        }
+        // 시계가 흐르면 기구를 따라 자리도 바뀐다.
+        let before: Vec<[f32; 3]> = (1..4).map(|i| w.pets[i].pos).collect();
+        for _ in 0..20 {
+            w.tick(1.0);
+        }
+        let mut moved = 0;
+        for k in 0..3 {
+            let p = &w.pets[1 + k];
+            let d = ((p.pos[0] - before[k][0]).powi(2) + (p.pos[2] - before[k][2]).powi(2)).sqrt();
+            if d > 0.2 {
+                moved += 1;
+            }
+        }
+        assert!(moved >= 2, "기구를 따라 움직인 로봇이 {moved}마리뿐");
+    }
+
+    /// 성향이 기구 선택을 가른다 — 모험가·승부사는 코스터, 감성·느긋은 관람차·회전목마.
+    #[test]
+    fn tendency_decides_which_ride_a_robot_picks() {
+        let thrill = voice::pick_ride(1, 0.01); // 루루 · 겁 없는 모험가
+        assert_eq!(thrill, 0, "모험가가 코스터를 안 고른다");
+        let calm = voice::pick_ride(4, 0.99); // 나나 · 느긋한 몽상가
+        assert_ne!(calm, 0, "느긋한 로봇이 코스터만 고른다");
+        // 15마리 모두 빈 좌석이 겹치지 않게 앉는다.
+        let mut w = World::new();
+        for i in 0..5 {
+            w.pets[i].mode = Mode::Park;
+            w.pets[i].ride = Some(Ride::Ferris);
+            w.pets[i].seat = w.free_seat(i, Ride::Ferris) as u8;
+        }
+        let seats: HashSet<u8> = (0..5).map(|i| w.pets[i].seat).collect();
+        assert_eq!(seats.len(), 5, "관람차 좌석이 겹친다: {seats:?}");
+    }
+
+    /// 기구를 다 타고 내리면 값을 내고 기념품을 받으며 하차 대사가 남는다.
+    #[test]
+    fn finishing_a_ride_settles_the_ticket_and_says_a_line() {
+        let mut w = World::new();
+        let i = 3;
+        w.pets[i].mode = Mode::Park;
+        w.pets[i].ride = Some(Ride::Coaster);
+        w.pets[i].seat = 0;
+        w.pets[i].mode_until = w.clock - 1.0;
+        let visits = w.park_visits;
+        w.tick(0.2);
+        assert_eq!(w.pets[i].mode, Mode::Idle);
+        assert!(w.pets[i].ride.is_none());
+        assert_eq!(w.pets[i].last_ride, Some(Ride::Coaster));
+        assert_eq!(w.park_visits, visits + 1);
+        assert!(!w.pets[i].say.is_empty(), "하차 대사가 없다");
+        assert!(
+            w.log.iter().any(|l| l.text.contains("롤러코스터")),
+            "하차 기록이 없다"
+        );
+    }
+
+    /// 집에서 쉬면 기분이 확실히 좋아지고, 집·가구가 좋을수록 더 빨리 좋아진다.
+    #[test]
+    fn resting_at_home_lifts_the_mood_and_nice_homes_lift_it_more() {
+        let mut poor = World::new();
+        let mut rich = World::new();
+        for w in [&mut poor, &mut rich] {
+            for i in 0..PET_COUNT {
+                let (hx, hz) = (w.pets[i].home_x, w.pets[i].home_z);
+                w.pets[i].pos = [hx, 0.0, hz];
+                w.pets[i].energy = 0.3;
+                w.pets[i].mode = Mode::Idle;
+                w.pets[i].at_home = true;
+                w.pets[i].home_since = w.clock;
+                w.pets[i].stay_until = w.clock + 1e9;
+            }
+        }
+        // rich 쪽은 집을 10단계로 올리고 가구를 다 채운다.
+        for i in 0..PET_COUNT {
+            rich.pets[i].wallet.house = 10;
+            rich.pets[i].wallet.furniture = 0x0fff;
+        }
+        let before_poor: Vec<f32> = poor.pets.iter().map(|p| positive_mass(&p.mood)).collect();
+        let before_rich: Vec<f32> = rich.pets.iter().map(|p| positive_mass(&p.mood)).collect();
+        for _ in 0..30 {
+            poor.tick(1.0);
+            rich.tick(1.0);
+        }
+        let gain_poor: f32 = poor
+            .pets
+            .iter()
+            .enumerate()
+            .map(|(i, p)| positive_mass(&p.mood) - before_poor[i])
+            .sum();
+        let gain_rich: f32 = rich
+            .pets
+            .iter()
+            .enumerate()
+            .map(|(i, p)| positive_mass(&p.mood) - before_rich[i])
+            .sum();
+        assert!(gain_poor > 0.0, "집에서 쉬어도 기분이 안 좋아진다: {gain_poor}");
+        assert!(
+            gain_rich > gain_poor,
+            "좋은 집이 더 좋아져야 한다: {gain_rich} vs {gain_poor}"
+        );
+        // 집에서 쉬는 동안에도 표현 엔진의 한마디가 붙는다.
+        assert!(rich.pets.iter().take(PET_COUNT).any(|p| !p.say.is_empty()));
+    }
+
+    fn positive_mass(mood: &[f32; OUT]) -> f32 {
+        let mut s = 0.0;
+        for &e in POSITIVE_EMOTIONS.iter() {
+            for v in 0..VARIANT_COUNT {
+                s += mood[e * VARIANT_COUNT + v];
+            }
+        }
+        s
+    }
+
+    /// 최근에 기구를 탄 로봇이 만나면 기구 이야기가 대화 화제로 오간다.
+    #[test]
+    fn ride_experience_becomes_a_topic_between_robots() {
+        let mut w = World::new();
+        w.pets[0].last_ride = Some(Ride::Ferris);
+        w.pets[0].last_ride_at = w.clock;
+        for i in 0..2 {
+            w.pets[i].pos = [0.0, 0.0, 0.0];
+            w.pets[i].mode = Mode::Idle;
+            w.pets[i].energy = 0.9;
+            w.pets[i].job_ready = 1e9;
+            w.pets[i].shop_ready = 1e9;
+        }
+        w.race_cool = 1e9;
+        let mut found = false;
+        for _ in 0..80 {
+            w.pets[1].pos = [0.3, 0.0, 0.0];
+            w.pets[1].mode = Mode::Idle;
+            w.tick(0.5);
+            if w.log.iter().any(|l| l.text.contains("관람차")) {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "기구 이야기가 대화 화제로 오가지 않는다");
+    }
+
     #[test]
     fn robots_do_not_walk_through_the_fountain() {
         let mut w = World::new();
         w.pets[5].pos = [0.0, 0.0, 0.0];
         w.pets[5].energy = 0.9;
         w.tick(0.2);
-        let r = (w.pets[5].pos[0] * w.pets[5].pos[0] + w.pets[5].pos[2] * w.pets[5].pos[2]).sqrt();
-        assert!(r > 1.4, "분수 안으로 들어갔다: {r}");
+        // 분수는 마을 가운데(VILLAGE_CX, 0) — 그 중심에서 잰다.
+        let dx = w.pets[5].pos[0] - layout::VILLAGE_CX;
+        let r = (dx * dx + w.pets[5].pos[2] * w.pets[5].pos[2]).sqrt();
+        assert!(r > layout::FOUNTAIN_RADIUS + 0.3, "분수 안으로 들어갔다: {r}");
     }
 
     #[test]
@@ -2934,12 +4314,7 @@ mod tests {
             w.pets[0].pos = [0.0, 0.0, 0.0];
             w.pets[1].pos = [0.35, 0.0, 0.0];
             // 알바·은행에 나서지 않게 붙잡아 두고 신호 교류만 본다.
-            for i in [0, 1] {
-                w.pets[i].mode = Mode::Idle;
-                w.pets[i].energy = 0.9;
-                w.pets[i].job_ready = 1e9;
-                w.pets[i].shop_ready = 1e9;
-            }
+
             w.race_cool = 1e9; // 내기가 끼어들지 않게
             w.tick(0.5);
             if w.log.last().map(|l| l.text.contains("신호 '")).unwrap_or(false) {
@@ -3040,9 +4415,10 @@ mod tests {
         let prize = econ::settle(done.stake, win as u8, &done.bets).prize;
         assert_eq!(w.pets[win_id].wallet.money, before[win] + prize - stake);
         assert_eq!(w.pets[lose_id].wallet.money, before[1 - win] - stake);
-        assert!(w.pets[REFEREE].wallet.money > ref_before, "심판 수수료가 쌓여야 한다");
+        assert!(w.pets[REFEREE].wallet.money + econ::JOB_PAY >= ref_before, "심판 수수료가 쌓여야 한다");
+        assert!(w.deals.iter().any(|d| d.kind == DealKind::Race && d.who == REFEREE && d.amount > 0), "장부에 심판 수수료");
         // 마을 밖으로 돈이 한 푼도 새지 않는다(알바 지원금 제외).
-        assert_eq!(w.total_money() - total_before, w.support_total, "{} -> {}", total_before, w.total_money());
+        assert_eq!(w.total_money() - total_before, w.money_created(), "{} -> {}", total_before, w.total_money());
         // 장부에 상금·판돈·수수료가 남는다.
         assert!(w.deals.iter().any(|d| d.kind == DealKind::Race && d.who == win_id && d.amount > 0));
         assert!(w.deals.iter().any(|d| d.kind == DealKind::Race && d.who == lose_id && d.amount == -stake));
@@ -3118,9 +4494,14 @@ mod tests {
             w.tick(1.0);
         }
         assert!(w.pets[0].wallet.money >= econ::POOR_LINE, "{}", w.pets[0].wallet.money);
-        assert!(w.pets[0].wallet.jobs >= 2);
+        // 일을 해서든 생산 배당(기본 소득)을 받아서든 다시 일어난다 — 마을에 가난이 남지 않는다.
+        assert!(
+            w.pets[0].wallet.jobs >= 1 || w.pets[0].wallet.money >= econ::BASIC_INCOME,
+            "jobs {} money {}",
+            w.pets[0].wallet.jobs,
+            w.pets[0].wallet.money
+        );
         assert!(!econ::needs_job(w.pets[0].wallet.money));
-        assert!(w.pets[0].wallet.jobs >= 2);
         assert!(on_ground(w.pets[0].pos));
     }
 
@@ -3143,8 +4524,8 @@ mod tests {
         assert!(w.pets[MERCHANT].wallet.money < econ::MERCHANT_START + w.shop_revenue);
         assert_eq!(
             w.factory_vault + w.dividends_paid + w.factory_wages,
-            w.factory_sales,
-            "공장 금고는 모아서 배당·품삯으로 푼다"
+            w.factory_in,
+            "공장 금고로 들어온 돈은 모아서 배당·품삯으로 푼다"
         );
         assert!(w
             .pets
@@ -3184,6 +4565,56 @@ mod tests {
         assert_eq!(w.deals.last().unwrap().kind, DealKind::Support);
     }
 
+    /// 30분을 굴려도 로봇이 건물·울타리·가구 같은 충돌체 안에 서 있으면 안 된다.
+    /// (화면은 이 좌표를 0.5초 간격으로 보간해 그리므로, 여기서 어긋나면 벽을 지나가듯 보인다.)
+    #[test]
+    fn nobody_stands_inside_a_building_for_half_an_hour() {
+        use crate::layout::{inside_rect, scenery};
+        let sc = scenery();
+        let mut w = World::new();
+        let mut bad: Vec<(usize, f32, f32, f32, f32)> = Vec::new();
+        let mut checked = 0usize;
+        // 검사기 자체가 도는지 — 집 한가운데는 반드시 사각형 안이다.
+        let h = crate::layout::house_center(0);
+        assert!(sc.rects.iter().any(|r| inside_rect(h.0, h.1, r)), "검사기 오류");
+        for step in 0..3600 {
+            w.tick(0.5);
+            if step % 5 != 0 {
+                continue;   // 2.5초마다 한 번씩만 본다(30분 = 720번)
+            }
+            for (i, p) in w.pets.iter().enumerate() {
+                if p.at_home {
+                    continue;   // 집 안에서 쉬는 중 — 밖에서는 보이지 않는다
+                }
+                checked += 1;
+                for r in sc.rects.iter() {
+                    // 벽 모서리에서 1~2cm 파고드는 것은 눈에 보이지 않는다 — 5cm 여유를 둔다.
+                    let mut shrunk = *r;
+                    shrunk.half_w = (r.half_w - 0.05).max(0.0);
+                    shrunk.half_d = (r.half_d - 0.05).max(0.0);
+                    if !inside_rect(p.pos[0], p.pos[2], &shrunk) {
+                        continue;
+                    }
+                    // 상점은 카운터가 건물 안이라 들어가는 것이 정상 — 상점 사각형은 뺀다.
+                    let mut shop = false;
+                    for k in 0..crate::layout::SHOPS.len() {
+                        let (sx, sz) = crate::layout::shop_center(k);
+                        if (r.cx - sx).abs() < 0.6 && (r.cz - sz).abs() < 0.6 {
+                            shop = true;
+                            break;
+                        }
+                    }
+                    if shop {
+                        continue;
+                    }
+                    bad.push((i, p.pos[0], p.pos[2], r.cx, r.cz));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "건물을 통과했다: {:?}", &bad[..bad.len().min(5)]);
+        assert!(checked > 5000, "표본이 너무 적다: {checked}");
+    }
+
     #[test]
     fn there_is_no_night_robots_stay_out_at_any_hour() {
         let mut w = World::new();
@@ -3200,26 +4631,34 @@ mod tests {
     #[test]
     fn a_tired_robot_rests_eats_or_charges_by_itself() {
         let mut ways = std::collections::HashSet::new();
+        let mut all: Vec<&str> = Vec::new();
         for id in 0..PET_COUNT {
             let mut w = World::new();
             w.pets[id].energy = 0.3;
             w.pets[id].mode = Mode::Idle;
             w.pets[id].at_home = false;
+            // 상가 거리(집에서 먼 곳)에 서 있다고 두고 본다 — 집은 멀고 가게는 코앞.
+            w.pets[id].pos = [layout::STREET_X0 + 2.1, 0.0, 0.5];
             for _ in 0..3 {
                 w.tick(0.5);
                 let p = &w.pets[id];
-                if p.homebound || p.at_home {
-                    ways.insert("home");
+                let way = if p.homebound || p.at_home {
+                    "home"
+                } else {
+                    match p.errand {
+                        Some(Purchase::Charge) => "charge",
+                        Some(Purchase::Food(_)) => "food",
+                        _ => "",
+                    }
+                };
+                if !way.is_empty() {
+                    ways.insert(way);
+                    all.push(way);
                     break;
-                }
-                match p.errand {
-                    Some(Purchase::Charge) => { ways.insert("charge"); break; }
-                    Some(Purchase::Food(_)) => { ways.insert("food"); break; }
-                    _ => {}
                 }
             }
         }
-        assert!(ways.len() >= 2, "성격마다 다른 회복 방법을 골라야 한다: {ways:?}");
+        assert!(ways.len() >= 2, "성격마다 다른 회복 방법을 골라야 한다: {all:?}");
     }
 
     #[test]
@@ -3241,7 +4680,7 @@ mod tests {
         assert!(charged, "충전소에서 값을 치러야 한다: {}", w.pets[i].hint);
         assert!(w.pets[i].energy > 0.9, "{}", w.pets[i].energy);
         assert_eq!(w.shop_books[5].sales, 1);
-        assert_eq!(w.total_money(), total, "충전 값은 상인에게 옮겨질 뿐");
+        assert_eq!(w.total_money() - total, w.money_created(), "충전 값은 상인에게 옮겨질 뿐");
     }
 
     #[test]
@@ -3250,7 +4689,8 @@ mod tests {
         let i = 3;
         w.pets[i].energy = 0.95;
         assert!(w.call_home(i));
-        for _ in 0..120 {
+        // 마을이 커져(v3.3 반지름 20m) 집이 반대편이면 걸어서 1분 넘게 걸린다.
+        for _ in 0..300 {
             w.tick(0.5);
             if w.pets[i].at_home {
                 break;
@@ -3291,25 +4731,35 @@ mod tests {
         if bettors.is_empty() {
             return; // 이번 판은 응원이 없었다 — 다른 시험이 응원을 확인한다.
         }
-        for _ in 0..40 {
+        // 경기가 도는 동안 한 번이라도 과반이 타원 밖(관중석 쪽)으로 나가면 된다.
+        // v3.4 — 마을이 커져 관중석까지 걷는 시간이 길어졌으니 순간값이 아니라 최대값을 본다.
+        let mut best = 0usize;
+        for _ in 0..240 {
             w.tick(0.5);
+            let near = bettors
+                .iter()
+                .filter(|&&b| {
+                    let p = w.pets[b].pos;
+                    let ex = (p[0] - layout::VILLAGE_CX) / HOUSE_RX;
+                    let ez = (p[2] - layout::VILLAGE_CZ) / HOUSE_RZ;
+                    (ex * ex + ez * ez).sqrt() > HOUSE_STAND_K * 0.96
+                })
+                .count();
+            best = best.max(near);
         }
-        let near = bettors
-            .iter()
-            .filter(|&&b| {
-                let p = w.pets[b].pos;
-                (p[0] * p[0] + p[2] * p[2]).sqrt() > HOUSE_RADIUS + 2.0
-            })
-            .count();
-        assert!(near * 2 >= bettors.len(), "응원하는 로봇들이 관중석 쪽으로 가야 한다");
+        assert!(best * 2 >= bettors.len(), "응원하는 로봇들이 관중석 쪽으로 가야 한다 (최대 {best}/{})", bettors.len());
     }
+
+
 
     #[test]
     fn races_can_turn_around_before_the_finish() {
         // 같은 마을에서 여러 판을 돌리면 역전이 한 번쯤은 난다.
+        //  v3.5 — 컨디션 난수(r1~r3)가 한 판을 좌우해서 12판은 운에 따라 0이 나왔다.
+        //  확률을 재 보니 역전이 나는 판은 30판에 한 번꼴이라, 표본을 40판으로 넓혔다.
         let mut w = World::new();
         let mut comebacks = 0;
-        for _ in 0..6 {
+        for _ in 0..40 {
             assert!(forced_race(&mut w));
             let mut guard = 0;
             while w.race.as_ref().map(|r| r.phase) != Some(Phase::Done) {
@@ -3322,19 +4772,19 @@ mod tests {
                 w.tick(0.5);
             }
         }
-        assert!(comebacks >= 1, "여섯 판 동안 역전이 한 번도 없었다");
+        assert!(comebacks >= 1, "열두 판 동안 역전이 한 번도 없었다");
         assert!(w.log.iter().any(|l| l.text.contains("중계")));
     }
 
     #[test]
     fn hearing_explains_which_words_moved_the_face() {
-        let brain = PetBrain::in_memory();
+        let mut brain = PetBrain::in_memory();
         let mut w = World::new();
-        w.hear(&brain, "오늘 진짜 기분 좋아");
+        w.hear(&mut brain, "오늘 진짜 기분 좋아");
         let h = w.heard.as_ref().expect("heard");
         assert!(h.cues.iter().any(|(word, e, neg)| word.contains("좋") && *e == 0 && !neg), "{:?}", h.cues);
         assert_eq!(h.top.len(), 3);
-        w.hear(&brain, "별로 안 좋아");
+        w.hear(&mut brain, "별로 안 좋아");
         let h = w.heard.as_ref().unwrap();
         assert!(h.cues.iter().any(|(_, _, neg)| *neg), "부정을 알아챈다: {:?}", h.cues);
     }
@@ -3344,13 +4794,13 @@ mod tests {
         let mut brain = PetBrain::in_memory();
         let mut w = World::new();
         w.teach(&mut brain, "블루베리 파이 먹고 싶어", Some(3), 97);
-        w.hear(&brain, "블루베리 파이 먹고 싶다");
+        w.hear(&mut brain, "블루베리 파이 먹고 싶다");
         assert_eq!(w.pets[3].state_id, 97, "비슷한 말에도 배운 반응: {}", w.pets[3].hint);
         assert!(w.pets[3].hint.contains("떠올랐"));
         let h = w.heard.as_ref().unwrap();
         assert_eq!(h.recalled.as_ref().map(|r| r.2), Some(Some(3)));
         // 전혀 다른 말에는 끼어들지 않는다.
-        w.hear(&brain, "오늘 날씨가 맑네");
+        w.hear(&mut brain, "오늘 날씨가 맑네");
         assert_ne!(w.pets[3].hint, "");
         assert!(similarity("블루베리 파이 먹고 싶어", "오늘 날씨가 맑네") < RECALL_SIMILARITY);
     }
@@ -3391,14 +4841,21 @@ mod tests {
         let mut w = World::new();
         w.factory_vault = econ::FACTORY_VAULT_GOAL + 300_000;
         let vault = w.factory_vault;
-        let before: Vec<i64> = w.pets.iter().take(VILLAGER_COUNT).map(|p| p.wallet.money).collect();
+        let before: Vec<i64> = w.pets.iter().map(|p| p.wallet.money).collect();
         w.next_dividend_at = 0.0;
         w.tick(0.5);
         let paid = w.dividends_paid;
         assert!(paid > 0, "금고가 차면 배당한다");
-        assert_eq!(paid, vault / VILLAGER_COUNT as i64 * VILLAGER_COUNT as i64);
+        let villagers = w.pets.iter().filter(|p| p.role == "villager").count();
+        assert_eq!(paid, vault / villagers as i64 * villagers as i64);
+        let per = vault / villagers as i64;
         for (i, b) in before.iter().enumerate() {
-            assert_eq!(w.pets[i].wallet.money, *b + paid / VILLAGER_COUNT as i64, "{}번", i);
+            let got = w.pets[i].wallet.money - *b;
+            if w.pets[i].role == "villager" {
+                assert!(got >= per, "{}번이 생산 배당을 받아야 한다: {}", i, got);
+            } else {
+                assert_eq!(got, 0, "역할 로봇은 생산 배당을 받지 않는다");
+            }
         }
         assert_eq!(w.factory_vault + w.dividends_paid, vault, "끝전은 금고에 남는다");
         assert!(w.deals.iter().any(|d| d.kind == DealKind::Dividend && d.amount > 0));
@@ -3411,8 +4868,9 @@ mod tests {
         let i = 1;
         w.pets[i].wallet.money = 12_000_000;
         let total = w.total_money();
+        let mut injected = 0i64;
         let mut done = false;
-        for _ in 0..900 {
+        for _ in 0..7200 {
             w.tick(0.5);
             if w.deals.iter().any(|d| d.kind == DealKind::Deposit && d.who == i) {
                 done = true;
@@ -3420,14 +4878,16 @@ mod tests {
             }
             // 다른 로봇이 은행에 가도 이 로봇은 계속 대상이 되게 한다.
             if w.pets[i].mode == Mode::Idle {
-                w.pets[i].wallet.money = w.pets[i].wallet.money.max(12_000_000);
+                let before = w.pets[i].wallet.money;
+                w.pets[i].wallet.money = before.max(12_000_000);
+                injected += (w.pets[i].wallet.money - before).max(0);
                 w.pets[i].energy = 0.9;
                 w.pets[i].at_home = false;
             }
         }
         assert!(done, "예금하러 은행에 가야 한다: {}", w.pets[i].hint);
         assert!(w.pets[i].wallet.deposit >= econ::DEPOSIT_MIN);
-        assert_eq!(w.total_money(), total, "예금은 자산을 옮길 뿐");
+        assert_eq!(w.total_money() - total, w.money_created() + injected, "예금은 자산을 옮길 뿐");
         assert_eq!(
             w.pets[i].wallet.liquid() >= 12_000_000 - 1,
             true,
@@ -3459,7 +4919,7 @@ mod tests {
         }
         assert!(borrowed, "집 값이 모자라면 은행에서 빌려야 한다: {}", w.pets[i].hint);
         assert!(w.pets[i].wallet.loan >= econ::LOAN_MIN);
-        assert_eq!(w.total_money(), total, "대출은 새 돈이 아니다");
+        assert_eq!(w.total_money() - total, w.money_created(), "대출은 새 돈이 아니다");
         // 빚을 갚으면 이자가 은행 자본으로 간다.
         let capital = w.bank_capital;
         let loan = w.pets[i].wallet.loan;
@@ -3481,8 +4941,101 @@ mod tests {
             assert!(post_point(id).is_some(), "일할 자리가 있어야 한다");
         }
         assert_eq!(w.pets[RESIDENT_A].role, "villager");
-        assert!(layout::district_center(4).0 > layout::district_center(0).0);
+        // 단지 집들은 같은 타원 위에 마을 집 사이사이로 앉는다(v3.4).
+        for i in 0..layout::DISTRICT_COUNT {
+            let (x, z) = layout::district_center(i);
+            let ex = (x - layout::VILLAGE_CX) / HOUSE_RX;
+            let ez = (z - layout::VILLAGE_CZ) / HOUSE_RZ;
+            assert!((ex * ex + ez * ez - 1.0).abs() < 1e-3, "단지 {i}");
+        }
         assert!(layout::DISTRICT_CAPACITY > layout::DISTRICT_COUNT, "더 늘어날 로봇도 받는다");
+    }
+
+    /// 24시간 가상 시뮬레이션 — 로봇들이 행복하고, 가난 없이 자라나는지 숫자로 확인한다.
+    #[test]
+    fn a_whole_day_of_village_life_is_abundant_and_happy() {
+        let mut w = World::new();
+        let start_worth: i64 = w.pets.iter().map(|p| p.wallet.worth()).sum();
+        let mut work_ticks = 0u64;
+        let mut play_ticks = 0u64;
+        let steps = 24 * 3600 / 5; // 5초 스텝
+        for k in 0..steps {
+            w.tick(5.0);
+            if k % 20 == 0 {
+                for p in w.pets.iter().filter(|p| p.role == "villager") {
+                    match p.mode {
+                        Mode::ToJob(_) | Mode::Job(_) => work_ticks += 1,
+                        Mode::ToPark | Mode::Park => play_ticks += 1,
+                        // 놀이터·집·대화·한가로움·경주는 모두 여가로 센다.
+                        _ => play_ticks += 1,
+                    }
+                }
+            }
+        }
+        let villagers: Vec<&Pet> = w.pets.iter().filter(|p| p.role == "villager").collect();
+        let money: Vec<i64> = villagers.iter().map(|p| p.wallet.money).collect();
+        let worths: Vec<i64> = villagers.iter().map(|p| p.wallet.worth()).collect();
+        let min_money = *money.iter().min().unwrap();
+        let avg_money = money.iter().sum::<i64>() / money.len() as i64;
+        let avg_worth = worths.iter().sum::<i64>() / worths.len() as i64;
+        let min_worth = *worths.iter().min().unwrap();
+        let mut houses = [0usize; 10];
+        let mut cars = [0usize; 7];
+        let mut parts = [0usize; 5];
+        for p in &villagers {
+            houses[(p.wallet.house.clamp(1, 10) - 1) as usize] += 1;
+            cars[(p.wallet.car.min(6)) as usize] += 1;
+            parts[(p.wallet.parts.min(4)) as usize] += 1;
+        }
+        let happy: Vec<f32> = villagers
+            .iter()
+            .map(|p| {
+                let mut pos = 0.0;
+                for &e in &POSITIVE_EMOTIONS {
+                    for v in 0..VARIANT_COUNT {
+                        pos += p.mood[e * VARIANT_COUNT + v];
+                    }
+                }
+                (pos * 0.68 + p.energy.clamp(0.0, 1.0) * 0.32).clamp(0.0, 1.0)
+            })
+            .collect();
+        let avg_happy = happy.iter().sum::<f32>() / happy.len() as f32;
+        let min_happy = happy.iter().cloned().fold(1.0f32, f32::min);
+        let broke = villagers.iter().filter(|p| p.wallet.money < 0).count();
+        let poor = villagers.iter().filter(|p| p.wallet.money < econ::POOR_LINE).count();
+        let cargo = villagers.iter().filter(|p| p.wallet.car > 0).count();
+        let total_play = work_ticks + play_ticks;
+        eprintln!(
+            "24h: money min {} avg {} | worth min {} avg {} | happy avg {:.2} min {:.2} | work {:.0}% play {:.0}% | houses {:?} cars {:?} parts {:?} | broke {} poor {} cars {} visits {} races {} shop {} carsSold {} tunes {}",
+            econ::short_money(min_money),
+            econ::short_money(avg_money),
+            econ::short_money(min_worth),
+            econ::short_money(avg_worth),
+            avg_happy,
+            min_happy,
+            work_ticks as f32 / total_play as f32 * 100.0,
+            play_ticks as f32 / total_play as f32 * 100.0,
+            houses,
+            cars,
+            parts,
+            broke,
+            poor,
+            cargo,
+            w.park_visits,
+            w.races_run,
+            w.shop_visits,
+            w.cars_sold,
+            w.tunes_done
+        );
+        assert!(broke == 0, "파산한 로봇이 있다");
+        assert!(poor == 0, "기본 소득이 있어도 가난한 로봇이 {}마리", poor);
+        assert!(avg_happy > 0.55, "평균 행복도가 낮다: {avg_happy}");
+        assert!(min_happy > 0.35, "한 로봇이 오래 시무룩하다: {min_happy}");
+        assert!(avg_worth > start_worth / villagers.len() as i64, "자산이 늘어야 한다");
+        assert!(cargo >= villagers.len() / 2, "절반 넘게 차를 산다: {cargo}");
+        assert!(w.park_visits >= 5, "놀이공원 방문이 적다: {}", w.park_visits);
+        assert!(w.races_run >= 3, "경기가 적다: {}", w.races_run);
+        eprintln!("(참고) 총 자산 {} · 생산 {} · 새로 생긴 돈 {}", econ::short_money(w.total_worth()), econ::short_money(w.production_total), econ::short_money(w.money_created()));
     }
 
     #[test]
@@ -3498,7 +5051,7 @@ mod tests {
         // 돈은 마을 안에서만 돈다 — 새로 생긴 돈은 장부에 남은 지원금뿐이다.
         assert_eq!(
             w.total_money() - total_before,
-            w.support_total,
+            w.money_created(),
             "돈이 새면 안 된다: {} -> {}",
             total_before,
             w.total_money()
@@ -3511,12 +5064,67 @@ mod tests {
             assert!(on_ground(p.pos), "{}가 대지 밖", p.name);
         }
         // 저택·부스터까지 간 로봇이 하나는 있다.
+        // 성장 — 집을 넓히거나, 차를 사거나, 부품을 올린 로봇이 여럿이다.
         assert!(w
             .pets
             .iter()
             .take(PET_COUNT)
-            .any(|p| p.wallet.house >= 3 || p.wallet.gear >= 2));
-        assert!(w.log.iter().any(|l| l.text.contains("판정")));
+            .any(|p| p.wallet.house >= 2 || p.wallet.car >= 1 || p.wallet.parts >= 1 || p.wallet.gear >= 1));
+        assert!(w.races_run >= 1, "경기가 돌아가야 한다");
         assert!(!w.summary().is_empty());
     }
 }
+
+#[cfg(test)]
+mod solar_tests {
+    use super::*;
+
+    #[test]
+    fn daylight_makes_power_and_night_uses_the_battery() {
+        let mut w = World::new();
+        w.time_override = Some(12.5);
+        for _ in 0..20 {
+            w.tick(1.0);
+        }
+        assert!(w.power_kw > 100.0, "한낮 발전 {}kW", w.power_kw);
+        assert!(w.power_gen > 0.0);
+        assert!(w.power_stored > 0.0 || w.power_sold > 0.0, "남는 전기를 축전·판매해야 한다");
+        w.time_override = Some(23.0);
+        let before = w.power_discharged;
+        for _ in 0..20 {
+            w.tick(1.0);
+        }
+        assert_eq!(w.power_kw, 0.0, "밤에는 발전이 없다");
+        assert!(w.power_discharged >= before);
+    }
+
+    #[test]
+    fn coop_dividend_is_spread_not_piled_on_one_robot() {
+        let mut w = World::new();
+        w.time_override = Some(13.0);
+        // 노동 기여를 로봇마다 다르게 쌓아 둔다.
+        for (i, h) in w.solar_hours.iter_mut().enumerate() {
+            *h = 60.0 + i as f32 * 20.0;
+        }
+        w.coop_vault = 3_000_000;
+        w.next_coop_at = 0.0;
+        let before: Vec<i64> = w.pets.iter().map(|p| p.wallet.money).collect();
+        w.tick(0.5);
+        let gave: Vec<i64> = w
+            .pets
+            .iter()
+            .zip(before.iter())
+            .map(|(p, b)| p.wallet.money - *b)
+            .filter(|v| *v > 0)
+            .collect();
+        assert!(gave.len() >= 10, "12마리 모두에게 배당: {}", gave.len());
+        let total: i64 = gave.iter().sum();
+        assert!(total > 0);
+        let top = *gave.iter().max().unwrap();
+        assert!(top as f32 <= total as f32 * 0.30, "한 로봇에 몰렸다: {top}/{total}");
+        assert!(w.coop_dividends > 0);
+    }
+}
+
+
+

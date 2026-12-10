@@ -136,7 +136,9 @@ public class WorldSnapshotTest {
         assertEquals(1, bori.jobs);
         assertEquals("shop", bori.mode);
         assertEquals("2승/5전", bori.record());
-        assertEquals("💰 490만 · 정원집 · 터보칩 · 2승/5전", bori.walletLine());
+        assertEquals("💰 490만 · 정원집 · 걸어 다님 · 2승/5전", bori.walletLine());
+        assertEquals(0, bori.car);
+        assertEquals("걸어 다님", bori.carName);
     }
 
     @Test
@@ -173,9 +175,9 @@ public class WorldSnapshotTest {
         assertEquals(1, w.race.bets);
         assertEquals(-1, w.race.winnerId);
         assertTrue(w.race.involves(3) && w.race.involves(5) && !w.race.involves(10));
-        assertEquals("🏁 보리 vs 토토 · 판돈 50만 · 응원 1명 · 28% / 24%", w.race.line());
+        assertEquals("🏁 🏃 보리 vs 토토 · 맨몸 달리기 · 판돈 50만 · 응원 1명 · 28% / 24%", w.race.line());
         assertTrue(w.economyLine().contains("경기 6회"));
-        assertTrue(w.economyLine().contains("상점 매출 2,710만"));
+        assertTrue(w.economyLine().contains("마을 자산"));
     }
 
     @Test
@@ -185,7 +187,7 @@ public class WorldSnapshotTest {
                 + "\"note\":\"보리 승! 상금 96만 · 수수료 4만\"},\"pets\":[]}");
         assertNotNull(w.race);
         assertTrue(w.race.finished());
-        assertEquals("🏁 보리 승! 상금 96만 · 수수료 4만", w.race.line());
+        assertEquals("🏁 🏃 보리 승! 상금 96만 · 수수료 4만", w.race.line());
         assertNull(WorldSnapshot.parse("{\"ok\":true,\"race\":null,\"pets\":[]}").race);
     }
 
@@ -251,5 +253,42 @@ public class WorldSnapshotTest {
         assertEquals(10, w.pet(9).house);
         assertEquals("은행장", w.pet(10).roleLabel());
         assertEquals("", w.pet(0).roleLabel());
+    }
+
+    /** v2.3.0 이 더한 성향·한마디·탑승·표현 수가 그대로 읽힌다. */
+    @Test
+    public void parsesTheTendencyAndTheLineTheRobotSays() {
+        WorldSnapshot w = WorldSnapshot.parse("{\"ok\":true,\"pets\":[{\"id\":1,\"name\":\"루루\","
+                + "\"tendency\":\"겁 없는 모험가\",\"tendencyTag\":\"빠른 것만 보면 달려가는 로봇\","
+                + "\"say\":\"레일 위로 솟구치니까 온몸이 깨어나. 손 들고 타야 진짜야\","
+                + "\"ride\":\"coaster\",\"rideLabel\":\"롤러코스터\",\"comfort\":0.55,\"voiceLines\":2432}]}");
+        WorldPet p = w.pet(0);
+        assertEquals("겁 없는 모험가", p.tendency);
+        assertEquals("빠른 것만 보면 달려가는 로봇", p.tendencyTag);
+        assertTrue(p.say.startsWith("레일 위로"));
+        assertEquals("coaster", p.ride);
+        assertEquals("롤러코스터", p.rideLabel);
+        assertEquals(0.55f, p.comfort, 1e-5f);
+        assertEquals(2432, p.voiceLines);
+        // 정보 패널(인벤토리 글)에도 성향·탑승·한마디가 나온다.
+        String info = p.inventoryText();
+        assertTrue(info.contains("겁 없는 모험가"));
+        assertTrue(info.contains("롤러코스터"));
+        assertTrue(info.contains("표현 2,432가지"));
+    }
+
+    /**
+     * v2.3.0 은 로봇 객체 키 사이 쉼표가 빠진 JSON 을 내려 앱이 첫 화면에서 죽었다.
+     * 파서가 그런 형식을 조용히 삼키지 않고 예외를 던지는지 못박아 둔다 — 액티비티는
+     * 이 예외를 받아 지난 장면을 유지한다(MainActivity.parseWorld).
+     */
+    @Test
+    public void aMissingCommaIsRejectedInsteadOfSilentlyGuessed() {
+        try {
+            WorldSnapshot.parse("{\"ok\":true,\"pets\":[{\"id\":0,\"voiceLines\":2432\"souvenirs\":[]}]}");
+            org.junit.Assert.fail("쉼표가 빠진 JSON 을 그대로 읽었다");
+        } catch (RuntimeException expected) {
+            assertNotNull(expected.getMessage());
+        }
     }
 }

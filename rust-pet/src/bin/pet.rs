@@ -64,10 +64,10 @@ fn main() {
         } else {
             "오늘 너무 졸려 죽겠어".to_string()
         };
-        let brain = PetBrain::in_memory();
+        let mut brain = PetBrain::in_memory();
         let mut w = World::new();
         println!("🐾 10마리 3D 월드 — \"{text}\"");
-        w.hear(&brain, &text);
+        w.hear(&mut brain, &text);
         for p in &w.pets {
             println!(
                 "  {:<4} {:<6} → {:<10} (x {:+.2}, z {:+.2})",
