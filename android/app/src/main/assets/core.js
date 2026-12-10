@@ -597,15 +597,17 @@
       MV.inst(MV.root, plane, MV.mat(0xc3d194, { rough: 1 }), dry, { shadow: false });
     })();
 
-    // 공원 잔디(조금 더 진한 초록) — 가운데 공원 반지름 8.2m, 마을 가운데는 2m 동쪽
-    var lawn = new T.Mesh(new T.CircleGeometry(8.2, 96), MV.mat(0x74bb4f, { rough: 0.98 }));
+    // 공원 잔디(조금 더 진한 초록) — v3.4 부터 **타원**(반축 39.2×0.78 · 22×0.78), 가운데 (22, 1.5)
+    var lawn = new T.Mesh(new T.CircleGeometry(1, 128), MV.mat(0x74bb4f, { rough: 0.98 }));
     lawn.rotation.x = -Math.PI / 2;
-    lawn.position.set(2.0, 0.022, 0);
+    lawn.scale.set(MV.HOUSE_RX * MV.PARK_K, MV.HOUSE_RZ * MV.PARK_K, 1);
+    lawn.position.set(MV.VILLAGE_CX, 0.013, MV.VILLAGE_CZ);
     lawn.receiveShadow = true;
     MV.root.add(lawn);
-    var lawnEdge = new T.Mesh(new T.TorusGeometry(8.2, 0.09, 6, 128), MV.mat(0x74ae5c, { rough: 0.98 }));
+    var lawnEdge = new T.Mesh(new T.TorusGeometry(1, 0.003, 6, 160), MV.mat(0x74ae5c, { rough: 0.98 }));
     lawnEdge.rotation.x = Math.PI / 2;
-    lawnEdge.position.set(2.0, 0.03, 0);
+    lawnEdge.scale.set(MV.HOUSE_RX * MV.PARK_K, MV.HOUSE_RZ * MV.PARK_K, 1);
+    lawnEdge.position.set(MV.VILLAGE_CX, 0.0155, MV.VILLAGE_CZ);
     MV.root.add(lawnEdge);
   }
 
@@ -911,8 +913,16 @@
   // 같은 지오메트리·재질의 작은 소품을 InstancedMesh 하나로 묶는다 — 그리기 호출을 아낀다.
   // items: [{x,y,z,rx,ry,rz,sx,sy,sz}] (부모 그룹의 지역 좌표)
   var _im = new T.Matrix4(), _iq = new T.Quaternion(), _ie = new T.Euler(), _iv = new T.Vector3(), _is = new T.Vector3();
-  MV.inst = function (parent, geo, mat, items, o) {
-    o = o || {};
+  // 점 (px,pz) 에서 선분 (ax,az)-(bx,bz) 까지의 거리 — 소품을 길 위에 놓지 않을 때 쓴다.
+  MV.distToSeg = function (px, pz, ax, az, bx, bz) {
+    var dx = bx - ax, dz = bz - az;
+    var L2 = dx * dx + dz * dz || 1e-9;
+    var t = ((px - ax) * dx + (pz - az) * dz) / L2;
+    t = t < 0 ? 0 : (t > 1 ? 1 : t);
+    return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+  };
+
+  MV.inst = function (parent, geo, mat, items, o) {    o = o || {};
     if (!items || !items.length) return null;
     var m = new T.InstancedMesh(geo, mat, items.length);
     for (var i = 0; i < items.length; i++) {
@@ -933,9 +943,9 @@
   };
 
   // 덤불 — 낮은 잎 덩어리 몇 개(서로 다른 초록).
+  //  좌표가 **집 템플릿의 로컬 값**이라 검사용 소품 목록에는 넣지 않는다(월드 좌표가 아니다).
   MV.bush = function (parent, x, z, s, col) {
     s = s || 1;
-    MV.logProp('bush', x, z, 0.4 * s);
     var g = MV.group(parent, x, 0, z, (x + z) % 3);
     var cA = MV.mat(col || 0x63a858, { flat: true, rough: 0.95 });
     var cB = MV.mat(0x54994c, { flat: true, rough: 0.95 });

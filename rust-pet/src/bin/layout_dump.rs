@@ -14,12 +14,13 @@ fn main() {
     let mut o = String::with_capacity(40_000);
     o.push_str("{\"ok\":true");
     o.push_str(&format!(
-        ",\"village\":{{\"cx\":{},\"radius\":{},\"houseRadius\":{},\"park\":{},\"walkway\":{},\"houseStep\":{},\"houseCount\":{}}}",
+        ",\"village\":{{\"cx\":{},\"cz\":{},\"rx\":{},\"rz\":{},\"park\":{},\"walkway\":{},\"houseStep\":{},\"houseCount\":{}}}",
         layout::VILLAGE_CX,
-        layout::VILLAGE_RADIUS,
-        layout::HOUSE_RADIUS,
-        layout::PARK_RADIUS,
-        layout::WALKWAY_RADIUS,
+        layout::VILLAGE_CZ,
+        layout::HOUSE_RX,
+        layout::HOUSE_RZ,
+        layout::PARK_K,
+        layout::WALKWAY_K,
         layout::HOUSE_STEP,
         layout::HOUSE_COUNT
     ));
@@ -58,19 +59,9 @@ fn main() {
         o.push_str(&format!("{{\"id\":{},\"x\":{},\"z\":{},\"counter\":[{},{}]}}", k, x, z, cx, cz));
     }
     o.push_str("],\"roads\":[");
-    // 도로 경유점 — 화면 길과 같은 자리(공원 산책로·길목·상가 보도)
-    let mut roads: Vec<Vec<(f32, f32)>> = Vec::new();
-    let mut ring = Vec::new();
-    for k in 0..48 {
-        let a = k as f32 / 48.0 * std::f32::consts::TAU;
-        ring.push(layout::polar(a, layout::WALKWAY_RADIUS));
-    }
-    roads.push(ring);
-    roads.push((0..15).map(|s| layout::slot_stand(s)).collect());
-    roads.push(vec![(25.3, -16.0), (25.3, 16.0)]);
-    roads.push(vec![(23.6, 1.6), (33.0, 16.8), (38.0, 16.9)]);
-    roads.push(vec![(2.0, -20.4), (2.0, -34.5)]);
-    roads.push(vec![layout::polar(layout::WEST_GATE, layout::VILLAGE_RADIUS), (-22.0, 1.0), (-33.0, 0.0)]);
+    // 도로 경유점 — 화면이 그리는 길과 같은 선(엔진 `road_lines` 한 곳에서 온다).
+    //  v3.5 부터는 집 앞 순환 오솔길 + 4방향 오솔길 + 길목 + 상가 보도 … 가 모두 들어 있다.
+    let roads = layout::road_lines();
     for (ri, road) in roads.iter().enumerate() {
         if ri > 0 {
             o.push(',');

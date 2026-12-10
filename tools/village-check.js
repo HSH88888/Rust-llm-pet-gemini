@@ -123,19 +123,19 @@ function distToSeg(px, pz, a, b) {
   out.shots.push(path.join(outDir, 'rust-pet-v3.3-마을전체.png'));
 
   // 주거 + 공원 — 마을을 조금 더 가까이, 위에서
-  await page.evaluate(() => { window.__cam(-0.15, 0.72, 46, 2, 0); });
+  await page.evaluate(() => { window.__cam(-0.10, 0.70, 64, 22, 1.5); });
   await new Promise((r) => setTimeout(r, 600));
   await page.screenshot({ path: path.join(outDir, 'rust-pet-v3.3-주거공원.png') });
   out.shots.push(path.join(outDir, 'rust-pet-v3.3-주거공원.png'));
 
   // 상가 거리
-  await page.evaluate(() => { window.__cam(-1.05, 0.42, 32, 29, 0); });
+  await page.evaluate(() => { window.__cam(-1.05, 0.42, 30, 69, 0); });
   await new Promise((r) => setTimeout(r, 600));
   await page.screenshot({ path: path.join(outDir, 'rust-pet-v3.3-상가.png') });
   out.shots.push(path.join(outDir, 'rust-pet-v3.3-상가.png'));
 
   // 클로드판(g07)과 같은 각도 — 남서쪽에서 비스듬히
-  await page.evaluate(() => { window.__cam(-0.92, 0.62, 96, 4, -2); });
+  await page.evaluate(() => { window.__cam(-0.92, 0.62, 112, 14, -2); });
   await new Promise((r) => setTimeout(r, 600));
   await page.screenshot({ path: path.join(outDir, 'rust-pet-v3.3-비교.png') });
   out.shots.push(path.join(outDir, 'rust-pet-v3.3-비교.png'));
@@ -151,17 +151,17 @@ function distToSeg(px, pz, a, b) {
       const tpl = window.MV.houseTemplates[i];
       const c = tpl.clone(true);
       const col = i % 5, row = Math.floor(i / 5);
-      c.position.set(41 + col * 5.4, 0, 29 + row * 7.4);
+      c.position.set(2 + col * 5.4, 0, 34.5 + row * 7.4);
       c.rotation.y = 0;
       c.visible = true;
       g.add(c);
-      made.push([41 + col * 5.4, 29 + row * 7.4]);
+      made.push([2 + col * 5.4, 34.5 + row * 7.4]);
     }
     window.__tplRow = g;
     return made;
   });
   await page.evaluate(() => {
-    window.__cam(0.0, 0.30, 24, 51.8, 31.0);
+    window.__cam(0.0, 0.30, 26, 13.5, 39.0);
     window.MV.camera.fov = 50;
     window.MV.camera.updateProjectionMatrix();
   });

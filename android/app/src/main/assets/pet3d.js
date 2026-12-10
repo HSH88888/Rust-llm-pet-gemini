@@ -154,26 +154,27 @@
     for (var k = 0; k < 15; k++) {
       var slot = MV.HOUSE_SLOTS[k];
       var a = MV.slotAngle(slot);
+      var hp = MV.slotPos(slot, 1.0);
       BUILDINGS.push({
         id: BUILDINGS.length, kind: 'house', house: k,
         name: '보금자리 ' + (k + 1) + '호',
-        x: MV.VILLAGE_CX + Math.sin(a) * MV.HOUSE_R, z: Math.cos(a) * MV.HOUSE_R,
+        x: hp[0], z: hp[1],
         w: 4.1, d: 3.7, yaw: a + Math.PI, color: HOUSE_COLORS[k % 10]
       });
     }
     for (var s = 0; s < 6; s++) {
       BUILDINGS.push({
         id: BUILDINGS.length, kind: 'shop', shop: s,
-        name: SHOP_NAMES[s], x: 29.8, z: (s - 2.5) * 4.9,
+        name: SHOP_NAMES[s], x: 71.0, z: (s - 2.5) * 4.9,
         w: 3.6, d: 4.9, yaw: 0, color: 0xead9b8
       });
     }
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'garage', name: '차고 · 자동차 판매', x: -47.6, z: 9.8, w: 6.8, d: 5.6, yaw: Math.PI / 2, color: 0xcfd6dc });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'repair', name: '수리소 · 튜닝', x: -47.6, z: -9.4, w: 7.2, d: 6.4, yaw: Math.PI / 2, color: 0xd8d0c0 });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'factory', name: '협동조합 공장', x: -76, z: -48, w: 12.8, d: 10.4, yaw: Math.PI, color: 0xd9c8a4 });
-    BUILDINGS.push({ id: BUILDINGS.length, kind: 'bank', name: '마을 은행', x: 38.0, z: 21.2, w: 8.4, d: 6.4, yaw: 0, color: 0xe8e2d0 });
+    BUILDINGS.push({ id: BUILDINGS.length, kind: 'bank', name: '마을 은행', x: 71.0, z: 21.2, w: 8.4, d: 6.4, yaw: 0, color: 0xe8e2d0 });
     BUILDINGS.push({ id: BUILDINGS.length, kind: 'ticket', name: '놀이공원 매표소', x: 8.6, z: -37.6, w: 3.2, d: 2.6, yaw: 0, color: 0xffd7b0 });
-    BUILDINGS.push({ id: BUILDINGS.length, kind: 'music', name: '마을 광장 · 음악당', x: 35.4, z: -23.6, w: 8.0, d: 6.0, yaw: 0, color: 0xf2e4c8 });
+    BUILDINGS.push({ id: BUILDINGS.length, kind: 'music', name: '마을 광장 · 음악당', x: 54.0, z: -26.0, w: 8.0, d: 6.0, yaw: 0, color: 0xf2e4c8 });
   })();
   var HOUSES = BUILDINGS.filter(function (b) { return b.kind === 'house'; });
 
@@ -666,7 +667,7 @@
           if (hb && hb.house === b.house) out.push(i);
         }
       } else if (b.kind === 'shop') {
-        if (p.mode === 'shop' && Math.abs(p.x - 23.4) < 6 && Math.abs(p.z - b.z) < 3) out.push(i);
+        if (p.mode === 'shop' && Math.abs(p.x - 66.3) < 6 && Math.abs(p.z - b.z) < 3) out.push(i);
       } else if (b.kind === 'factory') {
         if (p.mode === 'job' && Math.abs(p.x + 76) < 8 && Math.abs(p.z + 48) < 7) out.push(i);
       } else if (b.kind === 'bank') {

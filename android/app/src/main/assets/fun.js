@@ -199,7 +199,7 @@
       MV.bench(PLAZA.cx + Math.cos(ba) * 7.6, PLAZA.cz + Math.sin(ba) * 7.6, -ba + Math.PI / 2);
     }
     for (var l = 0; l < 6; l++) {
-      var la = l / 6 * Math.PI * 2 + 0.5;
+      var la = l / 6 * Math.PI * 2 + 1.0;
       MV.lamp(PLAZA.cx + Math.cos(la) * 9.3, PLAZA.cz + Math.sin(la) * 9.3, 2.8);
     }
     var cols = [0xff9db5, 0xffd166, 0xfff8f0, 0xc79bf0, 0xff8f6b];
@@ -691,7 +691,7 @@
       MV.cyl(MV.root, 0.13, 0.16, 0.2, 0xffffff, p[0], 0.12, p[1], { seg: 8, material: MV.mat(0xf4fff8, { rough: 0.8 }), shadow: false });
     });
     MV.bench(cx - 4.9, cz - 1.4, Math.PI / 2);
-    MV.bench(cx + 4.9, cz + 1.4, -Math.PI / 2);
+    MV.bench(cx + 5.0, cz + 3.2, -Math.PI / 2);
     MV.lamp(cx + 4.4, cz - 2.6, 2.4);
     rideSign(cx - 5.4, cz + 3.0, Math.PI / 2 + 0.2, '유아 물놀이', 2.8);
   }
@@ -709,11 +709,13 @@
       if (Math.abs(x - FERRIS.cx) < 9 && Math.abs(z - FERRIS.cz) < 8) continue;
       if (Math.abs(x - 28) < 11 && Math.abs(z + 69) < 6) continue;
       if (Math.abs(x - 12) < 5 && Math.abs(z + 70) < 5) continue;
+      // 코스터 앞길(−1,−43 → 출발역 앞)을 가로지르지 않게
+      if (MV.distToSeg(x, z, -1.0, -43.0, -11.2, -44.6) < 2.2) continue;
       MV.tree(x, z, 1.2 + (i % 3) * 0.1);
     }
     // 광장 주변 가로등 · 대로변
     [[-1.6, -40.6], [6.0, -44.4], [12.4, -49.0]].forEach(function (p) { MV.lamp(p[0], p[1], 2.6); });
-    [[20.0, -47.0], [28.2, -47.4], [30.6, -56.4]].forEach(function (p) { MV.lamp(p[0], p[1], 2.6); });
+    [[21.0, -46.0], [27.4, -46.6], [30.6, -56.4]].forEach(function (p) { MV.lamp(p[0], p[1], 2.6); });
     // 풍선 다발
     [[4.6, -37.6], [34.0, -47.0], [18.4, -53.6]].forEach(function (p) {
       var g = MV.group(MV.root, p[0], 0, p[1], 0);

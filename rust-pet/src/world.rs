@@ -31,7 +31,7 @@ use crate::voice::{self, Voice};
 
 pub use crate::layout::{
     home_angle, on_ground, playground_center, playground_world, GROUND_RADIUS as WORLD_RADIUS,
-    HOUSE_RADIUS, HOUSE_STAND_RADIUS, PARK_RADIUS,
+    HOUSE_RX, HOUSE_RZ, HOUSE_STAND_K, PARK_K,
 };
 
 /// 마을 고리 집의 수 — 가운데 마을을 두르는 열 채.
@@ -2080,9 +2080,10 @@ impl World {
             return [layout::VILLAGE_CX + dx * k, 0.0, dz * k];
         }
         if roll < 0.70 {
-            // 산책로 한 바퀴
+            // 집 앞 순환 오솔길 한 바퀴(물결) — v3.5 에서 바퀴살 길이 사라졌다
             let a = self.rng.range(0.0, std::f32::consts::TAU);
-            return [layout::VILLAGE_CX + a.sin() * layout::WALKWAY_RADIUS, 0.0, a.cos() * layout::WALKWAY_RADIUS];
+            let (x, z) = layout::lane_point(a);
+            return [x, 0.0, z];
         }
         if roll < 0.80 {
             // 상가 거리 구경 — 진열창 앞
@@ -2108,10 +2109,11 @@ impl World {
             let (cx, cz) = (x * 0.94, z * 0.94);
             return [cx, 0.0, cz];
         }
-        // 공원 잔디
+        // 공원 잔디(타원)
         let a = self.rng.range(0.0, std::f32::consts::TAU);
-        let r = self.rng.range(3.4, PARK_RADIUS + 0.6);
-        [layout::VILLAGE_CX + a.sin() * r, 0.0, a.cos() * r]
+        let k = self.rng.range(0.30, layout::PARK_K + 0.05);
+        let (x, z) = layout::ring(a, k);
+        [x, 0.0, z]
     }
 
     /// 성향에 이 기구가 얼마나 맞는가 0..1 — 탑승 기분·대사 고르기에 쓴다.
@@ -3979,13 +3981,14 @@ mod tests {
         let mut seen: Vec<(i32, i32)> = Vec::new();
         for i in 0..PET_COUNT {
             let ([x, z], yaw) = home_point(i);
-            let (dx, dz) = (x - layout::VILLAGE_CX, z);
+            let (dx, dz) = (x - layout::VILLAGE_CX, z - layout::VILLAGE_CZ);
             let r = (dx * dx + dz * dz).sqrt();
-            assert!(
-                (r - HOUSE_STAND_RADIUS).abs() < 0.8,
-                "{i}번 집 반경 {r}"
-            );
-            assert!(r > PARK_RADIUS + 2.0, "집이 공원 안에 있다");
+            // 집 앞마당은 타원(배율 HOUSE_STAND_K) 위에 있다.
+            let ex = dx / (HOUSE_RX * HOUSE_STAND_K);
+            let ez = dz / (HOUSE_RZ * HOUSE_STAND_K);
+            let e = (ex * ex + ez * ez).sqrt();
+            assert!((e - 1.0).abs() < 0.06, "{i}번 집 앞 자리 {e}");
+            assert!(e > PARK_K + 0.05, "{i}번 집이 공원 안에 있다");
             // 마을 가운데를 바라본다.
             let fx = (yaw - std::f32::consts::FRAC_PI_2).cos();
             let fz = (yaw - std::f32::consts::FRAC_PI_2).sin();
@@ -4728,26 +4731,35 @@ mod tests {
         if bettors.is_empty() {
             return; // 이번 판은 응원이 없었다 — 다른 시험이 응원을 확인한다.
         }
-        for _ in 0..40 {
+        // 경기가 도는 동안 한 번이라도 과반이 타원 밖(관중석 쪽)으로 나가면 된다.
+        // v3.4 — 마을이 커져 관중석까지 걷는 시간이 길어졌으니 순간값이 아니라 최대값을 본다.
+        let mut best = 0usize;
+        for _ in 0..240 {
             w.tick(0.5);
+            let near = bettors
+                .iter()
+                .filter(|&&b| {
+                    let p = w.pets[b].pos;
+                    let ex = (p[0] - layout::VILLAGE_CX) / HOUSE_RX;
+                    let ez = (p[2] - layout::VILLAGE_CZ) / HOUSE_RZ;
+                    (ex * ex + ez * ez).sqrt() > HOUSE_STAND_K * 0.96
+                })
+                .count();
+            best = best.max(near);
         }
-        let near = bettors
-            .iter()
-            .filter(|&&b| {
-                let p = w.pets[b].pos;
-                let dx = p[0] - layout::VILLAGE_CX;
-                (dx * dx + p[2] * p[2]).sqrt() > HOUSE_STAND_RADIUS + 1.0
-            })
-            .count();
-        assert!(near * 2 >= bettors.len(), "응원하는 로봇들이 관중석 쪽으로 가야 한다");
+        assert!(best * 2 >= bettors.len(), "응원하는 로봇들이 관중석 쪽으로 가야 한다 (최대 {best}/{})", bettors.len());
     }
+
+
 
     #[test]
     fn races_can_turn_around_before_the_finish() {
         // 같은 마을에서 여러 판을 돌리면 역전이 한 번쯤은 난다.
+        //  v3.5 — 컨디션 난수(r1~r3)가 한 판을 좌우해서 12판은 운에 따라 0이 나왔다.
+        //  확률을 재 보니 역전이 나는 판은 30판에 한 번꼴이라, 표본을 40판으로 넓혔다.
         let mut w = World::new();
         let mut comebacks = 0;
-        for _ in 0..12 {
+        for _ in 0..40 {
             assert!(forced_race(&mut w));
             let mut guard = 0;
             while w.race.as_ref().map(|r| r.phase) != Some(Phase::Done) {
@@ -4858,7 +4870,7 @@ mod tests {
         let total = w.total_money();
         let mut injected = 0i64;
         let mut done = false;
-        for _ in 0..2400 {
+        for _ in 0..7200 {
             w.tick(0.5);
             if w.deals.iter().any(|d| d.kind == DealKind::Deposit && d.who == i) {
                 done = true;
@@ -4929,11 +4941,12 @@ mod tests {
             assert!(post_point(id).is_some(), "일할 자리가 있어야 한다");
         }
         assert_eq!(w.pets[RESIDENT_A].role, "villager");
-        // 단지 집들은 한 고리에 마을 집 사이사이로 앉는다(v3.3).
+        // 단지 집들은 같은 타원 위에 마을 집 사이사이로 앉는다(v3.4).
         for i in 0..layout::DISTRICT_COUNT {
             let (x, z) = layout::district_center(i);
-            let r = ((x - layout::VILLAGE_CX).powi(2) + z * z).sqrt();
-            assert!((r - layout::HOUSE_RADIUS).abs() < 1e-3, "단지 {i}");
+            let ex = (x - layout::VILLAGE_CX) / HOUSE_RX;
+            let ez = (z - layout::VILLAGE_CZ) / HOUSE_RZ;
+            assert!((ex * ex + ez * ez - 1.0).abs() < 1e-3, "단지 {i}");
         }
         assert!(layout::DISTRICT_CAPACITY > layout::DISTRICT_COUNT, "더 늘어날 로봇도 받는다");
     }

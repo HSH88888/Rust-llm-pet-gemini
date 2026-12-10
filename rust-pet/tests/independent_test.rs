@@ -106,7 +106,7 @@ fn no_network_or_platform_hacks_in_source() {
 fn version_and_shape_are_reported() {
     // 버전은 Cargo.toml 한 곳에서만 올린다 — 테스트가 숫자를 붙들고 있으면 판올림마다 깨진다.
     assert_eq!(rust_pet::VERSION, env!("CARGO_PKG_VERSION"));
-    assert_eq!(rust_pet::VERSION, "3.3.0");
+    assert_eq!(rust_pet::VERSION, "3.4.0");
     assert_eq!(rust_pet::world::ACTOR_COUNT, 15);
     assert_eq!(rust_pet::econ::HOUSE_NAMES.len(), 10);
     assert_eq!(rust_pet::states::states().len(), 120);
