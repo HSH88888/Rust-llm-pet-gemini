@@ -1058,10 +1058,16 @@
     // 건물
     var bh = raycaster.intersectObjects(pickBoxes, false);
     if (bh.length) {
+      var bid = bh[0].object.userData.building | 0;
       bridge('screenTap');
-      bridge('building', bh[0].object.userData.building | 0);
+      bridge('building', bid);
+      // 상가를 누르면 진열장 패널 — 무엇을 얼마에 파는지 바로 보인다.
+      var bb = BUILDINGS[bid];
+      if (bb && bb.kind === 'shop') showGoods(bb.shop);
       return;
     }
+    var gp = document.getElementById('goods');
+    if (gp && !gp.hidden) gp.hidden = true;
     bridge('screenTap');
     bridge('pick', -1);
   }
