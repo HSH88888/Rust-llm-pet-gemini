@@ -1,6 +1,6 @@
 package com.hsh88888.rustpet;
 
-/** 순수 러스트 엔진(librust_pet.so)과의 JNI 경계 — 두뇌·마을·OpenGL ES 3.0 렌더러. */
+/** 순수 러스트 두뇌(librust_pet.so)와의 JNI 경계. */
 public final class NativePet {
     private static boolean loaded;
     private static String loadError = "";
@@ -30,6 +30,8 @@ public final class NativePet {
 
     public static native String nativeVersion();
 
+    /** 마을 배치(집·상가·트랙·나무…)와 가슴 LED 120상태 프레임 — 러스트가 정한다. */
+    public static native String nativeScene();
 
     public static native long nativeOpen(String dir);
 
@@ -47,9 +49,6 @@ public final class NativePet {
 
     public static native String nativeStates();
 
-    /** 마을 배치 + 가슴 LED 120상태 프레임 표(화면이 처음 한 번 받는다). */
-    public static native String nativeScene();
-
     public static native String nativeNames();
 
     public static native String nativeStats(long handle);
@@ -60,7 +59,7 @@ public final class NativePet {
 
     public static native void nativeClose(long handle);
 
-    // ---- 3D 월드
+    // ---- 3D 월드(10마리) ----
     public static native long nativeWorldOpen(String dir);
 
     public static native String nativeWorld(long handle);
@@ -79,24 +78,4 @@ public final class NativePet {
     public static native String nativeWorldReset(long handle);
 
     public static native boolean nativeWorldSave(long handle);
-
-    /** 디스크의 world_state.bin 을 다시 읽는다 — 앱·서비스가 번갈아 굴릴 때. */
-    public static native String nativeWorldReload(long handle);
-
-    // ---- OpenGL ES 3.0 렌더러(러스트가 직접 그린다)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 }

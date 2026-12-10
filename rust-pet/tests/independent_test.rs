@@ -104,44 +104,13 @@ fn no_network_or_platform_hacks_in_source() {
 
 #[test]
 fn version_and_shape_are_reported() {
-    // 버전은 Cargo.toml 한 곳에서만 올린다 — 테스트가 숫자를 붙들고 있으면 판올림마다 깨진다.
-    assert_eq!(rust_pet::VERSION, env!("CARGO_PKG_VERSION"));
-    assert_eq!(rust_pet::VERSION, "3.4.0");
+    assert_eq!(rust_pet::VERSION, "1.4.2");
     assert_eq!(rust_pet::world::ACTOR_COUNT, 15);
     assert_eq!(rust_pet::econ::HOUSE_NAMES.len(), 10);
     assert_eq!(rust_pet::states::states().len(), 120);
     assert_eq!(rust_pet::states::EMOTION_COUNT, 30);
     assert_eq!(rust_pet::brain::INPUT_DIM, 656);
-    assert_eq!(rust_pet::brain::HIDDEN, 96);
-    assert_eq!(rust_pet::model::OUT, 120);
-    assert_eq!(rust_pet::brain::PARAM_COUNT, 374_768);
-    // v2.3.0 — 성향 15개와 1,000가지가 넘는 표현. v3.0.0 — 새 뇌(374,768)와 말뭉치 2,863.
-    assert_eq!(rust_pet::voice::PROFILES.len(), rust_pet::world::ACTOR_COUNT);
-    assert!(rust_pet::voice::expression_count() >= 1_000);
-}
-
-/// 펫 안에 들어간 새 뇌가 옛 뇌보다 어려운 문장을 실제로 더 잘 읽는가 — 시드 그대로.
-#[test]
-fn embedded_new_brain_reads_hard_sentences_better_than_the_old_one() {
-    use rust_pet::encoder::encode;
-    use rust_pet::model::decode;
-    use rust_pet::tokens::tokenize;
-    use rust_pet::states::VARIANT_COUNT;
-
-    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/seed.bin")).unwrap();
-    let saved = rust_pet::brainstore::decode(&bytes).expect("시드 형식");
-    let m = saved.model;
-    let ok = rust_pet::eval::HARD
-        .iter()
-        .filter(|(t, e)| decode(&m.probs(&encode(t), &tokenize(t), None)).0 / VARIANT_COUNT == *e)
-        .count();
-    let pct = ok * 100 / rust_pet::eval::HARD.len();
-    assert!(pct >= 55, "어려운 100문장 {pct}% — 새 뇌 기준(59%) 근처여야 한다");
-    // 여러 로봇이 같은 말에 서로 다른 표정을 짓는가(로봇별 MoE)
-    let text = "오늘 시험 망해서 기운이 없어";
-    let mut faces = std::collections::HashSet::new();
-    for p in rust_pet::persona::roster() {
-        faces.insert(decode(&m.probs(&encode(text), &tokenize(text), Some(&p.bias()))).0 / VARIANT_COUNT);
-    }
-    assert!(faces.len() >= 3, "같은 말에 {}가지 표정뿐", faces.len());
+    assert_eq!(rust_pet::net::HIDDEN, 64);
+    assert_eq!(rust_pet::net::OUT, 120);
+    assert_eq!(rust_pet::net::PARAM_COUNT, 64_248);
 }

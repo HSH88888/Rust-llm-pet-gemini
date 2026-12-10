@@ -7,13 +7,15 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        // Gemini 판은 Claude 판과 나란히 설치되도록 applicationId 를 따로 둔다(JNI 패키지는 그대로).
+        // Gemini 판은 기존 Gemini 앱(v3.4.0, versionCode 340) 위에 그대로 덮어 설치되도록
+        // applicationId·versionCode 를 그대로 두고 내용만 v1.4.2(클로드판 build-2)로 되돌렸다.
+        //(JNI 패키지는 그대로 com.hsh88888.rustpet)
         applicationId = "com.hsh88888.rustpet.gemini"
         minSdk = 26
         targetSdk = 36
-        // CI 가 -PbuildNumber=<실행 번호> 를 넘기면 빌드마다 버전 코드가 올라가 덮어 설치된다.
-        versionCode = 340
-        versionName = "3.4.0"
+        // 340(설치된 v3.4.0) 보다 하나 위 — 덮어 설치용. 내용은 v1.4.2 그대로다.
+        versionCode = 341
+        versionName = "1.4.2"
         // 순수 러스트 두뇌는 arm64-v8a JNI .so 로 들어간다.
         ndk {
             abiFilters += listOf("arm64-v8a")

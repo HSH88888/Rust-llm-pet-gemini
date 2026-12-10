@@ -3,12 +3,10 @@
 //! 값은 모두 신뢰할 수 있는 내부 데이터(상태 표·확률)라서, 문자열만 escape 하면 된다.
 
 use crate::brain::Reaction;
-use crate::net::top_emotions;
-use crate::brain::PARAM_COUNT;
+use crate::net::{top_emotions, PARAM_COUNT};
 use crate::signals::{Signal, Tone};
 use crate::states::{state, states, State, EMOTIONS, STATE_COUNT};
 use crate::world::{World, PET_COUNT};
-use crate::voice;
 
 pub fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -240,41 +238,8 @@ pub fn world_json(w: &World) -> String {
             None => "null".to_string(),
         };
         let cheer = w.cheer_slot(i).map(|k| k as i64).unwrap_or(-1);
-        // 기념품 — 놀이공원에서 받은 것들
-        let mut gifts = String::new();
-        for (k, g) in crate::econ::SOUVENIRS.iter().enumerate() {
-            if p.souvenirs & (1 << k) != 0 {
-                if !gifts.is_empty() {
-                    gifts.push(',');
-                }
-                gifts.push_str(&format!("\"{}\"", g));
-            }
-        }
-        // 로봇별 상세 장부 — 최근 10줄과 누적 수입·지출
-        let mut ledger = String::new();
-        let (mut income, mut spent) = (0i64, 0i64);
-        for d in w.deals.iter().filter(|d| d.who == i) {
-            if d.amount >= 0 {
-                income += d.amount;
-            } else {
-                spent -= d.amount;
-            }
-        }
-        for (k, d) in w.deals.iter().filter(|d| d.who == i).rev().take(10).enumerate() {
-            if k > 0 {
-                ledger.push(',');
-            }
-            ledger.push_str(&format!(
-                "{{\"clock\":{},\"kind\":\"{}\",\"item\":\"{}\",\"amount\":{},\"balance\":{}}}",
-                num(d.clock),
-                d.kind.key(),
-                esc(&d.item),
-                d.amount,
-                d.balance
-            ));
-        }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"houseStyle\":{},\"houseStyleName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"tendency\":\"{}\",\"tendencyTag\":\"{}\",\"say\":\"{}\",\"ride\":\"{}\",\"rideLabel\":\"{}\",\"driving\":{},\"comfort\":{},\"voiceLines\":{},\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             p.role,
@@ -303,8 +268,6 @@ pub fn world_json(w: &World) -> String {
             p.wallet.worth(),
             p.wallet.house,
             esc(p.wallet.house_name()),
-            p.wallet.style.min(9),
-            esc(crate::econ::house_style_name(p.wallet.style)),
             p.wallet.gear,
             esc(p.wallet.gear_name()),
             p.wallet.wins,
@@ -317,28 +280,6 @@ pub fn world_json(w: &World) -> String {
             errand,
             cheer,
             crate::chest::chest_json(p, w.clock),
-            p.wallet.car,
-            esc(p.wallet.car_name()),
-            p.wallet.motor,
-            esc(p.wallet.motor_name()),
-            p.wallet.tires,
-            esc(p.wallet.tire_name()),
-            p.wallet.parts,
-            esc(p.wallet.part_name()),
-            num(p.skill),
-            (p.skill * 5.0).floor() as i64 + 1,
-            esc(voice::profile(i).name),
-            esc(voice::profile(i).tagline),
-            esc(&p.say),
-            p.ride.map(|r| r.key()).unwrap_or(""),
-            p.ride.map(|r| r.label()).unwrap_or(""),
-            p.driving,
-            num(voice::home_comfort(p.wallet.house, p.wallet.furniture_count())),
-            voice::expression_count(),
-            gifts,
-            ledger,
-            income,
-            spent,
             esc(&p.hint)
         ));
     }
@@ -407,28 +348,23 @@ pub fn world_json(w: &World) -> String {
                 ));
             }
             format!(
-                "{{\"seq\":{},\"phase\":\"{}\",\"kind\":\"{}\",\"kindLabel\":\"{}\",\"laps\":{},\"aId\":{},\"bId\":{},\"aName\":\"{}\",\"bName\":\"{}\",\"stake\":{},\"progressA\":{},\"progressB\":{},\"lapA\":{},\"lapB\":{},\"speedA\":{},\"speedB\":{},\"leader\":{},\"leadChanges\":{},\"kickedA\":{},\"kickedB\":{},\"gap\":{},\"t\":{},\"proposer\":{},\"note\":\"{}\",\"winnerId\":{},\"bets\":[{}]}}",
+                "{{\"seq\":{},\"phase\":\"{}\",\"aId\":{},\"bId\":{},\"aName\":\"{}\",\"bName\":\"{}\",\"stake\":{},\"progressA\":{},\"progressB\":{},\"speedA\":{},\"speedB\":{},\"leader\":{},\"leadChanges\":{},\"kickedA\":{},\"kickedB\":{},\"gap\":{},\"t\":{},\"proposer\":{},\"note\":\"{}\",\"winnerId\":{},\"bets\":[{}]}}",
                 r.seq,
                 r.phase.key(),
-                r.kind.key(),
-                r.kind.label(),
-                r.laps,
                 r.a,
                 r.b,
                 esc(w.pets[r.a].name),
                 esc(w.pets[r.b].name),
                 r.stake,
-                num(r.progress[0].min(r.laps as f32)),
-                num(r.progress[1].min(r.laps as f32)),
-                r.lap_no(0),
-                r.lap_no(1),
+                num(r.progress[0].min(1.0)),
+                num(r.progress[1].min(1.0)),
                 num(r.speed[0]),
                 num(r.speed[1]),
                 r.racer(r.leader as usize),
                 r.lead_changes,
                 r.kicked[0],
                 r.kicked[1],
-                num((r.progress[0] - r.progress[1]).abs() * r.kind.lap_len()),
+                num((r.progress[0] - r.progress[1]).abs() * crate::econ::LAP_LENGTH),
                 num(r.t),
                 r.proposer,
                 esc(&r.note),
@@ -477,29 +413,15 @@ pub fn world_json(w: &World) -> String {
             .find(|d| d.shop == Some(k as u8))
             .map(|d| format!("{} · {}", w.pets[d.who.min(w.pets.len() - 1)].name, d.item))
             .unwrap_or_default();
-        // 가게에서 실제로 파는 품목 — 화면 목록과 경제 값이 같은 표에서 나온다.
-        let mut goods_list = String::new();
-        for (gi, (name, price, effect)) in crate::econ::shop_goods(k).into_iter().enumerate() {
-            if gi > 0 {
-                goods_list.push(',');
-            }
-            goods_list.push_str(&format!(
-                "{{\"name\":\"{}\",\"price\":{},\"effect\":\"{}\"}}",
-                esc(name),
-                price,
-                esc(&effect)
-            ));
-        }
         shops.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"kind\":\"{}\",\"revenue\":{},\"sales\":{},\"last\":\"{}\",\"open\":{},\"goods\":[{}]}}",
+            "{{\"id\":{},\"name\":\"{}\",\"kind\":\"{}\",\"revenue\":{},\"sales\":{},\"last\":\"{}\",\"open\":{}}}",
             k,
             esc(sp.name),
             sp.kind.key(),
             book.revenue,
             book.sales,
             esc(&last),
-            !night,
-            goods_list
+            !night
         ));
     }
     // ---- 마지막으로 들은 말과 그 이유
@@ -548,27 +470,15 @@ pub fn world_json(w: &World) -> String {
         }
     };
     let hour = w.hour();
-    // 공장이 만든 물건별 재고·생산·사용량
-    let mut factory_items = String::new();
-    for (k, item) in crate::econ::FACTORY_ITEMS.iter().enumerate() {
-        if k > 0 {
-            factory_items.push(',');
-        }
-        factory_items.push_str(&format!(
-            "{{\"name\":\"{}\",\"stock\":{},\"made\":{},\"used\":{}}}",
-            item, w.factory_stock[k], w.factory_made[k], w.factory_used[k]
-        ));
-    }
-    let (work_count, play_count) = w.activity_split();
     format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":8,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{},\"production\":{},\"items\":[{}]}},\"park\":{{\"visits\":{},\"revenue\":{},\"ticket\":{}}},\"happiness\":{},\"activity\":{{\"work\":{},\"play\":{}}},\"power\":{{\"kw\":{},\"demand\":{},\"ratio\":{},\"supplyRate\":{},\"gen\":{},\"sold\":{},\"bought\":{},\"vault\":{},\"income\":{},\"cost\":{},\"dividends\":{},\"wages\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":6,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
         w.selected,
         num(crate::world::WORLD_RADIUS),
-        num(crate::world::HOUSE_RX),
-        num(crate::layout::HOUSE_RZ * crate::layout::PARK_K),
+        num(crate::world::HOUSE_RADIUS),
+        num(crate::world::PARK_RADIUS),
         num(crate::layout::TRACK_RADIUS),
         num(crate::econ::LAP_LENGTH),
         num(hour),
@@ -584,26 +494,6 @@ pub fn world_json(w: &World) -> String {
         crate::world::VILLAGER_COUNT,
         w.merchant_fees,
         w.factory_wages,
-        w.production_total,
-        factory_items,
-        w.park_visits,
-        w.park_revenue,
-        crate::econ::PARK_TICKET,
-        num(w.happiness()),
-        work_count,
-        play_count,
-        num(w.power_kw),
-        num(w.demand_kw),
-        num(w.power_ratio),
-        num(if w.power_samples > 0 { (w.power_ratio_sum / w.power_samples as f64) as f32 } else { 1.0 }),
-        w.power_gen,
-        w.power_sold,
-        w.power_bought,
-        w.coop_vault,
-        w.coop_income,
-        w.coop_cost,
-        w.coop_dividends,
-        w.coop_wages,
         w.bank_capital,
         w.pets.iter().map(|p| p.wallet.deposit).sum::<i64>(),
         w.pets.iter().map(|p| p.wallet.loan).sum::<i64>(),
@@ -657,7 +547,7 @@ pub fn version_json() -> String {
         crate::VERSION,
         STATE_COUNT,
         crate::brain::INPUT_DIM,
-        crate::brain::HIDDEN,
+        crate::net::HIDDEN,
         crate::net::OUT,
         PARAM_COUNT
     )
@@ -712,7 +602,7 @@ mod tests {
         assert!(j.contains("\"face\":{"));
         assert!(j.contains("\"top\":["));
         assert!(j.contains("\"learned\":false"));
-        assert!(j.contains("\"paramCount\":374768"));
+        assert!(j.contains("\"paramCount\":64248"));
         // 중괄호 짝이 맞는지
         let mut depth = 0i32;
         let mut in_str = false;
@@ -817,8 +707,8 @@ mod tests {
         assert!(j.contains("\"money\":10000000"));
         assert!(j.contains("\"houseName\":\"텐트\""));
         // 가게 5곳·집 안·가슴 창
-        assert_eq!(j.matches("\"revenue\":").count(), 8, "상가 전체 1 + 가게 6 + 놀이공원 1");
-        for key in ["\"furniture\":[", "\"homeActivity\":", "\"chest\":{", "\"errand\":", "\"cheerSlot\":", "\"carName\":", "\"partsName\":", "\"skill\":", "\"ledger\":[", "\"souvenirs\":["] {
+        assert_eq!(j.matches("\"revenue\":").count(), 7, "상가 전체 1 + 가게 6");
+        for key in ["\"furniture\":[", "\"homeActivity\":", "\"chest\":{", "\"errand\":", "\"cheerSlot\":"] {
             assert_eq!(j.matches(key).count(), 15, "{key}");
         }
     }
@@ -826,7 +716,7 @@ mod tests {
     #[test]
     fn world_json_has_all_ten_pets_and_a_log() {
         let mut w = World::new();
-        w.hear(&mut crate::brain::PetBrain::in_memory(), "안녕");
+        w.hear(&crate::brain::PetBrain::in_memory(), "안녕");
         let j = world_json(&w);
         assert!(j.contains("\"ok\":true"));
         assert_eq!(j.matches("\"personality\":").count(), 15);
@@ -834,7 +724,7 @@ mod tests {
         // v1.2.0 마을 — 집 좌표와 '집에서 쉬는 중' 상태가 함께 내려간다.
         assert_eq!(j.matches("\"homeX\":").count(), 15);
         assert_eq!(j.matches("\"atHome\":").count(), 15);
-        assert!(j.contains("\"radius\":118"), "{}", &j[..120]);
+        assert!(j.contains("\"radius\":48"), "{}", &j[..120]);
         assert!(j.contains("\"heard\":{\"text\":\"안녕\""), "들은 말과 이유가 실린다");
         for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {
             assert!(j.contains(name), "missing {name}");
@@ -869,202 +759,7 @@ mod tests {
         let j = version_json();
         assert!(j.contains("\"states\":120"));
         assert!(j.contains("\"inputs\":656"));
-        assert!(j.contains("\"hidden\":96"));
-        assert!(j.contains("\"params\":374768"));
-    }
-
-    // ---------------------------------------------------------------- 엄격한 JSON 검사
-
-    /// 아주 엄격한 JSON 문법 검사기 — 앱의 `MiniJson` 과 같은 규칙으로 읽는다.
-    ///
-    /// `{`·`[` 의 **쉼표가 하나만 빠져도** 실패한다. v2.3.0 에서 로봇 객체의 키 사이
-    /// 쉼표가 빠진 바람에 앱이 첫 화면에서 죽었으므로, 이제 화면에 나가는 JSON 은
-    /// 전부 이 검사기를 통과해야 한다.
-    fn strict_json(text: &str) -> Result<(), String> {
-        struct P<'a> {
-            s: &'a [u8],
-            i: usize,
-        }
-        impl<'a> P<'a> {
-            fn ws(&mut self) {
-                while self.i < self.s.len()
-                    && matches!(self.s[self.i], b' ' | b'\t' | b'\n' | b'\r')
-                {
-                    self.i += 1;
-                }
-            }
-
-            fn value(&mut self) -> Result<(), String> {
-                self.ws();
-                let c = *self.s.get(self.i).ok_or_else(|| {
-                    format!("값이 있어야 할 자리({}번째)에서 끝났다", self.i)
-                })?;
-                match c {
-                    b'{' => self.object(),
-                    b'[' => self.array(),
-                    b'"' => self.string(),
-                    b't' => self.literal("true"),
-                    b'f' => self.literal("false"),
-                    b'n' => self.literal("null"),
-                    b'-' | b'0'..=b'9' => self.number(),
-                    other => Err(format!("{}번째 글자 {:?} 는 값이 될 수 없다", self.i, other as char)),
-                }
-            }
-
-            fn literal(&mut self, want: &str) -> Result<(), String> {
-                if self.s[self.i..].starts_with(want.as_bytes()) {
-                    self.i += want.len();
-                    Ok(())
-                } else {
-                    Err(format!("{} 가 아니다({}번째)", want, self.i))
-                }
-            }
-
-            fn number(&mut self) -> Result<(), String> {
-                let start = self.i;
-                while self.i < self.s.len()
-                    && matches!(self.s[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
-                {
-                    self.i += 1;
-                }
-                if self.i == start {
-                    Err(format!("{}번째에 숫자가 없다", start))
-                } else {
-                    Ok(())
-                }
-            }
-
-            fn string(&mut self) -> Result<(), String> {
-                self.i += 1;
-                while self.i < self.s.len() {
-                    match self.s[self.i] {
-                        b'\\' => self.i += 2,
-                        b'"' => {
-                            self.i += 1;
-                            return Ok(());
-                        }
-                        _ => self.i += 1,
-                    }
-                }
-                Err("문자열이 닫히지 않았다".to_string())
-            }
-
-            fn object(&mut self) -> Result<(), String> {
-                self.i += 1;
-                self.ws();
-                if self.s.get(self.i) == Some(&b'}') {
-                    self.i += 1;
-                    return Ok(());
-                }
-                loop {
-                    self.ws();
-                    if self.s.get(self.i) != Some(&b'"') {
-                        return Err(format!(
-                            "{}번째: 키는 문자열이어야 한다(앞의 쉼표가 빠졌을 수 있다)",
-                            self.i
-                        ));
-                    }
-                    self.string()?;
-                    self.ws();
-                    if self.s.get(self.i) != Some(&b':') {
-                        return Err(format!("{}번째: 키 뒤에 ':' 가 없다", self.i));
-                    }
-                    self.i += 1;
-                    self.value()?;
-                    self.ws();
-                    match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b'}') => {
-                            self.i += 1;
-                            return Ok(());
-                        }
-                        _ => {
-                            return Err(format!(
-                                "{}번째: 값 뒤에 ',' 나 '}}' 가 없다(쉼표가 빠졌을 수 있다)",
-                                self.i
-                            ))
-                        }
-                    }
-                }
-            }
-
-            fn array(&mut self) -> Result<(), String> {
-                self.i += 1;
-                self.ws();
-                if self.s.get(self.i) == Some(&b']') {
-                    self.i += 1;
-                    return Ok(());
-                }
-                loop {
-                    self.value()?;
-                    self.ws();
-                    match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b']') => {
-                            self.i += 1;
-                            return Ok(());
-                        }
-                        _ => {
-                            return Err(format!(
-                                "{}번째: 배열 원소 뒤에 ',' 나 ']' 가 없다",
-                                self.i
-                            ))
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut p = P { s: text.as_bytes(), i: 0 };
-        p.value()?;
-        p.ws();
-        if p.i != p.s.len() {
-            return Err(format!("{}번째에 남는 글자가 있다", p.i));
-        }
-        Ok(())
-    }
-
-    /// 검사기 자체가 쉼표 빠짐을 실제로 잡아내는지 먼저 확인한다.
-    #[test]
-    fn the_strict_checker_catches_a_missing_comma() {
-        assert!(strict_json("{\"a\":1,\"b\":[]}").is_ok());
-        assert!(strict_json("[1,2,3]").is_ok());
-        assert!(strict_json("{}").is_ok());
-        assert!(strict_json("\"가\"").is_ok());
-        assert!(strict_json("{\"a\":1 \"b\":2}").is_err(), "쉼표 빠짐을 못 잡는다");
-        assert!(strict_json("{\"a\" 1}").is_err());
-        assert!(strict_json("[1 2]").is_err());
-        assert!(strict_json("{} {}").is_err(), "뒤에 붙은 글자를 못 잡는다");
-    }
-
-    /// 앱 첫 화면이 읽는 월드 JSON — 어떤 생활 단계에서도 문법이 온전해야 한다.
-    #[test]
-    fn world_json_is_strict_json_at_every_life_stage() {
-        let mut w = World::new();
-        for step in 0..160 {
-            w.tick(0.5);
-            if step % 10 == 0 || step == 159 {
-                let j = world_json(&w);
-                strict_json(&j).unwrap_or_else(|e| {
-                    let at = j.len().min(400);
-                    panic!("{step}번째 틱의 월드 JSON 이 깨졌다: {e}\n앞부분: {}", &j[..at])
-                });
-            }
-        }
-        // 말을 걸고·고르고·가르친 뒤의 응답도 같은 형식이어야 한다.
-        let mut brain = crate::brain::PetBrain::in_memory();
-        strict_json(&world_json(&w)).expect("말 걸기 전");
-        w.hear(&mut brain, "안녕");
-        strict_json(&world_json(&w)).unwrap_or_else(|e| panic!("말을 건 뒤: {e}"));
-    }
-
-    /// 화면이 쓰는 나머지 JSON(상태 목록·반응·버전)도 같은 규칙을 지킨다.
-    #[test]
-    fn every_json_the_app_reads_is_strict() {
-        strict_json(&states_json()).unwrap_or_else(|e| panic!("상태 목록: {e}"));
-        strict_json(&version_json()).unwrap_or_else(|e| panic!("버전: {e}"));
-        let mut b = crate::brain::PetBrain::in_memory();
-        let r = b.react("오늘 너무 좋아!");
-        strict_json(&reaction_json(&r)).unwrap_or_else(|e| panic!("반응: {e}"));
+        assert!(j.contains("\"hidden\":64"));
+        assert!(j.contains("\"params\":64248"));
     }
 }

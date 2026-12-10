@@ -36,7 +36,7 @@ public class PetWorldService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long handle;
     private long lastAt;
-    private String summary = "15마리 생활 중";
+    private String summary = "12마리 생활 중";
     private boolean ticking;
 
     private final Runnable tick = new Runnable() {
@@ -71,22 +71,18 @@ public class PetWorldService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        // startForegroundService 로 띄운 경우 5초 안에 포그라운드를 알려야 한다 — PAUSE 도 포함.
-        startForeground(NOTIFICATION_ID, buildNotification());
         if (ACTION_PAUSE.equals(action)) {
             // 앱이 화면에 보이는 동안은 앱이 직접 굴린다. 알림은 유지.
             ticking = false;
             handler.removeCallbacks(tick);
             return START_STICKY;
         }
+        startForeground(NOTIFICATION_ID, buildNotification());
         if (handle == 0) {
             if (!NativePet.load()) {
                 return START_NOT_STICKY;
             }
             handle = NativePet.nativeWorldOpen(getFilesDir().getAbsolutePath());
-        } else {
-            // 앱이 마지막으로 저장한 상태를 먼저 읽어 온다 — 서비스의 옛 메모리로 덮어쓰지 않게.
-            NativePet.nativeWorldReload(handle);
         }
         if (!ticking) {
             ticking = true;
@@ -123,7 +119,7 @@ public class PetWorldService extends Service {
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL, "펫 24시간 생활",
                 NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("로봇 15마리가 3D 마을에서 계속 생활해요");
+        ch.setDescription("로봇 12마리가 백그라운드에서 계속 생활해요");
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
@@ -143,7 +139,7 @@ public class PetWorldService extends Service {
         PendingIntent stopPi = PendingIntent.getService(this, 1, stop, piFlags);
 
         b.setContentTitle("🐾 " + summary)
-                .setContentText("탭하면 15마리를 만나러 가요")
+                .setContentText("탭하면 10마리를 만나러 가요")
                 .setSmallIcon(R.drawable.ic_stat_paw)
                 .setContentIntent(pi)
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_paw), "24시간 끄기", stopPi).build())

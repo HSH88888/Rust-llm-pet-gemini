@@ -265,21 +265,6 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
             out.extend_from_slice(&p.wallet.deposit.to_le_bytes());
             out.extend_from_slice(&p.wallet.loan.to_le_bytes());
         }
-        // v7: 로봇 부품·자동차·차량 튜닝·기념품·LLM 숙련도·자동차 전적
-        if version >= 7 {
-            out.push(p.wallet.parts.min(4));
-            out.push(p.wallet.car.min(6));
-            out.push(p.wallet.motor.min(4));
-            out.push(p.wallet.tires.min(4));
-            out.extend_from_slice(&p.wallet.car_wins.to_le_bytes());
-            out.extend_from_slice(&p.wallet.car_races.to_le_bytes());
-            out.extend_from_slice(&p.souvenirs.to_le_bytes());
-            out.extend_from_slice(&p.skill.clamp(0.0, 1.0).to_le_bytes());
-        }
-        // v9: 집 모양 템플릿(10종) — 단계와 따로 고른다
-        if version >= 9 {
-            out.push(p.wallet.style.min(9));
-        }
     }
     out.extend_from_slice(&(w.log.len() as u32).to_le_bytes());
     for l in &w.log {
@@ -335,36 +320,6 @@ fn encode_v4_tail(w: &World, out: &mut Vec<u8>, version: u32) {
         out.extend_from_slice(&w.bank_loans.to_le_bytes());
         out.extend_from_slice(&w.merchant_fees.to_le_bytes());
         out.extend_from_slice(&w.factory_wages.to_le_bytes());
-    }
-    // v7: 공장 생산·물건 재고·놀이공원·차고·수리소
-    if version >= 7 {
-        out.extend_from_slice(&w.production_total.to_le_bytes());
-        out.extend_from_slice(&w.park_visits.to_le_bytes());
-        out.extend_from_slice(&w.park_revenue.to_le_bytes());
-        out.extend_from_slice(&w.cars_sold.to_le_bytes());
-        out.extend_from_slice(&w.tunes_done.to_le_bytes());
-        out.extend_from_slice(&w.factory_in.to_le_bytes());
-        for k in 0..5 {
-            out.extend_from_slice(&w.factory_stock[k].to_le_bytes());
-        }
-        for k in 0..5 {
-            out.extend_from_slice(&w.factory_made[k].to_le_bytes());
-        }
-        for k in 0..5 {
-            out.extend_from_slice(&w.factory_used[k].to_le_bytes());
-        }
-    }
-    // v8: 태양광 협동조합 — 전력 판매·배당·로봇별 노동 기여
-    if version >= 8 {
-        for v in [w.coop_vault, w.coop_income, w.coop_cost, w.coop_dividends, w.coop_wages] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        for v in [w.power_gen, w.power_sold, w.power_bought] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        for h in w.solar_hours.iter() {
-            out.extend_from_slice(&h.to_le_bytes());
-        }
     }
 }
 
@@ -519,27 +474,6 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
             p.wallet.furniture = (*bytes.get(at)? & 0x3f) as u16;
             at += 1;
         }
-        if version >= 7 {
-            p.wallet.parts = (*bytes.get(at)?).min(4);
-            p.wallet.car = (*bytes.get(at + 1)?).min(6);
-            p.wallet.motor = (*bytes.get(at + 2)?).min(4);
-            p.wallet.tires = (*bytes.get(at + 3)?).min(4);
-            at += 4;
-            p.wallet.car_wins = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
-            at += 2;
-            p.wallet.car_races = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
-            at += 2;
-            p.souvenirs = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
-            at += 2;
-            p.skill = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
-        }
-        if version >= 9 {
-            p.wallet.style = (*bytes.get(at)?).min(9);
-            at += 1;
-        } else {
-            // 옛 저장 — 성향에 맞는 모양을 새로 골라 준다(세이브가 깨지지 않게).
-            p.wallet.style = crate::econ::pick_house_style(p.key, p.id as u32);
-        }
     }
     let n = read_u32(bytes, &mut at)? as usize;
     if n > 200 {
@@ -626,51 +560,10 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         at += 8;
         world.factory_wages = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
         at += 8;
-    }
-    if version >= 7 {
-        world.production_total = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
-        at += 8;
-        world.park_visits = read_u32(bytes, &mut at)?;
-        world.park_revenue = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
-        at += 8;
-        world.cars_sold = read_u32(bytes, &mut at)?;
-        world.tunes_done = read_u32(bytes, &mut at)?;
-        world.factory_in = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
-        at += 8;
-        for k in 0..5 {
-            world.factory_stock[k] = read_u32(bytes, &mut at)?;
+        // 남는 바이트가 있으면(옛 저장에 없는 꼬리) 무시하지 않고 손상으로 본다.
+        if at != body_end {
+            return None;
         }
-        for k in 0..5 {
-            world.factory_made[k] = read_u32(bytes, &mut at)?;
-        }
-        for k in 0..5 {
-            world.factory_used[k] = read_u32(bytes, &mut at)?;
-        }
-    }
-    if version >= 8 {
-        world.coop_vault = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
-        at += 8;
-        world.coop_income = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
-        at += 8;
-        world.coop_cost = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
-        at += 8;
-        world.coop_dividends = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
-        at += 8;
-        world.coop_wages = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?).max(0);
-        at += 8;
-        world.power_gen = f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
-        at += 8;
-        world.power_sold = f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
-        at += 8;
-        world.power_bought = f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
-        at += 8;
-        for h in world.solar_hours.iter_mut() {
-            *h = read_f32(bytes, &mut at)?.max(0.0);
-        }
-    }
-    // 남는 바이트가 있으면(옛 저장에 없는 꼬리) 무시하지 않고 손상으로 본다.
-    if at != body_end {
-        return None;
     }
     Some(world)
 }
