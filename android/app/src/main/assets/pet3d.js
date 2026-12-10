@@ -253,7 +253,7 @@
     }
     var c2 = app.cam;
     c2.dist   = clamp(c2.dist, 2.0, 420);
-    c2.el = clamp(c2.el, 0.12, 1.42);
+    c2.el = clamp(c2.el, 0.12, 1.45);
     var target = new T.Vector3(c2.tx, 0.6, c2.tz);
     camera.position.set(
       target.x + Math.sin(c2.az) * Math.cos(c2.el) * c2.dist,
@@ -340,6 +340,187 @@
     sp.renderOrder = 20;
     iconCache[k] = sp;
     return sp;
+  }
+
+  // ------------------------------------------------------------ 감정 기호 (v1.4.2 3e6b605 그대로 이식)
+  //  v1.4.2 는 로봇이 감정을 느낄 때마다 머리 위로 하트·음표·번개 같은 기호를 띄웠다.
+  //  v3.x 로 다시 쓰면서 이 조각(글리프 텍스처·effect 스프라이트)이 통째로 빠져
+  //  "애들 감정 표현하는 게 사라졌다"는 제보가 왔다 — 원본을 손대지 않고 그대로 되살린다.
+  var glyphCache = {};
+  function glyphTexture(kind, colorHex) {
+    var key = kind + '|' + colorHex;
+    if (glyphCache[key]) return glyphCache[key];
+    var c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    var g = c.getContext('2d');
+    g.clearRect(0, 0, 128, 128);
+    g.fillStyle = colorHex;
+    g.strokeStyle = colorHex;
+    g.shadowColor = colorHex;
+    g.shadowBlur = 12;
+    g.lineWidth = 9;
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    if (kind === 'heart') {
+      g.beginPath();
+      g.moveTo(64, 104);
+      g.bezierCurveTo(20, 74, 24, 34, 50, 30);
+      g.bezierCurveTo(60, 28, 64, 38, 64, 42);
+      g.bezierCurveTo(64, 38, 68, 28, 78, 30);
+      g.bezierCurveTo(104, 34, 108, 74, 64, 104);
+      g.closePath();
+      g.fill();
+    } else if (kind === 'note') {
+      g.beginPath();
+      g.ellipse(50, 92, 22, 16, -0.4, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.moveTo(70, 90);
+      g.lineTo(70, 28);
+      g.lineTo(96, 40);
+      g.lineTo(96, 58);
+      g.lineTo(78, 50);
+      g.lineTo(78, 90);
+      g.stroke();
+    } else if (kind === 'bolt') {
+      g.beginPath();
+      g.moveTo(74, 14);
+      g.lineTo(38, 70);
+      g.lineTo(60, 70);
+      g.lineTo(52, 114);
+      g.lineTo(92, 56);
+      g.lineTo(68, 56);
+      g.closePath();
+      g.fill();
+    } else if (kind === 'star' || kind === 'sparkle') {
+      g.beginPath();
+      g.moveTo(64, 12);
+      g.quadraticCurveTo(70, 58, 116, 64);
+      g.quadraticCurveTo(70, 70, 64, 116);
+      g.quadraticCurveTo(58, 70, 12, 64);
+      g.quadraticCurveTo(58, 58, 64, 12);
+      g.closePath();
+      g.fill();
+    } else if (kind === 'cloud') {
+      g.beginPath();
+      g.arc(46, 66, 22, 0, Math.PI * 2);
+      g.arc(72, 58, 26, 0, Math.PI * 2);
+      g.arc(94, 70, 18, 0, Math.PI * 2);
+      g.fill();
+    } else if (kind === 'drop') {
+      g.beginPath();
+      g.moveTo(64, 20);
+      g.bezierCurveTo(92, 60, 96, 78, 96, 88);
+      g.arc(64, 88, 32, 0, Math.PI, false);
+      g.bezierCurveTo(32, 78, 36, 60, 64, 20);
+      g.closePath();
+      g.fill();
+    } else if (kind === 'anger') {
+      g.beginPath();
+      g.moveTo(64, 22);
+      g.lineTo(76, 54);
+      g.lineTo(108, 54);
+      g.lineTo(82, 74);
+      g.lineTo(92, 108);
+      g.lineTo(64, 86);
+      g.lineTo(36, 108);
+      g.lineTo(46, 74);
+      g.lineTo(20, 54);
+      g.lineTo(52, 54);
+      g.closePath();
+      g.fill();
+    } else if (kind === 'zzz') {
+      g.font = 'bold 74px Georgia, serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('z', 44, 84);
+      g.font = 'bold 50px Georgia, serif';
+      g.fillText('z', 86, 50);
+      g.font = 'bold 34px Georgia, serif';
+      g.fillText('z', 108, 24);
+    } else {
+      // ?, !, ~ — 글꼴이 있는 문자만 쓴다.
+      g.font = 'bold 92px Georgia, serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(kind === 'question' ? '?' : (kind === 'alert' ? '!' : kind), 64, 66);
+    }
+    var tex = new T.CanvasTexture(c);
+    glyphCache[key] = tex;
+    return tex;
+  }
+
+  var GLYPH_BY_EFFECT = {
+    heart: 'heart', note: 'note', question: 'question', bolt: 'bolt', zzz: 'zzz',
+    sparkle: 'sparkle', star: 'star', drop: 'drop', anger: 'anger', cloud: 'cloud',
+    exclaim: 'alert', dots: '~', food: 'note', steam: '~', none: 'note'
+  };
+
+  /** 상태 색(배열)을 CSS 색으로. */
+  function cssRgb(rgb) {
+    if (!rgb || rgb.length < 3) return '#ffd27a';
+    return 'rgb(' + Math.round(rgb[0]) + ',' + Math.round(rgb[1]) + ',' + Math.round(rgb[2]) + ')';
+  }
+
+  // ------------------------------------------------------------ 상태 이펙트 (v1.4.2 그대로)
+  var effects = [];
+  function spawnEffect(rig, kind, colorHex) {
+    var tex = glyphTexture(GLYPH_BY_EFFECT[kind] || 'note', colorHex || '#ffd27a');
+    var sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    var base = rig.headWorld(new T.Vector3());
+    sp.position.set(base.x + (Math.random() - 0.5) * 0.3, base.y + 0.35, base.z + (Math.random() - 0.5) * 0.2);
+    var sc = 0.16 + Math.random() * 0.1;
+    sp.scale.set(sc, sc, 1);
+    scene.add(sp);
+    effects.push({ sprite: sp, life: 0, ttl: 1.6 + Math.random() * 1.2, vy: 0.32 + Math.random() * 0.2, sc: sc });
+  }
+  function updateEffects(dt) {
+    for (var i = effects.length - 1; i >= 0; i--) {
+      var e = effects[i];
+      e.life += dt;
+      e.sprite.position.y += e.vy * dt;
+      var k = e.life / e.ttl;
+      e.sprite.material.opacity = k < 0.2 ? k / 0.2 : (k > 0.65 ? (1 - k) / 0.35 : 1);
+      e.sprite.position.x += Math.sin(e.life * 3 + i) * 0.02 * dt * 10;
+      if (k >= 1) {
+        scene.remove(e.sprite);
+        e.sprite.material.dispose();
+        effects.splice(i, 1);
+      }
+    }
+  }
+
+  /** 감정 표현 — v1.4.2 처는 로봇마다 1.4~3.0초에 한 번 머리 위로 기호를 띄운다. */
+  function spawnEmotionEffects(dt) {
+    for (var i = 0; i < app.robots.length; i++) {
+      var r = app.robots[i];
+      if (!r || !r.group || !r.group.visible) continue;
+      var p = r.data || r.pet;
+      if (!p || !p.state) continue;
+      // 충전소에서 충전 중이면 번쩍번쩍
+      if (p.errand && p.errand.shop === 5 && p.hint && p.hint.indexOf('충전 중') >= 0) {
+        r.nextCharge = (r.nextCharge === undefined ? 0.3 : r.nextCharge) - dt;
+        if (r.nextCharge <= 0) {
+          spawnEffect(r, 'bolt', '#8fe0ff');
+          r.nextCharge = 0.7 + Math.random() * 0.5;
+        }
+      }
+      // 감정 이펙트 — 가끔 머리 위로
+      if (r.nextEffect === undefined || r.nextEffect > 3.2) r.nextEffect = 1 + Math.random() * 2;
+      r.nextEffect -= dt;
+      if (r.nextEffect <= 0) {
+        var st = p.state;
+        var face = st.face || {};
+        var count = Math.max(1, Math.min(3, face.effectCount || 1));
+        var kind = face.effect || 'none';
+        if (kind !== 'none') {
+          var hex = cssRgb(st.accent || st.color || p.color);
+          for (var c = 0; c < count; c++) spawnEffect(r, kind, hex);
+        }
+        r.nextEffect = 1.4 + Math.random() * 1.6;
+      }
+    }
   }
 
   function makeRobot(p, i) {
@@ -945,14 +1126,14 @@
   }
 
   // ------------------------------------------------------------ 손짓(터치)
-  var touch = { active: false, x: 0, y: 0, startX: 0, startY: 0, at: 0, moved: false, multi: false, dist: 0, ang: 0, mx: 0, my: 0 };
+  var touch = { active: false, x: 0, y: 0, startX: 0, startY: 0, at: 0, moved: false, multi: false, dist: 0, ang: 0, mx: 0, my: 0, acc: 0 };
   function dist2(a, b) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
   function angle2(a, b) { return Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX); }
   canvas.addEventListener('touchstart', function (e) {
     e.preventDefault();
     if (e.touches.length === 1) {
       var t = e.touches[0];
-      touch.active = true; touch.multi = false; touch.moved = false;
+      touch.active = true; touch.multi = false; touch.moved = false; touch.acc = 0;
       touch.x = touch.startX = t.clientX; touch.y = touch.startY = t.clientY;
       touch.at = Date.now();
     } else if (e.touches.length >= 2) {
@@ -999,12 +1180,18 @@
     var dx = t.clientX - touch.x, dy = t.clientY - touch.y;
     touch.x = t.clientX; touch.y = t.clientY;
     if (Math.abs(t.clientX - touch.startX) > 8 || Math.abs(t.clientY - touch.startY) > 8) touch.moved = true;
+    // v1.4.2(3e6b605) 한 손가락 회전 그대로 — 좌우도 세로도 같은 방향.
+    //   · 손가락을 12px 넘게 움직인 뒤부터 돈다(탭 지터 방지)
+    //   · 오른쪽으로 끌면 yaw 가 줄어 마을이 손가락을 따라 돈다
+    //   · 아래로 끌면 pitch(카메라 고도)가 커져 위에서 내려다본다 — v4.0.0 은 이 부호가 반대였다(사용자 제보)
+    //   · 속도 0.008rad/px, 세로 0.006rad/px, 고도 0.12~1.45rad (v1.4.2 값)
+    touch.acc += Math.abs(dx) + Math.abs(dy);
     if (app.eye >= 0) {
       app.eyeLookYaw -= dx * 0.005;
       app.eyePitch = clamp(app.eyePitch + dy * 0.004, -0.9, 0.7);
-    } else {
-      app.cam.az -= dx * 0.006;
-      app.cam.el = clamp(app.cam.el - dy * 0.004, 0.12, 1.42);
+    } else if (touch.acc > 12) {
+      app.cam.az -= dx * 0.008;
+      app.cam.el = clamp(app.cam.el + dy * 0.006, 0.12, 1.45);
     }
   }, { passive: false });
   canvas.addEventListener('touchend', function (e) {
@@ -1026,7 +1213,7 @@
     mouse.x = e.clientX; mouse.y = e.clientY;
     if (Math.abs(e.clientX - mouse.sx) > 6 || Math.abs(e.clientY - mouse.sy) > 6) mouse.moved = true;
     if (app.eye >= 0) { app.eyeLookYaw -= dx * 0.005; app.eyePitch = clamp(app.eyePitch + dy * 0.004, -0.9, 0.7); }
-    else { app.cam.az -= dx * 0.006; app.cam.el = clamp(app.cam.el - dy * 0.004, 0.12, 1.42); }
+    else { app.cam.az -= dx * 0.008; app.cam.el = clamp(app.cam.el + dy * 0.006, 0.12, 1.45); }
   });
   canvas.addEventListener('mouseup', function (e) {
     if (mouse.down && !mouse.moved && Date.now() - mouse.at < 340) tapAt(mouse.sx, mouse.sy);
@@ -1118,6 +1305,8 @@
       animateRides(dt);
       animatePets(dt, now);
       animateTalks();
+      spawnEmotionEffects(dt);
+      updateEffects(dt);
       updateCamera(dt);
       updateSunShadow();
       if (now - app.lastOverlay > 90) { app.lastOverlay = now; postOverlay(); }
@@ -1217,6 +1406,8 @@
     animateRides(dt);
     animatePets(dt, app.vnow);
     animateTalks();
+    spawnEmotionEffects(dt);
+    updateEffects(dt);
     return app.robots.map(function (r) {
       return r ? { x: r.group.position.x, z: r.group.position.z, face: r.face, vis: r.group.visible } : null;
     });
@@ -1314,8 +1505,16 @@
     return r;
   };
 
-  app.cam.el = 0.74;
-  app.cam.dist = 200;
+  // 디버그 — 지금 떠 있는 감정 기호 수(헤드리스 검사용).
+  window.__fx = function () { return { live: effects.length }; };
+
+  // 첫 화면도 PetApp.home() 과 같은 시점 — v4.0.0 은 여기만 200m 로 더 멀리 두어서
+  // 시작하자마자 로봇이 4~5px 로 보였다(가슴 LED·감정 기호가 "사라졌다"는 제보의 절반).
+  app.cam.az = -0.35;
+  app.cam.el = 0.60;
+  app.cam.dist = 70;
+  app.cam.tx = 22;
+  app.cam.tz = 2;
   updateCamera(0.016);
   // 화면이 준비됐다고 알린다 — Java 가 마지막 스냅샷을 다시 밀어 준다.
   // ------------------------------------------------------------ 상점 진열장

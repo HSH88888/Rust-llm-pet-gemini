@@ -355,9 +355,13 @@
     this.chestCanvas.height = 7 * 8;
     this.chestTex = new T.CanvasTexture(this.chestCanvas);
     this.chestTex.minFilter = T.LinearFilter;
+    // 유리 패널 앞면(0.21 + 0.015 + 베벨 0.012 = 0.237)과 1mm 차이면 먼 거리에서
+    // 깊이 정밀도에 밀려 검은 유리가 LED 를 덮는다(가슴 표시창이 사라져 보이던 원인).
+    // 9mm 앞으로 두고 깊이 쓰기를 꺼서 어떤 거리에서도 점이 유리에 가리지 않게 한다.
     var chestScreen = new T.Mesh(new T.PlaneGeometry(0.3, 0.233),
-      new T.MeshBasicMaterial({ map: this.chestTex, transparent: true }));
-    chestScreen.position.set(0, 0.505, 0.238);
+      new T.MeshBasicMaterial({ map: this.chestTex, transparent: true, depthWrite: false }));
+    chestScreen.position.set(0, 0.505, 0.246);
+    chestScreen.renderOrder = 12;
     this.body.add(chestScreen);
     this.chestFrame = -1;
     this.chestKey = '';

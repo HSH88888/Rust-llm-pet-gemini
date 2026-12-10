@@ -165,6 +165,46 @@ async function boot(browser, w, h, touch) {
   for (let i = 1; i <= 6; i++) await touch('touchMove', [[380 - 10 * i, 300], [520 + 10 * i, 300]]);
   await touch('touchEnd', []);
   gesture.pinch = { fingerRatio: +(260 / 140).toFixed(3), distRatio: +(d0 / (await gp.evaluate(() => window.__debug.cam().dist))).toFixed(3) };
+
+  // ---- 3b) 한 손가락 드래그 — v1.4.2(3e6b605) 의 회전식과 같은 방향·같은 크기인지
+  //   v1.4.2 원본(pet3d.js onMove): 손가락 이동 누적이 12px 를 넘은 뒤부터
+  //     yaw   -= dx * 0.008   (오른쪽으로 끌면 시계방향)
+  //     pitch += dy * 0.006   (아래로 끌면 카메라가 올라간다) · 0.12~1.45
+  //   좌우뿐 아니라 위아래도 이 식과 맞아야 한다(v4.0.0 은 dy 부호가 반대였다).
+  async function drag1(dx, dy) {
+    await gp.evaluate(() => window.__debug.setCam({ az: -0.35, el: 0.60, dist: 70, tx: 22, tz: 2 }));
+    await new Promise((r) => setTimeout(r, 120));
+    const b = await gp.evaluate(() => Object.assign(window.__debug.cam(), { pos: window.MV.camera.position.toArray() }));
+    await touch('touchStart', [[206, 420]]);
+    for (let i = 1; i <= 6; i++) await touch('touchMove', [[206 + dx / 6 * i, 420 + dy / 6 * i]]);
+    await touch('touchEnd', []);
+    await new Promise((r) => setTimeout(r, 120));
+    const a = await gp.evaluate(() => Object.assign(window.__debug.cam(), { pos: window.MV.camera.position.toArray() }));
+    // v1.4.2 식으로 기대값 — 6번의 움직임, 누적 12px 데드존
+    let acc = 0, az = b.az, el = b.el;
+    for (let i = 1; i <= 6; i++) {
+      const sx = dx / 6, sy = dy / 6;
+      acc += Math.abs(sx) + Math.abs(sy);
+      if (acc > 12) { az -= sx * 0.008; el = Math.min(1.45, Math.max(0.12, el + sy * 0.006)); }
+    }
+    // v1.4.2 placeCamera 와 같은 궤도식으로 기대 카메라 자리
+    const cp = Math.cos(el);
+    const exp = [b.tx + Math.sin(az) * cp * b.dist, 0.6 + Math.sin(el) * b.dist, b.tz + Math.cos(az) * cp * b.dist];
+    const posErr = Math.hypot(a.pos[0] - exp[0], a.pos[1] - exp[1], a.pos[2] - exp[2]);
+    const dAz = +(a.az - b.az).toFixed(3), dEl = +(a.el - b.el).toFixed(3);
+    return {
+      dragPx: [dx, dy], dAz, dEl,
+      v142: { dAz: +(az - b.az).toFixed(3), dEl: +(el - b.el).toFixed(3) },
+      posErr: +posErr.toFixed(3),
+      same: Math.abs(a.az - az) < 0.004 && Math.abs(a.el - el) < 0.004 && posErr < 0.05
+    };
+  }
+  const oneFinger = {
+    right: await drag1(60, 0), left: await drag1(-60, 0),
+    down: await drag1(0, 60), up: await drag1(0, -60)
+  };
+  oneFinger.verdict = Object.keys(oneFinger).every((k) => k === 'verdict' || oneFinger[k].same) ? 'v1.4.2 와 같음' : '불일치';
+  out.oneFinger = oneFinger;
   out.gesture = gesture;
   await gp.close();
 

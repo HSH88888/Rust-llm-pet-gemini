@@ -151,6 +151,50 @@ function distToSeg(px, pz, a, b) {
   await page.screenshot({ path: path.join(outDir, `rust-pet-${TAG}-상가.png`) });
   out.shots.push(path.join(outDir, `rust-pet-${TAG}-상가.png`));
 
+  // ---- 로봇 클로즈업 — 가슴 도트 LED 상태창과 머리 위 감정 기호가 보이는지
+  const closeRobot = await page.evaluate(() => {
+    var rigs = window.__debug.rigs();
+    // 지면에 서 있는 로봇 중 가슴 LED 가 가장 밝게 켜진 로봇을 고른다(상태 표시창이 잘 보이도록).
+    function chestOf(i) {
+      var g = null;
+      window.MV.scene.traverse((o) => { if (!g && o.userData && o.userData.petIndex === i) g = o; });
+      var mean = 0, lit = 0, z = 0;
+      if (!g) return { g: null, mean: 0, lit: 0, z: 0 };
+      g.traverse(function (o) {
+        if (o.isMesh && o.material && o.material.map && o.material.map.image && o.material.map.image.width === 72) {
+          var im = o.material.map.image;
+          var d = im.getContext('2d').getImageData(0, 0, im.width, im.height).data;
+          var s = 0;
+          for (var q = 0; q < d.length; q += 4) { var v = (d[q] + d[q + 1] + d[q + 2]) / 3; s += v; if (v > 120) lit++; }
+          mean = s / (d.length / 4);
+          z = o.position.z;
+        }
+      });
+      return { g: g, mean: mean, lit: lit, z: z };
+    }
+    var best = null, bestMean = -1;
+    for (var i = 0; i < rigs.length; i++) {
+      if (!rigs[i] || !rigs[i].vis || Math.abs(rigs[i].y) > 0.4) continue;
+      var c = chestOf(i);
+      if (c.g && c.mean > bestMean) { bestMean = c.mean; best = { i: i, g: c.g, chest: c }; }
+    }
+    if (!best) return { ok: false };
+    var idx = best.i, g = best.g;
+    // 먼저 몇 초 굴려 감정 기호를 띄운 뒤에, 그때 로봇 자리로 카메라를 세운다(로봇은 계속 걸어간다).
+    for (var k = 0; k < 150; k++) window.__step(1000 / 60);
+    var p = g.position;
+    window.__cam(g.rotation.y, 0.18, 5.0, p.x, p.z);
+    for (var k2 = 0; k2 < 18; k2++) window.__step(1000 / 60);
+    p = g.position;
+    window.__cam(g.rotation.y, 0.18, 5.0, p.x, p.z);
+    var chest = { w: 72, h: 56, litPixels: best.chest.lit, zFront: +best.chest.z.toFixed(3) };
+    return { ok: true, index: idx, name: rigs[idx].name, face: +g.rotation.y.toFixed(2), chest: chest, fx: window.__fx().live };
+  });
+  await new Promise((r) => setTimeout(r, 120));
+  await page.screenshot({ path: path.join(outDir, `rust-pet-${TAG}-로봇확인.png`) });
+  out.closeRobot = closeRobot;
+  out.shots.push(path.join(outDir, `rust-pet-${TAG}-로봇확인.png`));
+
   // 클로드판(g07)과 같은 각도 — 남서쪽에서 비스듬히
   await page.evaluate(() => { window.__cam(-0.92, 0.62, 112, 14, -2); });
   await new Promise((r) => setTimeout(r, 600));
