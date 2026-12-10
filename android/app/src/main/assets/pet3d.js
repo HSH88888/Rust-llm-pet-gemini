@@ -598,11 +598,16 @@
   function applyTime(hour, night, daylight) {
     app.night = !!night;
     var day = clamp(daylight === undefined ? 1 : daylight, 0, 1);
-    // v4. allows — v1.4.2 의 낮 조도 그대로: 해 1.0 · 하늘빛 0.5 · 찬 반사 0.26 · 따뜻한 반사 0.2.
+    // v4.0.0 — v1.4.2 의 낮 조도 그대로: 해 1.0 · 하늘빛 0.5 · 찬 반사 0.26 · 따뜻한 반사 0.2.
     // (v3.x 는 해 0.82 · 하늘빛 0.32 · 반사 0.09 로 낮춰 두어 그늘이 회색으로 빠지고 창백했다)
-    if (MV.sun) MV.sun.intensity = 1.0 * (0.55 + 0.45 * day);
-    if (MV.hemi) MV.hemi.intensity = 0.5 * (0.6 + 0.4 * day);
-    if (MV.fill) MV.fill.intensity = 0.26 * (0.7 + 0.3 * day);
+    //  밤에는 세기를 낮추고 해 색을 찬 밤빛으로 바꿔 어둡게 만든다 — v1.4.2 는 빛 색으로 밤을 냈다.
+    if (MV.sun) {
+      MV.sun.intensity = 0.28 + 0.72 * day;
+      var sc = MV.sun.color;
+      sc.setRGB(0.62 + 0.38 * day, 0.70 + 0.26 * day, 0.85 + 0.02 * day);
+    }
+    if (MV.hemi) MV.hemi.intensity = 0.18 + 0.32 * day;
+    if (MV.fill) MV.fill.intensity = 0.10 + 0.16 * day;
     if (MV.warm) MV.warm.intensity = 0.2 * day;
     var bg = new T.Color(0xbfe4ff).lerp(new T.Color(0x22314f), night ? 0.72 : 0.0);
     if (scene.background && scene.background.setHex) scene.background = bg;

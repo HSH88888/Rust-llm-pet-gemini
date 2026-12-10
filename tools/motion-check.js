@@ -141,11 +141,11 @@ async function boot(browser, w, h, touch) {
   async function pan(px, py) {
     await gp.evaluate(() => window.PetApp.home());
     await new Promise((r) => setTimeout(r, 300));
-    const before = await gp.evaluate(() => window.__debug.project(-10, 0, 6));
+    const before = await gp.evaluate(() => window.__debug.project(22, 0, 2));
     await touch('touchStart', [[380, 300], [520, 360]]);
     for (let i = 1; i <= 6; i++) await touch('touchMove', [[380 + px / 6 * i, 300 + py / 6 * i], [520 + px / 6 * i, 360 + py / 6 * i]]);
     await touch('touchEnd', []);
-    const after = await gp.evaluate(() => window.__debug.project(-10, 0, 6));
+    const after = await gp.evaluate(() => window.__debug.project(22, 0, 2));
     return { dx: +(after[0] - before[0]).toFixed(1), dy: +(after[1] - before[1]).toFixed(1) };
   }
   const gesture = { pan40: await pan(40, 30), pan120: await pan(120, 80) };

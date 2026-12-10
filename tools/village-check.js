@@ -134,7 +134,7 @@ function distToSeg(px, pz, a, b) {
   await page.evaluate(() => { const e = document.getElementById('goods'); if (e) e.hidden = true; });
 
   // ---- 스크린샷: 마을 전체 (넓게)
-  await page.evaluate(() => { window.__cam(-0.35, 0.62, 185, 18, -2); });
+  await page.evaluate(() => { window.__cam(-0.30, 0.80, 200, 20, 0); });
   await new Promise((r) => setTimeout(r, 700));
   await page.screenshot({ path: path.join(outDir, `rust-pet-${TAG}-전체.png`) });
   out.shots.push(path.join(outDir, `rust-pet-${TAG}-전체.png`));
