@@ -107,6 +107,17 @@ fn run(hours: f32, dt: f32, solar: bool) -> Vec<String> {
         ));
     }
     out.push(per);
+    // v4.1.0 — 그랑프리(4~8마리 · 20~30바퀴)도 함께 센다.
+    let gp_prize = w.grand_prizes_paid;
+    let gp_top = w.grand_best_prize;
+    out.push(format!(
+        "그랑프리 | {}판 · 출전 {}마리 · 참가비+후원금 상금 {} · 우승 상금 최대 {} · 후원 {}",
+        w.grands_run,
+        w.grands_run as usize * 6,
+        rust_pet::econ::short_money(gp_prize),
+        rust_pet::econ::short_money(gp_top),
+        rust_pet::econ::short_money(w.grand_sponsor_total)
+    ));
     out.push(format!(
         "합계 | 파산일 {} · 협동조합 배당 {} (한 로봇 최대 {:.0}%) · 태양광 알바 품삯 {} · 전력 판매 {:.0} kW·h · 구입 {:.0} kW·h · 발전 {:.0} kW·h · 축전 방전 {:.0} kW·h",
         bankrupt_days,

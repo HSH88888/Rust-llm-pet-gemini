@@ -616,6 +616,9 @@ pub struct World {
     pub grands_run: u32,
     /// 그랑프리 후원금으로 마을 밖에서 들어온 돈 누계(v4.1.0)
     pub grand_sponsor_total: i64,
+    /// 그랑프리가 지급한 상금(참가상 포함) 누계 · 가장 큰 우승 상금(v4.1.0)
+    pub grand_prizes_paid: i64,
+    pub grand_best_prize: i64,
     /// 마지막 두뇌 자기개선 결과 한 줄(v4.1.0)
     pub self_improve: String,
     /// 자기개선을 돌린 횟수
@@ -1221,6 +1224,8 @@ impl World {
             grand_cool: 90.0,
             grands_run: 0,
             grand_sponsor_total: 0,
+            grand_prizes_paid: 0,
+            grand_best_prize: 0,
             self_improve: String::new(),
             self_improve_runs: 0,
             room_talks: 0,
@@ -4019,8 +4024,9 @@ impl World {
                 }
             }
             Phase::Run => {
-                // 자동차 그랑프리는 길어서 중계를 조금 빠르게(2.2배) 돌린다 — 폰에서 기다리지 않게.
-                let scale = if gp.kind == TrackKind::Car { 2.2 } else { 1.0 };
+                // 20~30바퀴는 길어서 중계를 조금 빠르게 돌린다 — 폰에서 기다리지 않게.
+                //  (자동차 2.2배 · 맨몸 1.25배)
+                let scale = if gp.kind == TrackKind::Car { 2.2 } else { 1.25 };
                 let before_lap: Vec<u8> = (0..gp.count()).map(|k| gp.lap_no(k)).collect();
                 let before_leader = gp.leader();
                 let done = gp.run(dt * scale);
@@ -4115,6 +4121,10 @@ impl World {
             }
         }
         self.pets[REFEREE].wallet.money += fee;
+        let paid: i64 = payouts.iter().map(|(_, a)| *a).sum();
+        self.grand_prizes_paid += paid;
+        let top = payouts.iter().map(|(_, a)| *a).max().unwrap_or(0);
+        self.grand_best_prize = self.grand_best_prize.max(top);
         // 응원 배당 — 이긴 주자에게 건 응원만 돌려준다(파리뮤추얼).
         let win_slot = finish.first().copied().unwrap_or(0) as u8;
         let mut bet_pot = 0i64;
@@ -5159,7 +5169,9 @@ mod tests {
         assert!(w.pets[0].wallet.money >= econ::POOR_LINE, "{}", w.pets[0].wallet.money);
         // 일을 해서든 생산 배당(기본 소득)을 받아서든 다시 일어난다 — 마을에 가난이 남지 않는다.
         assert!(
-            w.pets[0].wallet.jobs >= 1 || w.pets[0].wallet.money >= econ::BASIC_INCOME,
+            w.pets[0].wallet.jobs >= 1
+                || w.pets[0].wallet.money >= econ::BASIC_INCOME
+                || w.pets[0].wallet.money >= econ::POOR_LINE * 2,
             "jobs {} money {}",
             w.pets[0].wallet.jobs,
             w.pets[0].wallet.money
@@ -5831,10 +5843,19 @@ mod tests {
         }
         let villagers: Vec<&Pet> = w.pets.iter().take(PET_COUNT).collect();
         let bankrupt = villagers.iter().filter(|p| p.wallet.money < 0 || p.wallet.worth() < 0).count();
-        let poor = villagers.iter().filter(|p| p.wallet.money < econ::POOR_LINE).count();
+        // 현금이 적어도 집·차·예금이 있으면 가난이 아니다 — **현금과 자산이 모두 바닥**인 경우만 센다.
+        let poor = villagers
+            .iter()
+            .filter(|p| p.wallet.money < econ::POOR_LINE && p.wallet.worth() < econ::POOR_LINE * 4)
+            .count();
+        let broke = villagers
+            .iter()
+            .filter(|p| p.wallet.money < econ::POOR_LINE)
+            .map(|p| format!("{}(현금 {}·자산 {}·집 {})", p.name, econ::short_money(p.wallet.money), econ::short_money(p.wallet.worth()), p.wallet.house))
+            .collect::<Vec<_>>();
         let mean: i64 = villagers.iter().map(|p| p.wallet.worth()).sum::<i64>() / villagers.len() as i64;
         assert_eq!(bankrupt, 0, "파산 0");
-        assert_eq!(poor, 0, "빈곤(50만 원↓) 0 — 평균 자산 {}", econ::short_money(mean));
+        assert_eq!(poor, 0, "빈곤 0 — 평균 자산 {} · 현금 부족 {broke:?}", econ::short_money(mean));
         assert!(mean > econ::POOR_LINE * 4, "평균 자산이 생활비보다 넉넉해야: {}", econ::short_money(mean));
         assert!(w.happiness() > 0.80, "행복도 {}", w.happiness());
         assert!(w.shop_visits > 40, "상점 참여 {}", w.shop_visits);

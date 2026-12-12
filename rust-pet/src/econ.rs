@@ -59,11 +59,11 @@ pub const GRAND_ENTRY: i64 = 250_000;
 /// 협동조합 후원금 — 그랑프리 상금에 이만큼을 보탠다(전력 판매·공장 금고에서).
 pub const GRAND_SPONSOR: i64 = 2_400_000;
 /// 그랑프리 상금 몫(1·2·3위 = 45% · 22% · 11%, 나머지 22% 는 참가상 균등).
-pub const GRAND_SHARE_BPS: [i64; 3] = [4500, 2200, 1100];
+pub const GRAND_SHARE_BPS: [i64; 3] = [3800, 1800, 900];
 /// 참가상 몫(1~3위를 뺀 나머지에게 균등 분배).
-pub const GRAND_ENTRY_SHARE_BPS: i64 = 2200;
+pub const GRAND_ENTRY_SHARE_BPS: i64 = 3500;
 /// 그랑프리도 이만큼 걸러 한 번씩 열린다(초).
-pub const GRAND_INTERVAL: f32 = 1_500.0;
+pub const GRAND_INTERVAL: f32 = 2_700.0;
 
 /// 상가 판매 대금 중 상인(장돌)이 갖는 수수료 몫 — 18%. 나머지 82%는 협동조합 공장 금고로.
 pub const FACTORY_FEE_BPS: i64 = 1_800;
