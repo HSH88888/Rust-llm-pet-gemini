@@ -7,7 +7,7 @@ use crate::net::top_emotions;
 use crate::brain::PARAM_COUNT;
 use crate::signals::{Signal, Tone};
 use crate::states::{state, states, State, EMOTIONS, STATE_COUNT};
-use crate::world::{World, PET_COUNT};
+use crate::world::{World, ACTOR_COUNT, PET_COUNT};
 use crate::voice;
 
 pub fn esc(s: &str) -> String {
@@ -260,7 +260,8 @@ pub fn world_json(w: &World) -> String {
                 spent -= d.amount;
             }
         }
-        for (k, d) in w.deals.iter().filter(|d| d.who == i).rev().take(10).enumerate() {
+        // v4.1.0 — 33마리 스냅샷이라 로봇별 장부는 최근 4줄만(0.5초마다 내려가는 양을 줄인다).
+        for (k, d) in w.deals.iter().filter(|d| d.who == i).rev().take(4).enumerate() {
             if k > 0 {
                 ledger.push(',');
             }
@@ -440,6 +441,63 @@ pub fn world_json(w: &World) -> String {
             )
         }
     };
+    // ---- 그랑프리(4~8마리 · 20~30바퀴) — 출전·진행·결승을 중계한다(v4.1.0).
+    let grand = match &w.grand_prix {
+        None => "null".to_string(),
+        Some(g) => {
+            let mut rows = String::new();
+            for (k, id) in g.entrants.iter().enumerate() {
+                if k > 0 {
+                    rows.push(',');
+                }
+                rows.push_str(&format!(
+                    "{{\"id\":{},\"name\":\"{}\",\"lane\":{},\"progress\":{},\"lap\":{},\"speed\":{},\"prize\":{}}}",
+                    id,
+                    esc(w.pets[*id].name),
+                    num(g.lane(k)),
+                    num(g.progress[k].min(g.laps as f32)),
+                    g.lap_no(k),
+                    num(g.speed.get(k).copied().unwrap_or(0.0)),
+                    g.prize(k.min(g.count().saturating_sub(1)))
+                ));
+            }
+            format!(
+                "{{\"seq\":{},\"phase\":\"{}\",\"kind\":\"{}\",\"kindLabel\":\"{}\",\"laps\":{},\"count\":{},\"entry\":{},\"purse\":{},\"sponsor\":{},\"fee\":{},\"progressLeader\":{},\"leadChanges\":{},\"winnerId\":{},\"note\":\"{}\",\"entrants\":[{}]}}",
+                g.seq,
+                g.phase.key(),
+                g.kind.key(),
+                g.kind.label(),
+                g.laps,
+                g.count(),
+                g.entry,
+                g.purse(),
+                g.sponsor,
+                g.fee(),
+                g.leader(),
+                g.lead_changes,
+                g.finish.first().map(|k| g.entrants[*k].to_string()).unwrap_or("-1".to_string()),
+                esc(&g.note),
+                rows
+            )
+        }
+    };
+    // ---- 카메라 초점 — 그랑프리가 막 열리면 출발선(심판 자리)으로 부드럽게 옮기라는 신호.
+    let focus = match &w.grand_prix {
+        Some(g) if g.phase == crate::econ::Phase::Call && g.t < 8.0 => {
+            let (fx, fz) = g.kind.start(0);
+            let (rx, rz) = crate::layout::referee_post();
+            format!(
+                "{{\"kind\":\"grandprix\",\"seq\":{},\"x\":{},\"z\":{},\"refX\":{},\"refZ\":{}}}",
+                g.seq,
+                num((fx + rx) * 0.5),
+                num((fz + rz) * 0.5),
+                num(rx),
+                num(rz)
+            )
+        }
+        _ => "null".to_string(),
+    };
+
     // ---- 거래 장부(최근 것이 앞) · 가게별 장사 기록
     let mut deals = String::with_capacity(6_000);
     for (k, d) in w.deals.iter().rev().take(40).enumerate() {
@@ -560,7 +618,7 @@ pub fn world_json(w: &World) -> String {
         ));
     }
     let (work_count, play_count) = w.activity_split();
-    format!(
+    let j = format!(
         "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":8,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{},\"production\":{},\"items\":[{}]}},\"park\":{{\"visits\":{},\"revenue\":{},\"ticket\":{}}},\"happiness\":{},\"activity\":{{\"work\":{},\"play\":{}}},\"power\":{{\"kw\":{},\"demand\":{},\"ratio\":{},\"supplyRate\":{},\"gen\":{},\"sold\":{},\"bought\":{},\"vault\":{},\"income\":{},\"cost\":{},\"dividends\":{},\"wages\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
@@ -620,6 +678,12 @@ pub fn world_json(w: &World) -> String {
         log,
         talk,
         PARAM_COUNT
+    );
+    // 그랑프리·카메라 초점은 상점 앞에 끼워 넣는다(거대한 format! 문자열을 건드리지 않게).
+    j.replacen(
+        "\"shop\":{",
+        &format!("\"grand\":{},\"focus\":{},{}", grand, focus, "\"shop\":{"),
+        1,
     )
 }
 
@@ -700,7 +764,7 @@ mod tests {
             assert!(j.contains(&format!("\"id\":{id},")), "id {id}");
         }
         // 대략적인 크기 — 앱이 한 번에 받아도 부담 없음
-        assert!(j.len() < 70_000, "{}", j.len());
+        assert!(j.len() < 120_000, "{}", j.len());
     }
 
     #[test]
@@ -810,7 +874,7 @@ mod tests {
         }
         // 살림이 로봇마다 실린다 — 10마리 + 심판 + 상인
         for key in ["\"money\":", "\"house\":", "\"gear\":", "\"races\":", "\"role\":"] {
-            assert_eq!(j.matches(key).count(), 15, "{key}");
+            assert_eq!(j.matches(key).count(), ACTOR_COUNT, "{key}");
         }
         assert!(j.contains("\"role\":\"referee\""));
         assert!(j.contains("\"role\":\"merchant\""));
@@ -819,7 +883,7 @@ mod tests {
         // 가게 5곳·집 안·가슴 창
         assert_eq!(j.matches("\"revenue\":").count(), 8, "상가 전체 1 + 가게 6 + 놀이공원 1");
         for key in ["\"furniture\":[", "\"homeActivity\":", "\"chest\":{", "\"errand\":", "\"cheerSlot\":", "\"carName\":", "\"partsName\":", "\"skill\":", "\"ledger\":[", "\"souvenirs\":["] {
-            assert_eq!(j.matches(key).count(), 15, "{key}");
+            assert_eq!(j.matches(key).count(), ACTOR_COUNT, "{key}");
         }
     }
 
@@ -829,11 +893,11 @@ mod tests {
         w.hear(&mut crate::brain::PetBrain::in_memory(), "안녕");
         let j = world_json(&w);
         assert!(j.contains("\"ok\":true"));
-        assert_eq!(j.matches("\"personality\":").count(), 15);
-        assert_eq!(j.matches("\"state\":{").count(), 15);
+        assert_eq!(j.matches("\"personality\":").count(), ACTOR_COUNT);
+        assert_eq!(j.matches("\"state\":{").count(), ACTOR_COUNT);
         // v1.2.0 마을 — 집 좌표와 '집에서 쉬는 중' 상태가 함께 내려간다.
-        assert_eq!(j.matches("\"homeX\":").count(), 15);
-        assert_eq!(j.matches("\"atHome\":").count(), 15);
+        assert_eq!(j.matches("\"homeX\":").count(), ACTOR_COUNT);
+        assert_eq!(j.matches("\"atHome\":").count(), ACTOR_COUNT);
         assert!(j.contains("\"radius\":118"), "{}", &j[..120]);
         assert!(j.contains("\"heard\":{\"text\":\"안녕\""), "들은 말과 이유가 실린다");
         for name in ["모모", "루루", "코코", "보리", "나나", "토토", "깜이", "별이", "두두", "포포"] {

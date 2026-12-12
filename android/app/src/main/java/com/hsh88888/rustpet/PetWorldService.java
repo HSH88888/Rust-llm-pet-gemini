@@ -36,7 +36,7 @@ public class PetWorldService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long handle;
     private long lastAt;
-    private String summary = "15마리 생활 중";
+    private String summary = "30마리 생활 중";
     private boolean ticking;
 
     private final Runnable tick = new Runnable() {
@@ -111,6 +111,20 @@ public class PetWorldService extends Service {
             NativePet.nativeWorldSave(handle);
             getSharedPreferences("rust_pet_world", MODE_PRIVATE).edit()
                     .putLong("last_tick_wall", now).apply();
+            // 두뇌 자기개선 — 4시간에 한 번, 화면 틱을 막지 않도록 따로 스레드에서.
+            long lastImprove = getSharedPreferences("rust_pet_world", MODE_PRIVATE)
+                    .getLong("last_self_improve_wall", 0L);
+            if (now - lastImprove > 4L * 3600L * 1000L) {
+                getSharedPreferences("rust_pet_world", MODE_PRIVATE).edit()
+                        .putLong("last_self_improve_wall", now).apply();
+                final long h = handle;
+                new Thread(() -> {
+                    try {
+                        NativePet.nativeWorldSelfImprove(h);
+                    } catch (RuntimeException ignored) {
+                    }
+                }, "pet-self-improve").start();
+            }
         } catch (RuntimeException ignored) {
         }
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -123,7 +137,7 @@ public class PetWorldService extends Service {
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL, "펫 24시간 생활",
                 NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("로봇 15마리가 3D 마을에서 계속 생활해요");
+        ch.setDescription("로봇 30마리가 3D 마을에서 계속 생활해요");
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }

@@ -144,8 +144,19 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = 0;
             int bottom = 0;
+            // S25 전면 카메라 펀치홀 — displayCutout 안전 여백을 **항상** 확보한다(v4.1.0).
+            //   예전에는 systemBars() 만 읽어서, 전체 화면(immersive)에서도 컷아웃이 있는 폰은
+            //   상단 💰 버튼·말풍선이 카메라 구멍에 걸렸다.
+            int cut = 0;
+            if (Build.VERSION.SDK_INT >= 28) {
+                android.view.DisplayCutout dc = insets.getDisplayCutout();
+                if (dc != null) {
+                    cut = Math.max(0, dc.getSafeInsetTop());
+                }
+            }
             if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 top = immersive ? 0 : bars.top;
                 bottom = immersive ? 0 : bars.bottom;
                 // 가로 화면에서 키보드가 올라오면 하단 바가 키보드에 가리지 않도록 올려 준다.
@@ -155,7 +166,11 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            v.setPadding(0, top, 0, bottom);
+            // 컷아웃(펀치홀)은 전체 화면에서도 피한다 — 상태 바를 숨겨도 카메라 구멍은 그대로다.
+            top = Math.max(top, cut);
+            // 3D 화면은 화면 끝까지 그대로 두고, HUD(상단 칩·아이콘, 하단 입력 바)만 안전 여백 안으로.
+            v.setPadding(0, 0, 0, 0);
+            if (hud != null) hud.setSafeInsets(top, bottom);
             return insets;
         });
         root.requestApplyInsets();

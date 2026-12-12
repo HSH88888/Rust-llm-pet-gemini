@@ -82,6 +82,9 @@ public class PetHud {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private View topBar;
+    /** 안전 여백 — 상태 바·펀치홀(컷아웃)을 피한 위쪽, 제스처 바를 피한 아래쪽(px). */
+    private int insetTop;
+    private int insetBottom;
     private LinearLayout bottomBar;
     private LinearLayout chip;
     private TextView chipText;
@@ -147,6 +150,23 @@ public class PetHud {
         this.root = root;
         this.host = host;
         build();
+    }
+
+    /**
+     * 상단 바·하단 바에 시스템 안전 여백을 준다 — S25 전면 카메라 펀치홀(displayCutout)과
+     * 상태 바, 제스처 바를 피한다(v4.1.0). 3D 화면은 그대로 화면 끝까지 채운다(여백은 UI 만).
+     */
+    public void setSafeInsets(int top, int boxBottom) {
+        insetTop = Math.max(0, top);
+        insetBottom = Math.max(0, boxBottom);
+        if (topBar != null) {
+            topBar.setPadding(dp(10), insetTop + dp(6), dp(10), 0);
+        }
+        if (bottomBar != null && bottomBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) bottomBar.getLayoutParams();
+            blp.bottomMargin = insetBottom + dp(6);
+            bottomBar.setLayoutParams(blp);
+        }
     }
 
     private int dp(float v) {
@@ -1165,6 +1185,7 @@ public class PetHud {
         else rows = world.summaryRows();
         for (String r : rows) b.append(r).append('\n');
         if (world.race != null) b.append('\n').append(world.race.line());
+        if (world.grand != null) b.append('\n').append(world.grand.line());
         ledgerBody.setText(b.toString());
     }
 

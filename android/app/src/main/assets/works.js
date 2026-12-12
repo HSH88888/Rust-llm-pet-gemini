@@ -351,38 +351,53 @@
     return g;
   };
 
-  // 로봇이 타는 카트 — 자동차 경기에서 맨몸으로 달리지 않게(v3.2)
+  // 로봇이 타는 카트 — 자동차 경기·그랑프리에서 로봇이 **운전석에 올라타고** 달린다.
+  //  v4.1.0 — 차체·바퀴를 키우고(길이 1.9m · 바퀴 r0.26) 운전석을 원점에 두어,
+  //  로봇(발자국 0.86×0.66m)이 좌석 안에 자연스럽게 선다. **정면은 +X**
+  //  (pet3d.js 가 화면에서 `rotation.y = face - π/2` 로 90° 돌려 쓴다).
   MV.makeKart = function (parent, color) {
     var g = new T.Group();
     var body = MV.mat(color || 0xe0603c, { metal: 0.3, rough: 0.45 });
     var dark = MV.mat(0x2a2c33, { metal: 0.55, rough: 0.4 });
     var chrome = MV.mat(0xd8dde2, { metal: 0.8, rough: 0.25 });
-    MV.rbox(g, 1.5, 0.2, 1.02, 0.12, null, 0, 0.28, 0, { material: body });
-    MV.rbox(g, 0.62, 0.12, 0.52, 0.06, null, -0.18, 0.42, 0, { material: dark });
-    // 앞 코 · 스포일러
-    MV.rbox(g, 0.46, 0.16, 0.86, 0.08, null, 0.66, 0.34, 0, { material: body });
-    MV.box(g, 0.1, 0.05, 0.9, null, 0.86, 0.2, 0, { material: dark, shadow: false });
-    MV.box(g, 0.16, 0.06, 0.98, null, -0.74, 0.62, 0, { material: body });
-    [-0.5, 0.5].forEach(function (z) {
-      MV.box(g, 0.06, 0.22, 0.06, null, -0.74, 0.5, z, { material: dark, shadow: false });
+    // 바닥판 · 운전석 통
+    MV.rbox(g, 1.9, 0.16, 1.2, 0.10, null, 0, 0.22, 0, { material: body });
+    MV.rbox(g, 1.06, 0.26, 0.80, 0.08, null, -0.02, 0.30, 0, { material: dark });
+    // 좌석 등받이 · 좌석 바닥
+    MV.rbox(g, 0.12, 0.46, 0.66, 0.05, null, -0.46, 0.60, 0, { material: body });
+    MV.rbox(g, 0.52, 0.06, 0.62, 0.03, null, -0.22, 0.44, 0, { material: MV.mat(0x33363f, { rough: 0.7 }) });
+    // 앞 코 · 앞날개 · 뒤 스포일러
+    MV.rbox(g, 0.62, 0.16, 0.96, 0.08, null, 0.80, 0.32, 0, { material: body });
+    MV.box(g, 0.14, 0.05, 1.16, null, 1.06, 0.20, 0, { material: dark, shadow: false });
+    MV.box(g, 0.24, 0.06, 1.26, null, -0.94, 0.68, 0, { material: body });
+    [-0.58, 0.58].forEach(function (z) {
+      MV.box(g, 0.07, 0.30, 0.07, null, -0.94, 0.55, z, { material: dark, shadow: false });
     });
-    // 바퀴 4
-    [[0.5, 0.46], [0.5, -0.46], [-0.5, 0.5], [-0.5, -0.5]].forEach(function (w, i) {
-      MV.cyl(g, 0.21, 0.21, 0.16, null, w[0], 0.21, w[1], {
-        material: MV.mat(0x22232a, { rough: 0.85 }), seg: 12, rx: Math.PI / 2
+    // 옆 통(사이드 포드)
+    [-0.62, 0.62].forEach(function (z) {
+      MV.rbox(g, 0.86, 0.20, 0.20, 0.06, null, -0.02, 0.34, z, { material: body });
+    });
+    // 바퀴 4 — r0.26, 앞뒤로 벌려 키운 차체를 받친다
+    [[0.66, 0.60], [0.66, -0.60], [-0.66, 0.62], [-0.66, -0.62]].forEach(function (w) {
+      MV.cyl(g, 0.26, 0.26, 0.18, null, w[0], 0.26, w[1], {
+        material: MV.mat(0x22232a, { rough: 0.85 }), seg: 14, rx: Math.PI / 2
       });
-      MV.cyl(g, 0.09, 0.09, 0.18, null, w[0], 0.21, w[1], { material: chrome, seg: 10, rx: Math.PI / 2 });
+      MV.cyl(g, 0.11, 0.11, 0.20, null, w[0], 0.26, w[1], { material: chrome, seg: 10, rx: Math.PI / 2 });
     });
-    // 핸들 · 계기
-    MV.cyl(g, 0.14, 0.14, 0.03, 0x2a2c33, 0.26, 0.56, 0, { seg: 12, rx: 0.9, material: dark });
-    MV.box(g, 0.04, 0.18, 0.04, null, 0.32, 0.46, 0, { material: chrome, shadow: false });
+    // 핸들 · 계기판 — 로봇 가슴 앞(+X)
+    MV.cyl(g, 0.16, 0.16, 0.03, 0x2a2c33, 0.44, 0.62, 0, { seg: 12, rx: 1.0, material: dark });
+    MV.box(g, 0.04, 0.20, 0.04, null, 0.50, 0.50, 0, { material: chrome, shadow: false });
+    MV.box(g, 0.05, 0.13, 0.5, null, 0.60, 0.42, 0, { material: MV.mat(0x1c1e24, { rough: 0.5 }), shadow: false });
     // 롤 바
-    [[-0.28], [0.28]].forEach(function (z) {
-      MV.box(g, 0.05, 0.42, 0.05, null, -0.34, 0.62, z[0], { material: chrome, shadow: false });
+    [-0.36, 0.36].forEach(function (z) {
+      MV.box(g, 0.06, 0.52, 0.06, null, -0.58, 0.72, z, { material: chrome, shadow: false });
     });
-    MV.box(g, 0.05, 0.05, 0.6, null, -0.34, 0.82, 0, { material: chrome, shadow: false });
+    MV.box(g, 0.06, 0.06, 0.78, null, -0.58, 0.98, 0, { material: chrome, shadow: false });
     // 번호판 · 헤드라이트
-    MV.box(g, 0.02, 0.12, 0.24, null, 0.9, 0.36, 0, { material: MV.mat(0xfff4d5, { emissive: 0xffd98a, emissiveIntensity: 0.6, rough: 0.4 }), shadow: false });
+    MV.box(g, 0.03, 0.13, 0.26, null, 1.10, 0.38, 0,
+      { material: MV.mat(0xfff4d5, { emissive: 0xffd98a, emissiveIntensity: 0.6, rough: 0.4 }), shadow: false });
+    MV.box(g, 0.03, 0.10, 0.30, null, -1.02, 0.42, 0,
+      { material: MV.mat(0xe0574a, { emissive: 0x7a1a12, emissiveIntensity: 0.5, rough: 0.4 }), shadow: false });
     MV.flatten(g);
     (parent || MV.root).add(g);
     return g;

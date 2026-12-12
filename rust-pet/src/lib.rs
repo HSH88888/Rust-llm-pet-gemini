@@ -32,6 +32,7 @@ pub mod layout;
 pub mod lexicon;
 pub mod net;
 pub mod rng;
+pub mod selfplay;
 pub mod signals;
 pub mod states;
 pub mod store;

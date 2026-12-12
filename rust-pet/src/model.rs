@@ -206,6 +206,65 @@ impl Model {
     }
 
     /// 실제로 쓰는(켜진) 파라미터 수
+    /// 가중치를 한 줄로 펼친다 — 자기개선 루프의 EWC 기준점·되돌리기에 쓴다.
+    pub fn flat(&self) -> Vec<f32> {
+        let mut out = Vec::with_capacity(self.param_count());
+        for part in self.parts() {
+            out.extend_from_slice(part);
+        }
+        out
+    }
+
+    /// 한 줄로 펼친 가중치를 되돌려 넣는다(길이가 같을 때만).
+    pub fn set_flat(&mut self, v: &[f32]) {
+        if v.len() != self.param_count() {
+            return;
+        }
+        let mut at = 0;
+        for part in self.parts_mut() {
+            let n = part.len();
+            part.copy_from_slice(&v[at..at + n]);
+            at += n;
+        }
+    }
+
+    /// 가중치 벡터들(순서 고정 — `flat` 과 같다).
+    fn parts(&self) -> Vec<&Vec<f32>> {
+        let mut v: Vec<&Vec<f32>> = vec![
+            &self.w1, &self.b1, &self.w2, &self.b2, &self.u, &self.wc,
+            &self.idx_a, &self.idx_pos, &self.att_k, &self.att_q, &self.att_pos,
+            &self.wr, &self.ev, &self.ec,
+        ];
+        v.retain(|p| !p.is_empty());
+        v
+    }
+
+    fn parts_mut(&mut self) -> Vec<&mut Vec<f32>> {
+        let mut v: Vec<&mut Vec<f32>> = vec![
+            &mut self.w1, &mut self.b1, &mut self.w2, &mut self.b2, &mut self.u, &mut self.wc,
+            &mut self.idx_a, &mut self.idx_pos, &mut self.att_k, &mut self.att_q, &mut self.att_pos,
+            &mut self.wr, &mut self.ev, &mut self.ec,
+        ];
+        v.retain(|p| !p.is_empty());
+        v
+    }
+
+    /// EWC(탄성 가중치 고정) 한 걸음 — 중요한 가중치(기준점에서 크게 벗어나면 손해)를
+    /// 기준점 쪽으로 당긴다. `fisher` 는 가중치별 중요도(0..1).
+    pub fn ewc_pull(&mut self, anchor: &[f32], fisher: &[f32], lambda: f32) {
+        if anchor.len() != self.param_count() || fisher.len() != anchor.len() {
+            return;
+        }
+        let mut at = 0;
+        for part in self.parts_mut() {
+            for w in part.iter_mut() {
+                let d = *w - anchor[at];
+                *w -= lambda * fisher[at] * d;
+                at += 1;
+            }
+        }
+    }
+
     pub fn param_count(&self) -> usize {
         let mut n = self.w1.len() + self.b1.len() + self.w2.len() + self.b2.len() + self.u.len();
         if self.cfg.engram {

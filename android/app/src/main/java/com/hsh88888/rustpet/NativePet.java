@@ -80,6 +80,12 @@ public final class NativePet {
 
     public static native boolean nativeWorldSave(long handle);
 
+    /**
+     * 두뇌 자기개선 한 번 — 자기대결 경계 탐색 + Holdout 게이트 + EWC 망각 방지(v4.1.0).
+     * 24시간 서비스가 몇 시간에 한 번 백그라운드 스레드에서 부른다.
+     */
+    public static native String nativeWorldSelfImprove(long handle);
+
     /** 디스크의 world_state.bin 을 다시 읽는다 — 앱·서비스가 번갈아 굴릴 때. */
     public static native String nativeWorldReload(long handle);
 

@@ -376,6 +376,38 @@ pub fn slot_stand(slot: usize) -> (f32, f32) {
     )
 }
 
+/// 집 안 두 주민이 현관 앞에 나란히 서는 자리 — `k` = 0 왼쪽, 1 오쫘쪽.
+///
+/// v4.1.0 — 한 집에 둘이 살기 때문에 같은 자리에 포개지지 않게 집 앞을 따라
+/// 0.55m씩 벌려 놓는다(현관은 가운데 비켜 둔다).
+pub fn pair_stand(slot: usize, k: usize) -> (f32, f32) {
+    let a = slot_angle(slot);
+    let (sa, ca) = a.sin_cos();
+    let side = if k == 0 { 0.55 } else { -0.55 };
+    (
+        VILLAGE_CX + sa * HOUSE_RX * HOUSE_STAND_K + ca * (0.62 + side),
+        VILLAGE_CZ + ca * HOUSE_RZ * HOUSE_STAND_K - sa * (0.62 + side),
+    )
+}
+
+/// 한 집에 사는 둘의 짝 — 2h 와 2h+1 이 h번 집.
+pub fn pet_house(i: usize) -> usize {
+    (i / 2).min(HOUSE_COUNT - 1)
+}
+
+/// 주민 i 가 사는 집의 방위·중심·현관 앞 자리.
+pub fn pet_home_angle(i: usize) -> f32 {
+    slot_angle(HOUSE_SLOTS[pet_house(i)])
+}
+
+pub fn pet_home_center(i: usize) -> (f32, f32) {
+    slot_center(HOUSE_SLOTS[pet_house(i)])
+}
+
+pub fn pet_stand(i: usize) -> (f32, f32) {
+    pair_stand(HOUSE_SLOTS[pet_house(i)], i % 2)
+}
+
 /// 단지 집 i 의 중심 — 마을 로봇 집 사이 슬롯에 한 고리로 앉는다(v3.3).
 pub fn district_center(i: usize) -> (f32, f32) {
     slot_center(HOUSE_SLOTS[(PET_SLOT_BASE + i.min(DISTRICT_COUNT - 1)).min(HOUSE_COUNT - 1)])
@@ -757,6 +789,15 @@ pub fn garage_stand() -> (f32, f32) {
     (GARAGE_CX - GARAGE_HALF_D - 1.3, GARAGE_CZ + 2.4)
 }
 
+/// 차고 앞 줄서는 자리 수 — v4.1.0 에 30마리가 몰려도 한 자리에 겹치지 않게.
+pub const GARAGE_QUEUE: usize = 3;
+
+/// 차고 앞 줄 k번 자리(문 앞에서 남쪽으로 한 걸음씩).
+pub fn garage_stand_k(k: usize) -> (f32, f32) {
+    let (x, z) = garage_stand();
+    (x, z + k.min(GARAGE_QUEUE - 1) as f32 * 0.9)
+}
+
 /// 수리소(로봇 수리 · 부품 · 차량 튜닝) 중심 — 차고 남쪽.
 pub const SHOP_CX: f32 = -47.6;
 pub const SHOP_CZ: f32 = -9.4;
@@ -772,6 +813,15 @@ pub fn shop_door() -> (f32, f32) {
 /// 손님(로봇)이 서는 자리 — 수리소 문 앞.
 pub fn shop_stand() -> (f32, f32) {
     (SHOP_CX - SHOP_D - 1.3, SHOP_CZ + 2.2)
+}
+
+/// 수리소 앞 줄서는 자리 수.
+pub const TUNE_QUEUE: usize = 3;
+
+/// 수리소 앞 줄 k번 자리 — 문 앞에서 남쪽으로 한 걸음씩.
+pub fn shop_stand_k(k: usize) -> (f32, f32) {
+    let (x, z) = shop_stand();
+    (x, z + k.min(TUNE_QUEUE - 1) as f32 * 0.9)
 }
 
 /// 수리소 안(리프트 위) 좌표인가.
@@ -980,18 +1030,19 @@ pub fn yaw_to(x: f32, z: f32, tx: f32, tz: f32) -> f32 {
 // ---------------------------------------------------------------- 집
 
 /// 집 i 의 방위각 — 마을 로봇 집은 `HOUSE_SLOTS` 앞 열 칸에 앉는다.
-pub fn home_angle(i: usize) -> f32 {
-    slot_angle(HOUSE_SLOTS[i.min(PET_SLOT_BASE - 1)])
+/// 집 `h`(0..HOUSE_COUNT-1)의 방위.
+pub fn home_angle(h: usize) -> f32 {
+    slot_angle(HOUSE_SLOTS[h.min(HOUSE_COUNT - 1)])
 }
 
-/// 집 i 의 중심.
-pub fn house_center(i: usize) -> (f32, f32) {
-    slot_center(HOUSE_SLOTS[i.min(PET_SLOT_BASE - 1)])
+/// 집 `h` 의 중심.
+pub fn house_center(h: usize) -> (f32, f32) {
+    slot_center(HOUSE_SLOTS[h.min(HOUSE_COUNT - 1)])
 }
 
-/// 집 i 의 앞마당 자리 — 현관 한쪽으로 살짝 비켜 서서 문을 가리지 않는다.
-pub fn house_stand(i: usize) -> (f32, f32) {
-    slot_stand(HOUSE_SLOTS[i.min(PET_SLOT_BASE - 1)])
+/// 집 `h` 의 앞마당 자리 — 현관 한쪽으로 살짝 비켜 서서 문을 가리지 않는다.
+pub fn house_stand(h: usize) -> (f32, f32) {
+    slot_stand(HOUSE_SLOTS[h.min(HOUSE_COUNT - 1)])
 }
 
 /// 집 i 가 서 있는 방위(0..1)의 슬롯 번호.

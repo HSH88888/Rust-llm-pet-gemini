@@ -49,6 +49,22 @@ pub const CHEER_MAX: i64 = 100_000;
 /// 심판 수수료 4% (판돈), 응원 배당 수수료 5% (진 쪽 응원금).
 pub const FEE_BPS: i64 = 400;
 pub const CHEER_FEE_BPS: i64 = 500;
+// ---------------------------------------------------------------- 그랑프리 (v4.1.0)
+
+/// 그랑프리 참가 인원 — 4·6·8마리(짝수 그리드).
+pub const GRAND_MIN: usize = 4;
+pub const GRAND_MAX: usize = 8;
+/// 그랑프리 참가비 — 참가상·상금의 밑돈이 된다.
+pub const GRAND_ENTRY: i64 = 250_000;
+/// 협동조합 후원금 — 그랑프리 상금에 이만큼을 보탠다(전력 판매·공장 금고에서).
+pub const GRAND_SPONSOR: i64 = 2_400_000;
+/// 그랑프리 상금 몫(1·2·3위 = 45% · 22% · 11%, 나머지 22% 는 참가상 균등).
+pub const GRAND_SHARE_BPS: [i64; 3] = [4500, 2200, 1100];
+/// 참가상 몫(1~3위를 뺀 나머지에게 균등 분배).
+pub const GRAND_ENTRY_SHARE_BPS: i64 = 2200;
+/// 그랑프리도 이만큼 걸러 한 번씩 열린다(초).
+pub const GRAND_INTERVAL: f32 = 1_500.0;
+
 /// 상가 판매 대금 중 상인(장돌)이 갖는 수수료 몫 — 18%. 나머지 82%는 협동조합 공장 금고로.
 pub const FACTORY_FEE_BPS: i64 = 1_800;
 /// 공장 금고가 이만큼 쌓이면 마을 로봇들에게 배당한다.
@@ -828,6 +844,171 @@ impl Race {
         } else {
             None
         }
+    }
+}
+
+/// 그랑프리 한 판 — 4~8마리가 20~30바퀴를 도는 마을 최대 경기(v4.1.0).
+///
+/// 1:1 내기(`Race`)와 달리 여럿이 한꺼번에 달리고, 심판(휘슬)이 출발·랩·판정·시상을 맡는다.
+/// 상금은 참가비 + 협동조합 후원금으로 만들고 1·2·3위 차등 + 참가상으로 나눈다.
+#[derive(Clone, Debug)]
+pub struct GrandPrix {
+    pub seq: u64,
+    pub phase: Phase,
+    pub kind: TrackKind,
+    /// 몇 바퀴(20~30)
+    pub laps: u8,
+    /// 참가 로봇 id (그리드 순서)
+    pub entrants: Vec<usize>,
+    pub runners: Vec<Runner>,
+    /// 0..laps 진행도
+    pub progress: Vec<f32>,
+    pub speed: Vec<f32>,
+    /// 이 대회에서 흐른 시간
+    pub t: f32,
+    /// 화면·중계 한 줄
+    pub note: String,
+    /// 참가비(한 명당)
+    pub entry: i64,
+    /// 협동조합 후원금(실제로 금고에서 빠져나간 금액)
+    pub sponsor: i64,
+    /// 결승선을 통과한 순서(그리드 번호)
+    pub finish: Vec<usize>,
+    /// 심판에게 건 응원
+    pub bets: Vec<Cheer>,
+    pub winner: Option<usize>,
+    pub lead_changes: u16,
+}
+
+impl GrandPrix {
+    pub fn new(seq: u64, entrants: Vec<usize>, kind: TrackKind, laps: u8, entry: i64) -> Self {
+        let n = entrants.len().max(2);
+        GrandPrix {
+            seq,
+            phase: Phase::Call,
+            kind,
+            laps: laps.clamp(20, 30),
+            entrants,
+            runners: vec![Race::new(0, 0, 0, 0, 0, kind).runners[0]; n],
+            progress: vec![0.0; n],
+            speed: vec![0.0; n],
+            t: 0.0,
+            note: String::new(),
+            entry,
+            sponsor: 0,
+            finish: Vec::new(),
+            bets: Vec::new(),
+            winner: None,
+            lead_changes: 0,
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.entrants.len()
+    }
+
+    /// 총상금 — 참가비 전부 + 후원금.
+    pub fn purse(&self) -> i64 {
+        self.entry * self.count() as i64 + self.sponsor
+    }
+
+    /// 심판(휘슬) 진행 수수료 — 총상금의 4%.
+    pub fn fee(&self) -> i64 {
+        self.purse() * FEE_BPS / 10_000
+    }
+
+    /// 결승 순서별 상금 — 1·2·3위는 차등(45%·22%·11%), 나머지는 참가상(22% 균등).
+    /// 나눠떨어지지 않는 나머지는 우승자에게 붙여 **합이 정확히 상금 풀**이 되게 한다.
+    pub fn shares(&self) -> Vec<i64> {
+        let n = self.count();
+        let pool = (self.purse() - self.fee()).max(0);
+        let mut out = vec![0i64; n];
+        if n == 0 {
+            return out;
+        }
+        let top = GRAND_SHARE_BPS.len().min(n);
+        for (i, bps) in GRAND_SHARE_BPS.iter().take(top).enumerate() {
+            out[i] = pool * *bps / 10_000;
+        }
+        let tail = n.saturating_sub(top);
+        if tail > 0 {
+            let given: i64 = out[..top].iter().sum();
+            let tail_total = (pool - given).max(0);
+            for slot in out.iter_mut().skip(top) {
+                *slot = tail_total / tail as i64;
+            }
+            let rem = tail_total - (tail_total / tail as i64) * tail as i64;
+            out[0] += rem;
+        } else {
+            // 참가자가 셋 이하면 남은 몫은 우승자에게.
+            let given: i64 = out.iter().sum();
+            out[0] += (pool - given).max(0);
+        }
+        out
+    }
+
+    /// `place`(0 = 우승)의 상금.
+    pub fn prize(&self, place: usize) -> i64 {
+        self.shares().get(place).copied().unwrap_or(0)
+    }
+
+    /// 그리드 k번의 출발 차선(-1..1)과 출발 자리.
+    pub fn lane(&self, k: usize) -> f32 {
+        let n = self.count().max(2);
+        if n == 1 {
+            return 0.0;
+        }
+        -1.0 + 2.0 * k as f32 / (n - 1) as f32
+    }
+
+    pub fn start_of(&self, k: usize) -> (f32, f32) {
+        self.kind.point(0.0, self.lane(k))
+    }
+
+    /// 이번 바퀴 안 진행도(0..1).
+    pub fn lap_phase(&self, k: usize) -> f32 {
+        self.progress.get(k).copied().unwrap_or(0.0).rem_euclid(1.0)
+    }
+
+    /// 몇 바퀴째인가(1부터).
+    pub fn lap_no(&self, k: usize) -> u8 {
+        let p = self.progress.get(k).copied().unwrap_or(0.0);
+        ((p.floor() as i32) + 1).clamp(1, self.laps as i32) as u8
+    }
+
+    /// 지금 선두 그리드 번호.
+    pub fn leader(&self) -> usize {
+        let mut best = 0;
+        for k in 1..self.count() {
+            if self.progress[k] > self.progress[best] {
+                best = k;
+            }
+        }
+        best
+    }
+
+    /// dt 초 달린다. 모두 결승선을 지났으면 true.
+    pub fn run(&mut self, dt: f32) -> bool {
+        self.t += dt;
+        let lap = self.kind.lap_len().max(1.0);
+        let before = self.leader();
+        for k in 0..self.count() {
+            if self.progress[k] >= self.laps as f32 {
+                continue;
+            }
+            let p = self.progress[k].rem_euclid(1.0);
+            let v = self.runners[k].step(self.kind, p, self.t, dt);
+            self.speed[k] = v;
+            self.progress[k] += v / lap * dt;
+            if self.progress[k] >= self.laps as f32 {
+                self.finish.push(k);
+            }
+        }
+        let after = self.leader();
+        if after != before && self.progress[after] > 0.6 {
+            self.lead_changes += 1;
+        }
+        self.finish.len() == self.count()
     }
 }
 

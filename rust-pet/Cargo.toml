@@ -1,9 +1,9 @@
 [package]
 name = "rust-pet"
-version = "4.0.1"
+version = "4.1.0"
 edition = "2021"
 rust-version = "1.70"
-description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 v4.0.0 — Three.js 큰 마을 · 정점 색 굽기로 60fps · 새 뇌(n-gram 표·Sparse Attention·로봇별 MoE) · 태양광 협동조합 경제, 외부 크레이트 0개"
+description = "듣고 표정으로 답하는 순수 러스트 120-상태 감정 펫 마을 v4.1.0 — Three.js 큰 마을 · 정점 색 굽기로 60fps · 새 뇌(n-gram 표·Sparse Attention·로봇별 MoE) · 태양광 협동조합 경제, 외부 크레이트 0개"
 license = "MIT"
 
 [lib]
@@ -27,6 +27,11 @@ path = "src/bin/econ_demo.rs"
 [[bin]]
 name = "coop_sim"
 path = "src/bin/coop_sim.rs"
+
+# 자기개선 두뇌(경계 탐색 + Holdout 게이트 + EWC) 표 — APK 에는 안 들어간다.
+[[bin]]
+name = "brain_selfplay"
+path = "src/bin/brain_selfplay.rs"
 
 # 뇌 정확도 표 — 새 뇌를 같은 학습·같은 평가로 다시 재 본다(APK 에는 안 들어간다).
 [[bin]]

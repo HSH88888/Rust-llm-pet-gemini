@@ -192,6 +192,85 @@ impl Brain {
         &self.taught
     }
 
+    /// 가르친 문장 전부(자기개선이 경계 탐색 재료로 쓴다).
+    pub(crate) fn taught_all(&self) -> &Vec<Taught> {
+        &self.taught
+    }
+
+    /// 방금 기억한 문장 하나를 지운다(자기개선이 그 말투를 되돌릴 때).
+    pub(crate) fn forget_one(&mut self, text: &str) {
+        let needle = normalize(text);
+        if let Some(i) = self.taught.iter().position(|t| t.text == needle && t.robot.is_none()) {
+            self.taught.remove(i);
+            self.dirty = true;
+        }
+    }
+
+    /// 가르친 목록을 되돌린다(자기개선 게이트가 망각을 되돌릴 때).
+    pub(crate) fn restore_taught(&mut self, v: Vec<Taught>) {
+        self.taught = v;
+        self.dirty = true;
+    }
+
+    /// 기억만 한다(가중치는 그대로) — 자기개선이 경계 문장을 "기억"으로 굳힐 때.
+    /// 가중치를 건드리지 않으므로 잊을 것이 없다.
+    pub(crate) fn remember_only(&mut self, text: &str, state: usize) {
+        let state = state.min(STATE_COUNT - 1);
+        let needle = normalize(text);
+        if let Some(slot) = self.taught.iter_mut().find(|t| t.text == needle && t.robot.is_none()) {
+            slot.state = state as u16;
+        } else {
+            self.taught.push(Taught { text: needle, state: state as u16, robot: None });
+            if self.taught.len() > TAUGHT_LIMIT {
+                let extra = self.taught.len() - TAUGHT_LIMIT;
+                self.taught.drain(0..extra);
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// 가중치만 아주 조금 움직인다(기억은 건드리지 않는다) — 자기개선의 EWC 대상.
+    pub(crate) fn light_step(&mut self, text: &str, state: usize, lr: f32) {
+        let state = state.min(STATE_COUNT - 1);
+        let x = encode(text);
+        let toks = tokenize(text);
+        let te = teacher::target(state / VARIANT_COUNT, state % VARIANT_COUNT);
+        let mut goal = [0.0f32; OUT];
+        for i in 0..OUT {
+            goal[i] = 0.92 * if i == state { 1.0 } else { 0.0 } + 0.08 * te[i];
+        }
+        let lr = Lr { out: lr, hidden: lr * 0.15, emb: lr * 0.8, attn: lr * 0.1, expert: lr * 0.5, router: 0.0 };
+        self.model.train_step(&x, &toks, None, &goal, lr);
+        self.dirty = true;
+    }
+
+    /// 저장을 미루고 가르친다 — 자기개선 루프가 수십 번 가르칠 때 매번 파일을 쓰지 않게.
+    pub(crate) fn teach_quiet(&mut self, text: &str, state: usize) {
+        let state = state.min(STATE_COUNT - 1);
+        let x = encode(text);
+        let toks = tokenize(text);
+        let te = teacher::target(state / VARIANT_COUNT, state % VARIANT_COUNT);
+        let mut goal = [0.0f32; OUT];
+        for i in 0..OUT {
+            goal[i] = 0.92 * if i == state { 1.0 } else { 0.0 } + 0.08 * te[i];
+        }
+        let lr = Lr { out: 0.40, hidden: 0.07, emb: 0.35, attn: 0.04, expert: 0.30, router: 0.0 };
+        for _ in 0..2 {
+            self.model.train_step(&x, &toks, None, &goal, lr);
+        }
+        let needle = normalize(text);
+        if let Some(slot) = self.taught.iter_mut().find(|t| t.text == needle && t.robot.is_none()) {
+            slot.state = state as u16;
+        } else {
+            self.taught.push(Taught { text: needle, state: state as u16, robot: None });
+            if self.taught.len() > TAUGHT_LIMIT {
+                let extra = self.taught.len() - TAUGHT_LIMIT;
+                self.taught.drain(0..extra);
+            }
+        }
+        self.dirty = true;
+    }
+
     fn bias(&self, robot: Option<usize>) -> Option<[f32; EXPERTS]> {
         robot.and_then(|r| self.personas.get(r)).map(|p| p.bias())
     }

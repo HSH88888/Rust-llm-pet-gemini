@@ -219,6 +219,9 @@
     parked: []
   };
 
+  /// 이 거리(m) 밖의 로봇은 대체 메시 하나로 그린다(v4.1.0).
+  var LOD_FAR = 30;
+
   // ------------------------------------------------------------ 카메라
   function eyeHeight(p) { return (p.ride ? 1.0 : 0.0); }
   function updateCamera(dt) {
@@ -252,6 +255,19 @@
       return;
     }
     var c2 = app.cam;
+    // 그랑프리 출발선으로 부드럽게 이동 — 사용자가 화면을 만지면 곧바로 수동 시점으로 풀린다.
+    if (app.camGoal) {
+      var k = clamp((dt || 0.016) * 1.6, 0, 0.25);
+      c2.tx += (app.camGoal.tx - c2.tx) * k;
+      c2.tz += (app.camGoal.tz - c2.tz) * k;
+      if (app.camGoal.dist !== undefined) c2.dist += (app.camGoal.dist - c2.dist) * k;
+      if (app.camGoal.el !== undefined) c2.el += (app.camGoal.el - c2.el) * k;
+      if (app.camGoal.az !== undefined) c2.az += (app.camGoal.az - c2.az) * k;
+      var ddx = app.camGoal.tx - c2.tx, ddz = app.camGoal.tz - c2.tz;
+      if (ddx * ddx + ddz * ddz < 0.04 && (!app.camGoal.dist || Math.abs(app.camGoal.dist - c2.dist) < 0.3)) {
+        app.camGoal = null;
+      }
+    }
     c2.dist   = clamp(c2.dist, 2.0, 420);
     c2.el = clamp(c2.el, 0.12, 1.45);
     var target = new T.Vector3(c2.tx, 0.6, c2.tz);
@@ -551,6 +567,28 @@
     return r;
   }
 
+  // ------------------------------------------------------------ 먼 로봇 대체 메시 (v4.1.0 · 30마리 60fps)
+  // 로봇 한 마리는 구운 뒤에도 20여 개 메시다. 33마리를 다 그리면 그리기 호출이 40% 늘어
+  // 폰에서 60fps 여유가 줄어든다. 그래서 **카메라에서 먼 로봇**(28m 밖, 선택·대화·운전 중이
+  // 아닌)은 같은 생김새의 3조각짜리 대체 메시 하나로 그린다(구워서 1번의 그리기 호출).
+  function farProxyFor(p) {
+    var g = new T.Group();
+    var body = MV.mat(hexColor(p.color), { metal: 0.05, rough: 0.72 });
+    var accent = MV.mat(hexColor(p.accent), { metal: 0.05, rough: 0.62 });
+    var dark = MV.mat(0x2a2c33, { metal: 0.1, rough: 0.8 });
+    MV.box(g, 0.22, 0.20, 0.52, null, 0.00, 0.10, 0.23, { material: dark, shadow: false });
+    MV.box(g, 0.22, 0.20, 0.52, null, 0.00, 0.10, -0.23, { material: dark, shadow: false });
+    MV.rbox(g, 0.64, 0.38, 0.42, 0.08, null, 0, 0.38, 0, { material: body, shadow: false });
+    MV.rbox(g, 0.5, 0.1, 0.34, 0.04, null, 0, 0.60, 0, { material: accent, shadow: false });
+    MV.rbox(g, 0.56, 0.28, 0.28, 0.06, null, 0, 0.80, 0, { material: body, shadow: false });
+    MV.rbox(g, 0.46, 0.10, 0.24, 0.03, null, 0, 0.86, 0.02, { material: accent, shadow: false });
+    if (MV.flatten) {
+      try { MV.flatten(g); } catch (e) { /* 굽기 실패해도 그린다 */ }
+    }
+    g.traverse(function (o) { o.userData.petIndex = p.id; });
+    return g;
+  }
+
   function rebuildRobots() {
     app.robots.forEach(function (r) { if (r && r.group) MV.actors.remove(r.group); });
     app.robots = [];
@@ -769,6 +807,13 @@
         }
       }
     });
+    // 그랑프리 카메라 — 새 대회(seq)가 열리면 출발선·심판 자리로 초점을 옮긴다.
+    if (w.focus && w.focus.kind === 'grandprix') {
+      if (app.grandFocusSeq !== w.focus.seq) {
+        app.grandFocusSeq = w.focus.seq;
+        app.camGoal = { tx: (w.focus.x || 0) * MV.S, tz: (w.focus.z || 0) * MV.S, dist: 32, el: 0.40 };
+      }
+    }
     // 밤낮
     var hour = w.time ? w.time.hour : 12;
     applyTime(hour, w.time ? w.time.night : false, w.time && w.time.daylight !== undefined ? w.time.daylight : 1);
@@ -1086,9 +1131,26 @@
         }
         if (g.scale.x !== 1) g.scale.setScalar(1);
       }
-      if (hidden || !visible) {
+      // v4.1.0 — 먼 로봇은 대체 메시로(그리기 호출 절약). 선택·대화·운전·탑승 중이면 늘 상세히.
+      var far = false;
+      if (!hidden && visible && app.interior < 0 && !p.driving && !seat && i !== app.selected && !talk) {
+        var dx = g.position.x - camera.position.x, dz = g.position.z - camera.position.z;
+        far = (dx * dx + dz * dz) > LOD_FAR * LOD_FAR;
+      }
+      if (far) {
+        if (!r.proxy) { r.proxy = farProxyFor(p); MV.actors.add(r.proxy); }
+        r.proxy.visible = true;
+        r.proxy.position.copy(g.position);
+        r.proxy.rotation.y = r.face;
+        g.visible = false;
+        r.label.visible = false;
+        r.iconHolder.visible = false;
+        if (r.kart) r.kart.visible = false;
+      } else if (hidden || !visible) {
+        if (r.proxy) r.proxy.visible = false;
         g.visible = false;
       } else {
+        if (r.proxy) r.proxy.visible = false;
         g.visible = true;
       }
       // 대화 중이면 상대를 마주 본다(엔진도 고정하지만, 걸어오는 사이에도 시선이 먼저 간다).
@@ -1109,14 +1171,16 @@
           if (!r.kart) r.kart = MV.makeKart(MV.actors, hexColor(p.color));
           r.kart.visible = true;
           r.kart.position.set(g.position.x, g.position.y, g.position.z);
-          r.kart.rotation.y = r.face;
+          // 카트 정면은 +X, 로봇 정면은 +Z — 로봇이 트랙 진행 방향을 보게 90° 돌린다(v4.1.0 수정).
+          r.kart.rotation.y = r.face - Math.PI / 2;
+          // 운전석 바닥(0.30m)에 발을 딛게 올린다.
           g.position.y += 0.30;
         } else if (r.kart) {
           r.kart.visible = false;
         }
       }
-      // 이름표·이모지는 로봇이 설 때만, 화면을 향하게
-      var showLabel = !hidden && visible && app.interior < 0 && !p.ride;
+      // 이름표·이모지는 로봇이 설 때만, 화면을 향하게(먼 대체 메시에는 붙이지 않는다).
+      var showLabel = !hidden && visible && !far && app.interior < 0 && !p.ride;
       r.label.visible = showLabel;
       r.iconHolder.visible = showLabel;
       if (showLabel) {
@@ -1136,6 +1200,8 @@
       touch.active = true; touch.multi = false; touch.moved = false; touch.acc = 0;
       touch.x = touch.startX = t.clientX; touch.y = touch.startY = t.clientY;
       touch.at = Date.now();
+      // 사용자가 화면을 만지면 자동 카메라(그랑프리 출발선)는 즉시 수동으로 풀린다.
+      app.camGoal = null;
     } else if (e.touches.length >= 2) {
       touch.multi = true; touch.active = false;
       touch.dist = dist2(e.touches[0], e.touches[1]);
@@ -1424,6 +1490,29 @@
       });
     },
     cam: function () { return { tx: app.cam.tx, tz: app.cam.tz, az: app.cam.az, el: app.cam.el, dist: app.cam.dist }; },
+    karts: function () {
+      // 운전석에 올라탄 카트 — 차체 정면(+X)과 진행 방향이 맞는지 검사한다.
+      return app.robots.map(function (r) {
+        if (!r || !r.kart || !r.kart.visible) return null;
+        var v = new T.Vector3(1, 0, 0).applyQuaternion(r.kart.quaternion);
+        return {
+          id: r.data && r.data.id,
+          name: r.data && r.data.name,
+          x: r.kart.position.x, z: r.kart.position.z,
+          fx: v.x, fz: v.z, ry: r.kart.rotation.y,
+          riderY: r.group.position.y, kartY: r.kart.position.y
+        };
+      }).filter(Boolean);
+    },
+    lod: function () {
+      var far = 0, near = 0;
+      app.robots.forEach(function (r) {
+        if (!r) return;
+        if (r.proxy && r.proxy.visible) far++;
+        else if (r.group.visible) near++;
+      });
+      return { far: far, near: near, lodFar: LOD_FAR };
+    },
     parked: function () {
       return app.parked.map(function (c) {
         var v = new T.Vector3(1, 0, 0).applyQuaternion(c.quaternion);

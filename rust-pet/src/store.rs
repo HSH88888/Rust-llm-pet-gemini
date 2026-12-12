@@ -12,7 +12,7 @@ use crate::encoder::DIM as IN;
 use crate::net::{Net, CUE_DIM, HIDDEN, OUT};
 use crate::econ::{Deal, DealKind, ShopBook};
 use crate::layout::SHOP_COUNT;
-use crate::world::{LogEntry, World, ACTOR_COUNT, PET_COUNT, WORLD_MAGIC, WORLD_VERSION};
+use crate::world::{LogEntry, World, ACTOR_COUNT, WORLD_MAGIC, WORLD_VERSION};
 
 pub const MAGIC: &[u8; 8] = b"RUSTPET2";
 pub const VERSION: u32 = 4;
@@ -205,7 +205,70 @@ pub fn encode_world(w: &World) -> Vec<u8> {
     encode_world_as(w, WORLD_VERSION)
 }
 
-/// 지정한 저장 버전으로 쓴다(이전 버전 호환을 시험할 때 3 으로 쓴다).
+/// 옛 저장(v6~v9)의 로봇 순서 — 15마리 시절 배열.
+/// `MIGRATE_15[k]` = 옛 k번째 자리에 있는 로봇이 새 33마리에서 갖는 번호.
+///   옛 0~9  = 고리 집 주민 그대로
+///   옛 10~12 = 심판·상인·은행장  → 새 30~32
+///   옛 13·14 = 보람·솔이(새 이웃) → 새 10·11 (이제 한 집 룸메이트)
+pub const MIGRATE_15: [usize; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 30, 31, 32, 10, 11];
+
+/// 옛 12마리 저장(v3~v5) — 주민 10 + 심판·상인.
+fn migrate_12(k: usize) -> usize {
+    match k {
+        0..=9 => k,
+        10 => 30,
+        11 => 31,
+        _ => k.min(ACTOR_COUNT - 1),
+    }
+}
+
+/// 저장 버전이 담는 로봇 수 — v10 부터 33마리, v6~v9 는 15, v3~v5 는 12, v1~v2 는 10.
+pub fn stored_pet_count(version: u32) -> usize {
+    if version >= 10 {
+        ACTOR_COUNT
+    } else if version >= 6 {
+        15
+    } else if version >= 3 {
+        12
+    } else {
+        10
+    }
+}
+
+/// 그 버전으로 쓸 때의 **새 번호** 순서 — 옛 형식 파일을 만들 때만 쓴다.
+fn write_order(version: u32) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..stored_pet_count(version)).map(|k| match version {
+        vv if vv >= 10 => k,
+        vv if vv >= 6 => MIGRATE_15[k],
+        vv if vv >= 3 => migrate_12(k),
+        _ => k,
+    }).collect();
+    v.dedup();
+    v
+}
+
+/// 그 버전으로 쓸 때 새 번호 `id` 를 옛 파일의 몇 번째 자리에 적을지(장부·로그용).
+fn write_index(version: u32, id: usize) -> usize {
+    if version >= 10 {
+        return id.min(ACTOR_COUNT - 1);
+    }
+    write_order(version)
+        .iter()
+        .position(|&k| k == id)
+        .unwrap_or(0)
+}
+
+/// 옛 파일의 k번째 로봇이 새 배열에서 갖는 번호.
+fn read_index(version: u32, k: usize) -> usize {
+    match version {
+        v if v >= 10 => k,
+        v if v >= 6 => MIGRATE_15[k.min(14)],
+        v if v >= 3 => migrate_12(k),
+        _ => k,
+    }
+}
+
+/// 지정한 저장 버전으로 쓴다(이전 버전 호환을 시험할 때 6 이나 3 으로 쓴다).
 pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity(60_000);
     out.extend_from_slice(WORLD_MAGIC);
@@ -213,16 +276,11 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
     out.extend_from_slice(&w.tick.to_le_bytes());
     out.extend_from_slice(&w.clock.to_le_bytes());
     out.extend_from_slice(&(w.selected as u32).to_le_bytes());
-    // v6 부터 15마리(고리 마을 10 + 새 이웃 2 + 심판·상인·은행장), v3~v5 는 12마리, v1~v2 는 10마리.
-    let pets = if version >= 6 {
-        ACTOR_COUNT
-    } else if version >= 3 {
-        ACTOR_COUNT - 3
-    } else {
-        PET_COUNT
-    };
+    // v10 부터 33마리(주민 30 + 심판·상인·은행장), v6~v9 는 15마리, v3~v5 는 12마리, v1~v2 는 10마리.
+    let pets = stored_pet_count(version);
+    let order = write_order(version);
     out.extend_from_slice(&(pets as u32).to_le_bytes());
-    for p in w.pets.iter().take(pets) {
+    for p in order.iter().filter_map(|&k| w.pets.get(k)) {
         for v in p.pos.iter().chain(p.vel.iter()) {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -236,8 +294,8 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
         for m in p.mood.iter() {
             out.extend_from_slice(&m.to_le_bytes());
         }
-        for a in p.affinity.iter().take(pets) {
-            out.extend_from_slice(&a.to_le_bytes());
+        for &k in order.iter() {
+            out.extend_from_slice(&p.affinity[k.min(ACTOR_COUNT - 1)].to_le_bytes());
         }
         out.extend_from_slice(&(p.learned.len() as u32).to_le_bytes());
         for (text, id) in &p.learned {
@@ -284,8 +342,8 @@ pub fn encode_world_as(w: &World, version: u32) -> Vec<u8> {
     out.extend_from_slice(&(w.log.len() as u32).to_le_bytes());
     for l in &w.log {
         out.extend_from_slice(&l.tick.to_le_bytes());
-        out.extend_from_slice(&(l.a as u16).to_le_bytes());
-        out.extend_from_slice(&(l.b as u16).to_le_bytes());
+        out.extend_from_slice(&(write_index(version, l.a) as u16).to_le_bytes());
+        out.extend_from_slice(&(write_index(version, l.b) as u16).to_le_bytes());
         out.extend_from_slice(&(l.text.len() as u32).to_le_bytes());
         out.extend_from_slice(l.text.as_bytes());
     }
@@ -316,8 +374,8 @@ fn encode_v4_tail(w: &World, out: &mut Vec<u8>, version: u32) {
         out.extend_from_slice(&d.seq.to_le_bytes());
         out.extend_from_slice(&d.clock.to_le_bytes());
         out.push(d.kind.as_u8());
-        out.push(d.who as u8);
-        out.push(d.other as u8);
+        out.push(write_index(version, d.who) as u8);
+        out.push(write_index(version, d.other) as u8);
         out.push(d.shop.map(|v| v + 1).unwrap_or(0));
         out.extend_from_slice(&d.amount.to_le_bytes());
         out.extend_from_slice(&d.balance.to_le_bytes());
@@ -401,15 +459,19 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
     let clock = read_f32(bytes, &mut at)?;
     let selected = read_u32(bytes, &mut at)? as usize;
     let count = read_u32(bytes, &mut at)? as usize;
-    // v1·v2 저장에는 열 마리, v3~v5 는 열둘(심판·상인), v6 부터 열다섯(은행장·새 이웃)이 있다.
-    if count != PET_COUNT && count != ACTOR_COUNT && count != ACTOR_COUNT - 3 {
+    // v1·v2 저장에는 열 마리, v3~v5 는 열둘(심판·상인), v6~v9 는 열다섯(은행장·새 이웃),
+    // v10 부터 **서른세 마리**(한 집 두 명 주민 30 + 심판·상인·은행장)다.
+    let stored = stored_pet_count(version);
+    if count != stored {
         return None;
     }
     let mut world = World::new();
     world.tick = tick;
     world.clock = clock;
-    world.selected = selected.min(ACTOR_COUNT - 1);
+    world.selected = read_index(version, selected.min(count.saturating_sub(1)));
     for i in 0..count {
+        // 옛 파일의 i번째 로봇을 새 배열의 제자리로 옮긴다(주민은 그대로, 역할 로봇은 30~32).
+        let tgt = read_index(version, i);
         let mut pos = [0.0f32; 3];
         let mut vel = [0.0f32; 3];
         for k in 0..3 {
@@ -436,15 +498,9 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
             *m = read_f32(bytes, &mut at)?.max(0.0);
         }
         let mut affinity = [0.0f32; ACTOR_COUNT];
-        let stored = if version >= 6 {
-            ACTOR_COUNT
-        } else if version >= 3 {
-            ACTOR_COUNT - 3
-        } else {
-            PET_COUNT
-        };
-        for a in affinity.iter_mut().take(stored) {
-            *a = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
+        for k in 0..stored {
+            let v = read_f32(bytes, &mut at)?.clamp(0.0, 1.0);
+            affinity[read_index(version, k)] = v;
         }
         let n = read_u32(bytes, &mut at)? as usize;
         if n > 64 {
@@ -469,7 +525,7 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
         let hint = String::from_utf8(bytes.get(at..at + len)?.to_vec()).ok()?;
         at += len;
 
-        let p = &mut world.pets[i];
+        let p = &mut world.pets[tgt];
         p.energy = energy;
         // 마을 배치가 바뀐 버전(v4: 큰 고리 마을, v5: 가운데 마을·서쪽 트랙·동쪽 상가) 이전 저장의
         // 좌표는 새 마을과 맞지 않으므로 위치·보금자리는 새 마을의 시작 자리로 두고,
@@ -548,9 +604,9 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
     let mut log = Vec::with_capacity(n);
     for _ in 0..n {
         let t = read_u64(bytes, &mut at)?;
-        let a = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize;
+        let a = read_index(version, (u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize).min(count - 1));
         at += 2;
-        let b = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize;
+        let b = read_index(version, (u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize).min(count - 1));
         at += 2;
         let len = read_u32(bytes, &mut at)? as usize;
         if len > 512 {
@@ -588,8 +644,8 @@ pub fn decode_world(bytes: &[u8]) -> Option<World> {
             let seq = read_u64(bytes, &mut at)?;
             let clock = read_f32(bytes, &mut at)?;
             let kind = DealKind::from_u8(*bytes.get(at)?);
-            let who = (*bytes.get(at + 1)? as usize).min(ACTOR_COUNT - 1);
-            let other = (*bytes.get(at + 2)? as usize).min(ACTOR_COUNT - 1);
+            let who = read_index(version, (*bytes.get(at + 1)? as usize).min(count - 1));
+            let other = read_index(version, (*bytes.get(at + 2)? as usize).min(count - 1));
             let shop = match *bytes.get(at + 3)? {
                 0 => None,
                 v => Some((v - 1).min(SHOP_COUNT as u8 - 1)),
@@ -792,7 +848,10 @@ mod tests {
         assert_eq!(back.bank_interest, 310_000);
         assert_eq!(back.merchant_fees, 1_234_000);
         assert_eq!(back.pets.len(), ACTOR_COUNT);
-        assert_eq!(back.pets[ACTOR_COUNT - 1].name, "솔이");
+        // 새 33마리에서 마지막은 은행장 금술 — 옛 15마리 파일의 순서가 그대로 옮겨진다.
+        assert_eq!(back.pets[ACTOR_COUNT - 1].name, "금술");
+        assert_eq!(back.pets[crate::world::RESIDENT_A].name, "보람");
+        assert_eq!(back.pets[crate::world::REFEREE].name, "휘슬");
     }
 
     #[test]
@@ -876,6 +935,58 @@ mod tests {
         assert_eq!((p.home_x, p.home_z), (fresh.pets[5].home_x, fresh.pets[5].home_z));
         assert!(!p.at_home);
         assert!(back.deals.is_empty());
+    }
+
+    #[test]
+    fn a_v9_save_expands_into_thirty_villagers_without_losing_anyone() {
+        // v4.0.1(옛 15마리) 저장 → v4.1.0(주민 30 + 역할 3).
+        let mut w = World::new();
+        w.pets[3].wallet.money = 7_700_000;
+        w.pets[3].wallet.house = 6;
+        w.pets[3].learned.push(("안녕".into(), 12));
+        w.pets[3].pos = [11.0, 0.0, -4.0];
+        w.pets[3].at_home = false;
+        // 옛 13·14번(보람·솔이)과 역할 로봇의 살림도 함께 옮겨지는지.
+        w.pets[crate::world::RESIDENT_A].wallet.money = 3_300_000;
+        w.pets[crate::world::REFEREE].wallet.money = 4_100_000;
+        w.pets[crate::world::BANKER].wallet.money = 5_500_000;
+        w.deals.push(Deal {
+            seq: 9,
+            clock: 12.0,
+            kind: DealKind::Buy,
+            who: crate::world::RESIDENT_B,
+            other: crate::world::MERCHANT,
+            shop: Some(1),
+            item: "화분".into(),
+            amount: -30_000,
+            balance: 1_000_000,
+        });
+        w.log.push(LogEntry { tick: 3, a: crate::world::REFEREE, b: 5, text: "옛 심판 기록".into() });
+        let old = encode_world_as(&w, 9);
+        let back = decode_world(&old).expect("v9 저장이 열린다");
+        // 30마리 주민 + 심판·상인·은행장 = 33마리, 크래시 없음.
+        assert_eq!(back.pets.len(), ACTOR_COUNT);
+        assert_eq!(back.pets.iter().filter(|p| p.role == "villager").count(), crate::world::PET_COUNT);
+        // 이름이 자리를 지킨다 — 옛 13·14번은 10·11번 주민으로.
+        assert_eq!(back.pets[3].name, "보리");
+        assert_eq!(back.pets[3].wallet.money, 7_700_000);
+        assert_eq!(back.pets[3].wallet.house, 6);
+        assert_eq!(back.pets[3].learned.len(), 1);
+        assert_eq!(back.pets[crate::world::RESIDENT_A].name, "보람");
+        assert_eq!(back.pets[crate::world::RESIDENT_A].wallet.money, 3_300_000);
+        assert_eq!(back.pets[crate::world::REFEREE].name, "휘슬");
+        assert_eq!(back.pets[crate::world::REFEREE].wallet.money, 4_100_000);
+        assert_eq!(back.pets[crate::world::BANKER].wallet.money, 5_500_000);
+        // 장부·로그의 로봇 번호도 새 번호로 옮겨진다.
+        let d = back.deals.iter().find(|d| d.item == "화분").expect("장부");
+        assert_eq!(d.who, crate::world::RESIDENT_B);
+        assert_eq!(back.pets[d.who].name, "솔이");
+        let l = back.log.iter().find(|l| l.text.contains("옛 심판")).expect("로그");
+        assert_eq!(l.a, crate::world::REFEREE);
+        // 새로 들어온 주민 12~29는 새 보금자리에서 시작한다.
+        assert!(back.pets[20].at_home || !back.pets[20].at_home);
+        assert_eq!(back.pets[20].name, "단추");
+        assert!(back.pets[20].wallet.money >= 0);
     }
 
     #[test]

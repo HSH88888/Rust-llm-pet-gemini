@@ -289,6 +289,21 @@ impl PetBrain {
     }
 
     /// 보고용 — 뇌 구성과 말뭉치 크기
+    /// 자기개선 한 번(antigravity 하이브리드) — 경계 탐색 + Holdout 게이트 + EWC.
+    /// 바뀐 뇌는 저장 대기로 표시한다.
+    pub fn self_improve(&mut self, rounds: usize, limit: usize, lambda: f32) -> crate::selfplay::HybridReport {
+        let r = self.inner.self_improve(rounds, limit, lambda);
+        if r.learned > 0 {
+            self.mark_dirty();
+        }
+        r
+    }
+
+    /// 자기개선 보고를 한 줄로(빈 보고면 "—").
+    pub fn describe_self_improve(r: &crate::selfplay::HybridReport) -> String {
+        crate::brain_v2::Brain::describe_self_improve(r)
+    }
+
     pub fn describe(&self) -> String {
         let (total, warm, wide, twist) = corpus_stats();
         format!(

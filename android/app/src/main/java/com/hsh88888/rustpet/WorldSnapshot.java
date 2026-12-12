@@ -21,6 +21,8 @@ public final class WorldSnapshot {
 
     // ---- 경제
     public RaceState race;
+    /** 그랑프리(4~8마리 · 20~30바퀴) — 없으면 null(v4.1.0) */
+    public GrandPrixState grand;
     public int shopVisits;
     public long shopRevenue;
     public int racesRun;
@@ -65,6 +67,7 @@ public final class WorldSnapshot {
         for (Object o : MiniJson.asArray(m.get("talk"))) w.talk.add(Talk.parse(o));
         Object race = m.get("race");
         w.race = race instanceof Map ? RaceState.parse(race) : null;
+        w.grand = GrandPrixState.parse(m.get("grand"));
         Map<String, Object> shop = MiniJson.asObject(m.get("shop"));
         w.shopVisits = MiniJson.i(shop.get("visits"), 0);
         w.shopRevenue = MiniJson.l(shop.get("revenue"), 0L);

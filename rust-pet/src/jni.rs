@@ -427,6 +427,25 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTeach(
     }))
 }
 
+/// 자기개선 두뇌 루프 한 번 — 백그라운드 서비스가 몇 시간에 한 번 부른다(v4.1.0).
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSelfImprove(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+) -> JString {
+    json_guard!(env, with_session(handle, |s| {
+        let r = s.brain.self_improve(2, 40, 0.18);
+        let line = crate::brain_v2::Brain::describe_self_improve(&r);
+        s.world.note_self_improve(&line);
+        if r.learned > 0 {
+            let _ = s.brain.save_if_dirty();
+        }
+        let _ = s.world.save();
+        json::world_json(&s.world)
+    }))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldVisit(
     env: JniEnv,
