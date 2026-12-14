@@ -21,8 +21,10 @@ public final class WorldSnapshot {
 
     // ---- 경제
     public RaceState race;
-    /** 그랑프리(4~8마리 · 20~30바퀴) — 없으면 null(v4.1.0) */
+    /** 그랑프리(4~8마리 · 자동차 40~50바퀴) — 없으면 null(v4.1.0) */
     public GrandPrixState grand;
+    /** 경기 뒤 시상식 — 우승자가 포디움에 오르는 몇 초(v4.1.2) */
+    public CeremonyState ceremony;
     public int shopVisits;
     public long shopRevenue;
     public int racesRun;
@@ -68,6 +70,7 @@ public final class WorldSnapshot {
         Object race = m.get("race");
         w.race = race instanceof Map ? RaceState.parse(race) : null;
         w.grand = GrandPrixState.parse(m.get("grand"));
+        w.ceremony = CeremonyState.parse(m.get("ceremony"));
         Map<String, Object> shop = MiniJson.asObject(m.get("shop"));
         w.shopVisits = MiniJson.i(shop.get("visits"), 0);
         w.shopRevenue = MiniJson.l(shop.get("revenue"), 0L);

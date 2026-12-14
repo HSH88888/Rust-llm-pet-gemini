@@ -57,25 +57,47 @@
     this.z = new Float64Array(cap);
     this.yaw = new Float64Array(cap);
     this.snap = new Uint8Array(cap);
+    // 경주차 전용 — 서킷 **진행도**(바퀴)와 차선 오프셋. -1 이면 그냥 좌표로 잇는다.
+    //  (0.5초에 100m 를 달려도 곡선을 제대로 따라가게, 진행도로 이어 그린다 — v4.1.2)
+    this.pg = new Float64Array(cap);
+    this.off = new Float64Array(cap);
     this.out = { x: 0, y: 0, z: 0, yaw: 0, snap: false, empty: true };
   }
-  Track.prototype.push = function (t, x, y, z, yaw) {
+  Track.prototype.push = function (t, x, y, z, yaw, pg, off) {
     var cap = this.cap, i = this.w, q = (this.w - 1 + cap) % cap;
     var jump = false;
+    // 서킷 위를 달리는 주자(자동차 경기)는 한 틱에 8~60m 를 가는 것이 정상이다 —
+    // 좌표가 멀다고 순간이동으로 보면 매 틱 끊긴다(v4.1.2). 진행도로 이어 그리고,
+    // 점프 판정은 화면 복귀·높이 변화만 본다.
+    var path = pg !== undefined && pg !== null && pg >= 0 && this.pg[q] >= 0;
     if (this.n > 0) {
       var gap = t - this.t[q];
       var dx = x - this.x[q], dz = z - this.z[q];
-      if (gap > 1.6) jump = true;                                // 화면 복귀·일시정지
-      else if (Math.sqrt(dx * dx + dz * dz) > SNAP_DIST) jump = true;  // 텔레포트
-      else if (Math.abs(y - this.y[q]) > 1.2) jump = true;        // 기구 탑승·하차
+      if (gap > 1.6) jump = true;                                       // 화면 복귀·일시정지
+      else if (!path && Math.sqrt(dx * dx + dz * dz) > SNAP_DIST) jump = true;  // 텔레포트
+      else if (Math.abs(y - this.y[q]) > 1.2) jump = true;              // 기구 탑승·하차
     }
     this.yaw[i] = this.n > 0 ? this.yaw[q] + wrapPi(yaw - this.yaw[q]) : yaw;
     this.t[i] = t; this.x[i] = x; this.y[i] = y; this.z[i] = z;
+    this.pg[i] = (pg === undefined || pg === null) ? -1 : pg;
+    this.off[i] = off || 0;
     this.snap[i] = jump ? 1 : 0;
     this.w = (i + 1) % cap;
     if (this.n < cap) this.n++;
     return this;
   };
+  /** 서킷 진행도(0..laps)와 차선 오프셋으로 그 순간의 좌표를 만든다. */
+  function circuitAt(pg, off, o) {
+    var q = circuitPoint(pg);
+    var d = circuitDir(pg);
+    // 차선은 진행 방향의 오른쪽 법선 — 엔진 `car_track_point` 와 같은 식.
+    o.x = q[0] + d[1] * off;
+    o.z = q[1] - d[0] * off;
+    // 엔진 yaw 규약: 방향각 + 90° (로봇은 face = π - yaw 로 받는다)
+    o.yaw = Math.atan2(d[1], d[0]) + Math.PI / 2;
+    return o;
+  }
+  var tmpPath = { x: 0, z: 0, yaw: 0 };
   /** rt 초에 보일 좌표 — out 객체를 그대로 돌려준다(프레임당 할당 없음). */
   Track.prototype.at = function (rt) {
     var o = this.out, cap = this.cap;
@@ -89,9 +111,16 @@
       var ahead = rt - this.t[newest];
       o.x = this.x[newest]; o.y = this.y[newest]; o.z = this.z[newest]; o.yaw = this.yaw[newest];
       if (this.n > 1 && dtv > 0.02 && ahead <= EXTRAP && !this.snap[newest]) {
-        o.x += (this.x[newest] - this.x[p2]) / dtv * ahead;
-        o.y += (this.y[newest] - this.y[p2]) / dtv * ahead;
-        o.z += (this.z[newest] - this.z[p2]) / dtv * ahead;
+        if (this.pg[newest] >= 0 && this.pg[p2] >= 0) {
+          // 서킷 위 — 좌표 대신 진행도를 앞으로 이어 그린다.
+          var dp = this.pg[newest] - this.pg[p2];
+          var q = circuitAt(this.pg[newest] + dp / dtv * ahead, this.off[newest], tmpPath);
+          o.x = q.x; o.z = q.z; o.yaw = q.yaw;
+        } else {
+          o.x += (this.x[newest] - this.x[p2]) / dtv * ahead;
+          o.y += (this.y[newest] - this.y[p2]) / dtv * ahead;
+          o.z += (this.z[newest] - this.z[p2]) / dtv * ahead;
+        }
       }
       o.snap = false;
       return o;
@@ -111,6 +140,14 @@
     o.y = this.y[older] + (this.y[newer] - this.y[older]) * u;
     o.z = this.z[older] + (this.z[newer] - this.z[older]) * u;
     o.yaw = this.yaw[older] + (this.yaw[newer] - this.yaw[older]) * u;
+    // 서킷 위를 달리는 주자(자동차 경기)는 **곡선을 따라** 잇는다 — 0.5초에 100m 를
+    // 달려도 직선 코드로 코너를 가로지르지 않는다(v4.1.2).
+    if (this.pg[newer] >= 0 && this.pg[older] >= 0 && !this.snap[newer]) {
+      var pg = this.pg[older] + (this.pg[newer] - this.pg[older]) * u;
+      var off = this.off[older] + (this.off[newer] - this.off[older]) * u;
+      var cq = circuitAt(pg, off, tmpPath);
+      o.x = cq.x; o.z = cq.z; o.yaw = cq.yaw;
+    }
     o.snap = false;
     return o;
   };
@@ -225,6 +262,12 @@
   // ------------------------------------------------------------ 카메라
   function eyeHeight(p) { return (p.ride ? 1.0 : 0.0); }
   function updateCamera(dt) {
+    // 검사용 고정 시점(헤드리스 렌더) — 앱 동작에는 쓰지 않는다.
+    if (app.freeCam) {
+      camera.position.set(app.freeCam.p[0], app.freeCam.p[1], app.freeCam.p[2]);
+      camera.lookAt(app.freeCam.t[0], app.freeCam.t[1], app.freeCam.t[2]);
+      return;
+    }
     if (app.eye >= 0 && app.robots[app.eye]) {
       var r = app.robots[app.eye];
       var p = app.pets[app.eye];
@@ -263,6 +306,11 @@
       if (app.camGoal.dist !== undefined) c2.dist += (app.camGoal.dist - c2.dist) * k;
       if (app.camGoal.el !== undefined) c2.el += (app.camGoal.el - c2.el) * k;
       if (app.camGoal.az !== undefined) c2.az += (app.camGoal.az - c2.az) * k;
+      // 목표 높이도 옮긴다 — 시상식처럼 무대가 지면보다 높을 때(기본 0.6m)
+      if (app.camGoal.ty !== undefined) {
+        c2.ty = c2.ty === undefined ? 0.6 : c2.ty;
+        c2.ty += (app.camGoal.ty - c2.ty) * k;
+      }
       var ddx = app.camGoal.tx - c2.tx, ddz = app.camGoal.tz - c2.tz;
       if (ddx * ddx + ddz * ddz < 0.04 && (!app.camGoal.dist || Math.abs(app.camGoal.dist - c2.dist) < 0.3)) {
         app.camGoal = null;
@@ -270,7 +318,7 @@
     }
     c2.dist   = clamp(c2.dist, 2.0, 420);
     c2.el = clamp(c2.el, 0.12, 1.45);
-    var target = new T.Vector3(c2.tx, 0.6, c2.tz);
+    var target = new T.Vector3(c2.tx, c2.ty === undefined ? 0.6 : c2.ty, c2.tz);
     camera.position.set(
       target.x + Math.sin(c2.az) * Math.cos(c2.el) * c2.dist,
       target.y + Math.sin(c2.el) * c2.dist,
@@ -626,12 +674,21 @@
       });
     }
     if (RIDES.coaster && RIDES.coaster.cars.length) {
+      // v4.1.2 — 열차가 레일의 **3D 접선**(오르막·내리막)만큼 같이 기운다.
+      // 예전엔 `rotation.y`(요)만 맞춰서 경사면에서도 차체가 수평으로 떠 있었다.
+      // 규약: 열차 차체는 **+z 가 정면**, `rotation.order='YXZ'` → R = Ry(요)·Rx(피치).
       RIDES.coaster.cars.forEach(function (car, k) {
         var t = ((c * 0.055 - k * 0.012) % 1 + 1) % 1;
         var pos = RIDES.coaster.curve.getPoint(t);
         var tan = RIDES.coaster.curve.getTangent(t);
         car.position.set(pos.x, pos.y + 0.16, pos.z);
+        car.rotation.order = 'YXZ';
         car.rotation.y = Math.atan2(tan.x, tan.z);
+        //  three.js 의 Rx(θ) 는 +z 를 (0, -sinθ, cosθ) 로 보낸다 — 오르막(tan.y>0)에서
+        //  차체 앞이 들리려면 회전은 **음수**다(브리프 그대로 -asin).
+        car.rotation.x = -Math.asin(clamp(tan.y, -0.995, 0.995));
+        car.userData.t = t;
+        car.updateMatrixWorld(true); // 좌석(로봇)이 이 행렬로 자리를 잡는다
       });
     }
     // 서킷 위 자동차 2대 — 트랙을 천천히 돈다.
@@ -680,6 +737,15 @@
   }
 
   // ------------------------------------------------------------ 서킷 경로(화면용)
+  // 시상대(포디움) — 엔진(`layout.rs`)의 `PODIUM_*` 와 같은 값이어야 한다.
+  //  `layout::tests::the_js_podium_matches_the_engine` 가 두 값을 묶어 둔다.
+  var PODIUM_X = -56.0;
+  var PODIUM_Z = 62.0;
+  var PODIUM_YAW = 3.14159265;
+  var PODIUM_STEP_X = [0.0, -2.2, 2.2];
+  var PODIUM_STEP_Y = [1.05, 0.70, 0.40];
+  var PODIUM_STEP_W = 2.0;
+
   var CIRCUIT_CTRL = [
     [-56, 74], [-26, 74], [4, 74], [34, 74], [56, 72.5], [74, 66], [81, 56], [72, 48],
     [56, 49.5], [42, 55.5], [28, 47.5], [14, 55], [0, 47.5], [-14, 55], [-28, 48],
@@ -740,6 +806,267 @@
     }
   })();
 
+  // ------------------------------------------------------------ 시상대 · 시상식 (v4.1.2)
+  // 경기(자동차 레이싱·그랑프리)가 끝나면 엔진이 우승자를 `layout::podium_step` 자리로 옮긴다.
+  // 여기서는 **1·2·3단 포디움 · 배너 · 트로피 · 왕관 · 조명 · 꽃가루**를 그린다.
+  // 시상식이 없을 때는 통째로 숨겨 두므로 그리기 호출이 늘지 않는다(필요할 때 한 번 짓는다).
+  var PODIUM = { g: null, crown: null, rain: null, burst: null, beams: [], risen: 0 };
+  var CER = {
+    seq: -1, active: false, t: 0, duration: 16, winner: -1,
+    data: null, nextBurst: 0.8, shown: false
+  };
+
+  function makeConfetti(n, size) {
+    var geo = new T.BufferGeometry();
+    var pos = new Float32Array(n * 3);
+    var col = new Float32Array(n * 3);
+    var cols = [[1, 0.85, 0.35], [0.95, 0.42, 0.36], [0.45, 0.72, 1.0], [0.55, 0.9, 0.66], [1, 1, 1], [0.85, 0.55, 0.95]];
+    for (var i = 0; i < n; i++) {
+      var c = cols[i % cols.length];
+      col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
+      pos[i * 3] = 0; pos[i * 3 + 1] = -50; pos[i * 3 + 2] = 0;
+    }
+    geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new T.BufferAttribute(col, 3));
+    var mat = new T.PointsMaterial({
+      size: size || 0.24, vertexColors: true, transparent: true, opacity: 0.95,
+      depthWrite: false, sizeAttenuation: true
+    });
+    var pts = new T.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.visible = false;
+    MV.root.add(pts);
+    return { pts: pts, pos: pos, vel: new Float32Array(n * 3), n: n, geo: geo, life: new Float32Array(n) };
+  }
+
+  function buildPodium() {
+    if (PODIUM.g) return PODIUM.g;
+    // 로컬 +z 가 시상대 정면 — 엔진 `podium_yaw()`(π)는 로봇 yaw 규약이라
+    // 로봇이 서는 방향은 화면의 +z 다(face = π - yaw). 그래서 그룹은 돌리지 않는다.
+    var g = MV.group(MV.root, PODIUM_X, 0, PODIUM_Z, 0);
+    var carpet = MV.mat(0x2f6f4e, { rough: 0.92 });
+    var carpetEdge = MV.mat(0xf6f1e2, { rough: 0.9 });
+    var stepMat = [MV.mat(0xe8c46a, { rough: 0.72 }), MV.mat(0xcdd4dc, { rough: 0.7 }), MV.mat(0xd8a074, { rough: 0.75 })];
+    var capMat = MV.mat(0xfbf7ec, { rough: 0.85 });
+    // 초록 카펫 + 흰 테두리
+    MV.box(g, 8.6, 0.06, 5.6, null, 0, 0.03, 1.5, { material: carpet });
+    MV.box(g, 8.9, 0.04, 0.24, null, 0, 0.05, 4.35, { material: carpetEdge, shadow: false });
+    MV.box(g, 0.24, 0.04, 5.6, null, -4.35, 0.05, 1.5, { material: carpetEdge, shadow: false });
+    MV.box(g, 0.24, 0.04, 5.6, null, 4.35, 0.05, 1.5, { material: carpetEdge, shadow: false });
+    // 1·2·3단 — 엔진이 로봇을 올리는 자리와 같은 좌표·높이
+    for (var k = 0; k < 3; k++) {
+      var w = PODIUM_STEP_W, h = PODIUM_STEP_Y[k], x = PODIUM_STEP_X[k];
+      MV.box(g, w, h, w, null, x, h / 2, 0, { material: stepMat[k] });
+      // 단 정면에 흰 번호판 — 1·2·3 이 한눈에 보인다.
+      MV.box(g, 1.0, 0.62, 0.06, null, x, h * 0.55, w / 2 + 0.01,
+        { material: capMat, shadow: false });
+      MV.textPlane(g, [String(k + 1)], 0.62, x, h * 0.55, w / 2 + 0.05, 0.62,
+        { px: 110, color: '#3b3a36', pad: 0.24, bg: 'rgba(255,252,244,0.94)' });
+    }
+    // 뒤쪽 배너 아치 — 포디움에서 4m 뒤, 로봇 머리보다 높게(로봇을 가리지 않게).
+    var pole = MV.mat(0xdfe3e6, { metal: 0.4, rough: 0.4 });
+    [[-3.0, -4.2], [3.0, -4.2]].forEach(function (p) {
+      MV.cyl(g, 0.07, 0.08, 5.0, null, p[0], 2.5, p[1], { material: pole, seg: 8 });
+    });
+    MV.box(g, 6.4, 0.16, 0.16, null, 0, 5.0, -4.2, { material: pole, shadow: false });
+    MV.box(g, 5.4, 0.74, 0.1, null, 0, 4.52, -4.2, { material: MV.mat(0xd2503c, { rough: 0.8 }) });
+    // 1:1 레이싱과 그랑프리 모두 쓰는 시상대라 문구는 '시상식' 하나로 둔다.
+    //  (글자 높이를 배너 띠에 맞춘다 — textPlane 은 글자 비율대로 크기가 정해진다)
+    var banner = MV.textPlane(g, ['시상식'], 4.6, 0, 4.52, -4.14,
+      { px: 240, color: '#fff6e2', pad: 0.26, bg: 'rgba(120,44,32,0.82)' });
+    var bh = banner.geometry && banner.geometry.parameters ? banner.geometry.parameters.height : 0;
+    if (bh > 0) banner.scale.setScalar(0.68 / bh);
+    // 깃발 4개
+    [[-4.1, 3.5, 0xffd166], [4.1, 3.5, 0x6fa8f0], [-4.1, -0.6, 0x8fd6b4], [4.1, -0.6, 0xff9d8a]].forEach(function (f) {
+      MV.cyl(g, 0.045, 0.05, 2.2, null, f[0], 1.1, f[1], { material: pole, seg: 6 });
+      MV.box(g, 0.02, 0.42, 0.62, f[2], f[0], 1.9, f[1] + 0.34, { material: MV.mat(f[2], { rough: 0.8 }), shadow: false });
+    });
+    // 트로피 — 앞가운데 작은 받침 위에.
+    var gold = MV.mat(0xe8b93e, { metal: 0.85, rough: 0.24 });
+    MV.cyl(g, 0.34, 0.4, 0.18, null, 0, 0.22, 2.7, { material: MV.mat(0x8a6a48, { rough: 0.9 }), seg: 12 });
+    MV.cyl(g, 0.09, 0.11, 0.22, null, 0, 0.42, 2.7, { material: gold, seg: 10 });
+    MV.cone(g, 0.3, 0.46, null, 0, 0.72, 2.7, { material: gold, seg: 14 });
+    MV.sph(g, 0.1, null, 0, 0.97, 2.7, { material: gold, wseg: 10, hseg: 8 });
+    // 시상대를 굽는다 — 40여 조각 → 몇 번의 그리기 호출.
+    try { MV.bakeRig(g, []); } catch (e) {}
+    // 왕관(우승자 머리 위) · 조명 빔은 움직이므로 따로
+    var crown = new T.Group();
+    var bandGeo = new T.TorusGeometry(0.28, 0.045, 6, 18);
+    crown.add(new T.Mesh(bandGeo, MV.mat(0xf6cf4a, { metal: 0.9, rough: 0.2 })));
+    for (var c2 = 0; c2 < 6; c2++) {
+      var a2 = c2 / 6 * Math.PI * 2;
+      var spike = new T.Mesh(MV.coneGeo(0.055, 0.2, 5), MV.mat(0xf6cf4a, { metal: 0.9, rough: 0.2 }));
+      spike.position.set(Math.cos(a2) * 0.28, 0.09, Math.sin(a2) * 0.28);
+      crown.add(spike);
+    }
+    crown.visible = false;
+    MV.root.add(crown);
+    PODIUM.crown = crown;
+    // 조명 빔 — 1등 자리 위로 내리쬐는 반투명 원뿔 2개(빛을 더하지 않고 메시로만).
+    var beamMat = new T.MeshBasicMaterial({
+      color: 0xfff3c4, transparent: true, opacity: 0.12, depthWrite: false,
+      side: T.DoubleSide, blending: T.AdditiveBlending
+    });
+    for (var b = 0; b < 2; b++) {
+      var beam = new T.Mesh(MV.coneGeo(1.5, 5.6, 16), beamMat);
+      beam.position.set(PODIUM_STEP_X[0] + (b ? 1.3 : -1.3), 4.2, 0.2);
+      beam.rotation.z = b ? 0.14 : -0.14;
+      g.add(beam);
+      PODIUM.beams.push(beam);
+    }
+    g.visible = false;
+    PODIUM.rain = makeConfetti(190, 0.22);
+    PODIUM.burst = makeConfetti(110, 0.3);
+    PODIUM.g = g;
+    return g;
+  }
+
+  function startCeremony(c) {
+    buildPodium();
+    CER.seq = c.seq;
+    CER.active = true;
+    CER.t = 0;
+    CER.duration = c.duration || 16;
+    CER.winner = c.winnerId;
+    CER.data = c;
+    CER.nextBurst = 0.8;
+    CER.shown = true;
+    CER.ids = {};
+    (c.podium || []).forEach(function (e) { CER.ids[e.id] = 1; });
+    // 시상식이 끝나면 보던 시점으로 돌아온다(무대 높이도 지면 기준으로 되돌린다).
+    CER.camBack = {
+      tx: app.cam.tx, tz: app.cam.tz, dist: app.cam.dist, el: app.cam.el, az: app.cam.az, ty: 0.6
+    };
+    PODIUM.g.visible = true;
+    PODIUM.risen = 0;
+    // 꽃가루를 포디움 위에서 다시 뿌린다.
+    respawnConfetti(PODIUM.rain, 9.6);
+    PODIUM.burst.pts.visible = false;
+    for (var i = 0; i < PODIUM.burst.n; i++) PODIUM.burst.life[i] = 0;
+  }
+
+  function endCeremony() {
+    CER.active = false;
+    CER.winner = -1;
+    CER.shown = false;
+    if (PODIUM.g) PODIUM.g.visible = false;
+    if (PODIUM.crown) PODIUM.crown.visible = false;
+    if (PODIUM.rain) PODIUM.rain.pts.visible = false;
+    if (PODIUM.burst) PODIUM.burst.pts.visible = false;
+    if (CER.camBack && app.eye < 0 && app.interior < 0) {
+      app.camGoal = CER.camBack;
+      CER.camBack = null;
+    }
+  }
+
+  function respawnConfetti(sys, height) {
+    var p = sys.pos, v = sys.vel;
+    for (var i = 0; i < sys.n; i++) {
+      p[i * 3] = PODIUM_X + (Math.random() - 0.5) * 11.0;
+      p[i * 3 + 1] = height + Math.random() * 5.0;
+      p[i * 3 + 2] = PODIUM_Z + (Math.random() - 0.5) * 8.0;
+      v[i * 3] = (Math.random() - 0.5) * 1.1;
+      v[i * 3 + 1] = -(1.6 + Math.random() * 2.2);
+      v[i * 3 + 2] = (Math.random() - 0.5) * 1.1;
+    }
+    sys.geo.attributes.position.needsUpdate = true;
+    sys.pts.visible = true;
+  }
+
+  /** 꽃가루 한 번 터뜨리기 — 포디움 위 하늘에서 사방으로. */
+  function fireworkBurst() {
+    var sys = PODIUM.burst;
+    if (!sys) return;
+    var cx = PODIUM_X + (Math.random() - 0.5) * 4.0;
+    var cy = 8.0 + Math.random() * 3.0;
+    var cz = PODIUM_Z + (Math.random() - 0.5) * 3.0;
+    var p = sys.pos, v = sys.vel;
+    for (var i = 0; i < sys.n; i++) {
+      var a = Math.random() * Math.PI * 2;
+      var el = Math.random() * Math.PI * 0.55;
+      var sp = 3.2 + Math.random() * 3.6;
+      p[i * 3] = cx; p[i * 3 + 1] = cy; p[i * 3 + 2] = cz;
+      v[i * 3] = Math.cos(a) * Math.cos(el) * sp;
+      v[i * 3 + 1] = Math.sin(el) * sp * 0.9;
+      v[i * 3 + 2] = Math.sin(a) * Math.cos(el) * sp;
+      sys.life[i] = 1.4 + Math.random() * 0.6;
+    }
+    sys.geo.attributes.position.needsUpdate = true;
+    sys.pts.visible = true;
+  }
+
+  function stepConfetti(sys, dt, gravity) {
+    if (!sys || !sys.pts.visible) return;
+    var p = sys.pos, v = sys.vel;
+    for (var i = 0; i < sys.n; i++) {
+      var i3 = i * 3;
+      p[i3] += v[i3] * dt;
+      p[i3 + 1] += v[i3 + 1] * dt;
+      p[i3 + 2] += v[i3 + 2] * dt;
+      v[i3 + 1] -= gravity * dt;
+      v[i3] *= 0.995;
+      v[i3 + 2] *= 0.995;
+    }
+    sys.geo.attributes.position.needsUpdate = true;
+  }
+
+  /** 시상식 연출 — 포디움 솟기 · 왕관 · 꽃가루 · 조명. */
+  function animateCeremony(dt) {
+    if (!CER.active || !PODIUM.g) return;
+    CER.t += dt;
+    var g = PODIUM.g;
+    // 0.9초 동안 땅에서 솟아오른다.
+    var rise = clamp(CER.t / 0.9, 0, 1);
+    var ease = 1 - (1 - rise) * (1 - rise);
+    g.position.y = -1.5 * (1 - ease);
+    // 조명 빔은 살포시 흔들린다.
+    for (var b = 0; b < PODIUM.beams.length; b++) {
+      var beam = PODIUM.beams[b];
+      beam.rotation.z = (b ? 0.16 : -0.16) + Math.sin(CER.t * 0.8 + b) * 0.03;
+      beam.material.opacity = 0.10 + 0.07 * ease + Math.sin(CER.t * 1.7 + b) * 0.02;
+    }
+    // 우승자 머리 위 왕관
+    var winner = app.robots[CER.winner];
+    var crown = PODIUM.crown;
+    if (winner && crown) {
+      crown.visible = true;
+      var wp = winner.group.position;
+      crown.position.set(wp.x, wp.y + 1.62 + Math.sin(CER.t * 2.4) * 0.05, wp.z);
+      crown.rotation.y = CER.t * 1.4;
+    }
+    // 꽃가루 — 계속 내리고, 가끔 터진다.
+    stepConfetti(PODIUM.rain, dt, 0.0);
+    var rain = PODIUM.rain;
+    for (var i = 0; i < rain.n; i++) {
+      if (rain.pos[i * 3 + 1] < 0.08) {
+        rain.pos[i * 3] = PODIUM_X + (Math.random() - 0.5) * 11.0;
+        rain.pos[i * 3 + 1] = 10.5 + Math.random() * 3.0;
+        rain.pos[i * 3 + 2] = PODIUM_Z + (Math.random() - 0.5) * 8.0;
+        rain.vel[i * 3 + 1] = -(1.6 + Math.random() * 2.2);
+      }
+    }
+    rain.geo.attributes.position.needsUpdate = true;
+    if (CER.t > CER.nextBurst) {
+      fireworkBurst();
+      CER.nextBurst = CER.t + 2.6 + Math.random() * 1.8;
+    }
+    var burst = PODIUM.burst;
+    if (burst && burst.pts.visible) {
+      stepConfetti(burst, dt, 6.5);
+      var alive = 0;
+      for (var j = 0; j < burst.n; j++) {
+        if (burst.life[j] > 0) {
+          burst.life[j] -= dt;
+          if (burst.life[j] <= 0) { burst.pos[j * 3 + 1] = -50; }
+          else alive++;
+        }
+      }
+      burst.geo.attributes.position.needsUpdate = true;
+      if (!alive) burst.pts.visible = false;
+    }
+    if (CER.t > CER.duration) endCeremony();
+  }
+
   // ------------------------------------------------------------ 정적 마을 굽기 (v4.0.0)
   // 마을을 다 지은 뒤 **한 번** 정적 조각을 재질별 큰 메시로 굽는다 — 그리기 호출의 대부분이 사라진다.
   // 움직이는 것만 남긴다: 서킷 자동차 · 집 15채(집 모양이 바뀌면 다시 짓는다) · 놀이기구의 움직이는 부분.
@@ -776,6 +1103,31 @@
   bakeVillage();
   window.__bake = BAKE;
 
+  // ------------------------------------------------------------ 서킷 위 경주차 — 진행도로 잇기
+  // 0.5초마다 오는 스냅샷은 자동차가 100m 넘게 뛰어 있다. 그 두 장을 **좌표끼리** 이으면
+  // 코너를 가로지르는 직선이 생기고(그리고 4m 넘으면 순간이동으로 보여 뚝뚝 끊긴다).
+  // 그래서 경주 중인 자동차는 스냅샷의 **진행도**(엔진이 아는 바퀴 수)로 이어 그린다.
+  // 차선 오프셋은 좌표에서 직접 재므로 상수를 따로 맞출 필요가 없다(v4.1.2).
+  function racerProgress(w, p) {
+    var r = w.race;
+    if (r && r.kind === 'car' && r.phase === 'run') {
+      if (p.id === r.aId) return r.progressA;
+      if (p.id === r.bId) return r.progressB;
+    }
+    var g = w.grand;
+    if (g && g.kind === 'car' && g.phase === 'run' && g.entrants) {
+      for (var k = 0; k < g.entrants.length; k++) {
+        if (g.entrants[k].id === p.id) return g.entrants[k].progress;
+      }
+    }
+    return -1;
+  }
+  /** 그 좌표가 중심선에서 차선 방향으로 얼마나 떨어졌는가(m). */
+  function circuitOffset(x, z, pg) {
+    var c = circuitPoint(pg), d = circuitDir(pg);
+    return (x - c[0]) * d[1] - (z - c[1]) * d[0];
+  }
+
   // ------------------------------------------------------------ 스냅샷
   function applySnapshot(w) {
     app.world = w;
@@ -797,7 +1149,11 @@
       r.apply(p, true);
       // 보간용 표본 — 0.5초마다 오는 스냅샷 두 장 사이를 이어 그린다.
       // 엔진은 설계 단위로 말하고 마을은 ×LAYOUT_SCALE 로 그려진다 — 화면 좌표로 옮겨 적는다.
-      if (r.track) r.track.push(nowSec, (p.x || 0) * MV.S, Math.max(0, p.y || 0) * MV.S, (p.z || 0) * MV.S, p.yaw || 0);
+      if (r.track) {
+        var sx = (p.x || 0) * MV.S, sy = Math.max(0, p.y || 0) * MV.S, sz = (p.z || 0) * MV.S;
+        var pg = racerProgress(w, p);
+        r.track.push(nowSec, sx, sy, sz, p.yaw || 0, pg, pg >= 0 ? circuitOffset(sx, sz, pg) : 0);
+      }
       // 집 모양 — 로봇이 집을 올려 새 템플릿을 고르면 그 집만 다시 짓는다.
       if (p.houseStyle !== undefined && MV.setHouseStyle) {
         var slot = MV.HOUSE_SLOTS[i % 15];
@@ -813,6 +1169,24 @@
         app.grandFocusSeq = w.focus.seq;
         app.camGoal = { tx: (w.focus.x || 0) * MV.S, tz: (w.focus.z || 0) * MV.S, dist: 32, el: 0.40 };
       }
+    }
+    // 시상식 — 엔진이 우승자를 포디움으로 옮기고 화면이 연출을 켠다(v4.1.2).
+    if (w.ceremony && w.ceremony.kind) {
+      if (CER.seq !== w.ceremony.seq) {
+        startCeremony(w.ceremony);
+        // 카메라도 시상식 쪽으로 — 포디움 남쪽에서 바라본다.
+        if (w.focus && w.focus.kind === 'podium') {
+          app.camGoal = {
+            tx: (w.focus.x || 0) * MV.S, tz: ((w.focus.z || 0) - 0.6) * MV.S,
+            ty: 1.7, dist: 15, el: 0.26, az: 0.10
+          };
+        }
+      }
+      CER.data = w.ceremony;
+      // 엔진 시간이 더 흘렀으면 그쪽을 따른다(화면이 잠깐 멈췄을 때)
+      if (w.ceremony.t > CER.t) CER.t = w.ceremony.t;
+    } else if (CER.active) {
+      endCeremony();
     }
     // 밤낮
     var hour = w.time ? w.time.hour : 12;
@@ -1070,11 +1444,30 @@
       return { pos: v2, yaw: -a2 + Math.PI / 2 };
     }
     if (p.ride === 'coaster' && RIDES.coaster) {
+      // 좌석은 열차 **자체의 행렬**로 잡는다 — 경사진 차체 위의 좌석(0, 0.62, 0)이
+      // 그대로 로봇 발이 되므로, 오르막·내리막에서 로봇이 차 밖으로 뜨지 않는다(v4.1.2).
       var k3 = (p.id || 0) % 4;
+      var car = RIDES.coaster.cars[k3];
+      if (car) {
+        var v3 = new T.Vector3(0, 0.62, 0);
+        car.localToWorld(v3);
+        var tan3 = RIDES.coaster.curve.getTangent(((c * 0.055 - k3 * 0.012) % 1 + 1) % 1);
+        return {
+          pos: v3,
+          // 엔진 규약(방향각 + 90°)으로 돌려준다 — 좌석은 `face = π - yaw` 로 받는다.
+          // 차체 규약(atan2(tan.x, tan.z))을 그대로 넣으면 로봇이 반대를 봤다(v4.1.2 수정).
+          yaw: Math.atan2(tan3.z, tan3.x) + Math.PI / 2,
+          pitch: -Math.asin(clamp(tan3.y, -0.995, 0.995))
+        };
+      }
       var t = ((c * 0.055 - k3 * 0.012) % 1 + 1) % 1;
       var q = RIDES.coaster.curve.getPoint(t);
       var tan = RIDES.coaster.curve.getTangent(t);
-      return { pos: new T.Vector3(q.x * MV.S, (q.y + 0.34) * MV.S, q.z * MV.S), yaw: Math.atan2(tan.x, tan.z) };
+      return {
+        pos: new T.Vector3(q.x, q.y + 0.5, q.z),
+        yaw: Math.atan2(tan.z, tan.x) + Math.PI / 2,
+        pitch: -Math.asin(clamp(tan.y, -0.995, 0.995))
+      };
     }
     return null;
   }
@@ -1120,12 +1513,16 @@
         r.cur.x = seat.pos.x; r.cur.y = seat.pos.y; r.cur.z = seat.pos.z;
         r.target.x = r.cur.x; r.target.y = r.cur.y; r.target.z = r.cur.z;
         r.targetFace = Math.PI - seat.yaw;
+        // 롤러코스터는 차체와 같이 기운다 — 로봇도 레일 경사(pitch)를 따른다(v4.1.2).
+        r.tilt = seat.pitch || 0;
+        r.tiltFace = seat.yaw;
         g.scale.setScalar(0.86);
       } else if (p.atHome) {
         // 집에 들어가 쉬는 로봇 — 마을에서는 보이지 않는다(집 안은 따로 그린다).
         hidden = true;
       } else {
         r.seated = false;
+        if (r.tilt) r.tilt = 0;
         var s = r.track.at(rt);
         if (!s.empty) {
           r.driven = true;
@@ -1139,7 +1536,8 @@
       }
       // v4.1.0 — 먼 로봇은 대체 메시로(그리기 호출 절약). 선택·대화·운전·탑승 중이면 늘 상세히.
       var far = false;
-      if (!hidden && visible && app.interior < 0 && !p.driving && !seat && i !== app.selected && !talk) {
+      var inCer = CER.active && CER.ids && CER.ids[p.id];
+      if (!hidden && visible && app.interior < 0 && !p.driving && !seat && !inCer && i !== app.selected && !talk) {
         var dx = g.position.x - camera.position.x, dz = g.position.z - camera.position.z;
         far = (dx * dx + dz * dz) > LOD_FAR * LOD_FAR;
       }
@@ -1171,6 +1569,18 @@
         }
       }
       r.update(dt, nowMs, i === app.selected, talk, other, looks);
+      // 시상식 — 우승자는 포디움 위에서 깡증깡증(팔은 응원 상태가 이미 들고 있다).
+      if (CER.active && CER.winner === p.id) {
+        g.position.y += Math.abs(Math.sin(nowMs * 0.006)) * 0.24;
+      }
+      // 탑승 자세 — 롤러코스터 차체와 같은 경사로 몸을 기울인다(업데이트가 회전.y 를 덮은 뒤에).
+      if (r.tilt) {
+        g.rotation.order = 'YXZ';
+        g.rotation.x = r.tilt;
+      } else if (g.rotation.x !== 0) {
+        g.rotation.x = 0;
+        g.rotation.order = 'XYZ';
+      }
       // 차를 몰고 가면 카트에 태운다 — 맨몸으로 트랙을 달리지 않게.
       if (MV.makeKart) {
         if (p.driving && !hidden && app.interior < 0) {
@@ -1208,6 +1618,7 @@
       touch.at = Date.now();
       // 사용자가 화면을 만지면 자동 카메라(그랑프리 출발선)는 즉시 수동으로 풀린다.
       app.camGoal = null;
+      CER.camBack = null; // 시상식 뒤 "보던 시점으로" 되돌리지도 않는다(사용자가 잡은 화면 그대로)
     } else if (e.touches.length >= 2) {
       touch.multi = true; touch.active = false;
       touch.dist = dist2(e.touches[0], e.touches[1]);
@@ -1376,6 +1787,7 @@
     try {
       animateRides(dt);
       animatePets(dt, now);
+      animateCeremony(dt);
       animateTalks();
       spawnEmotionEffects(dt);
       updateEffects(dt);
@@ -1454,6 +1866,16 @@
     return q ? [q[0] / (window.devicePixelRatio || 1), q[1] / (window.devicePixelRatio || 1)] : null;
   };
 
+  /** 검사용 고정 시점 — 본 카메라를 그대로 둔다(앱 동작에는 안 쓴다). null 이면 해제. */
+  window.__camFree = function (px, py, pz, tx, ty, tz) {
+    if (px === null || px === undefined) {
+      app.freeCam = null;
+      return null;
+    }
+    app.freeCam = { p: [px, py, pz], t: [tx, ty, tz] };
+    return app.freeCam;
+  };
+
   // 디버그(헤드리스 검사용) — 로봇 한 마리를 코앞에서 본다.
   window.__focus = function (i, dist, az) {
     var r = app.robots[i | 0];
@@ -1482,6 +1904,7 @@
     app.clock += dt;
     animateRides(dt);
     animatePets(dt, app.vnow);
+    animateCeremony(dt);
     animateTalks();
     spawnEmotionEffects(dt);
     updateEffects(dt);
@@ -1533,6 +1956,54 @@
     project: function (x, y, z) {
       var v = new T.Vector3(x, y, z).project(camera);
       return [(v.x * 0.5 + 0.5) * canvas.clientWidth, (-v.y * 0.5 + 0.5) * canvas.clientHeight];
+    },
+    /** 롤러코스터 열차가 레일 경사를 따라 가는가 — 차체 정면(+)와 접선 사이 각(도). */
+    coaster: function () {
+      var out = [];
+      var list = (RIDES.coaster && RIDES.coaster.cars) || [];
+      list.forEach(function (car, k) {
+        var t = car.userData.t === undefined
+          ? ((app.clock * 0.055 - k * 0.012) % 1 + 1) % 1
+          : car.userData.t;
+        var tan = RIDES.coaster.curve.getTangent(t);
+        var fwd = new T.Vector3(0, 0, 1).applyQuaternion(car.quaternion);
+        var dot = fwd.dot(tan);
+        var ang = Math.acos(clamp(dot, -1, 1)) * 180 / Math.PI;
+        out.push({
+          car: k,
+          t: +t.toFixed(4),
+          yawDeg: +(car.rotation.y * 180 / Math.PI).toFixed(1),
+          pitchDeg: +(-car.rotation.x * 180 / Math.PI).toFixed(1),
+          tangentPitchDeg: +(Math.asin(clamp(tan.y, -1, 1)) * 180 / Math.PI).toFixed(1),
+          angleToRailDeg: +ang.toFixed(2),
+          pos: [+car.position.x.toFixed(2), +car.position.y.toFixed(2), +car.position.z.toFixed(2)]
+        });
+      });
+      return out;
+    },
+    /** 시계를 옮겨 그 순간의 열차 자세를 본다(헤드리스 검사용). */
+    coasterAt: function (clock) {
+      app.clock = clock;
+      animateRides(0.016);
+      return this.coaster();
+    },
+    /** 시상식 상태 — 포디움이 보이고 왕관·꽃가루가 켜졌는가. */
+    ceremony: function () {
+      return {
+        active: CER.active, t: +CER.t.toFixed(2), duration: CER.duration,
+        winner: CER.winner, podiumVisible: !!(PODIUM.g && PODIUM.g.visible),
+        crownVisible: !!(PODIUM.crown && PODIUM.crown.visible),
+        rainVisible: !!(PODIUM.rain && PODIUM.rain.pts.visible),
+        burstVisible: !!(PODIUM.burst && PODIUM.burst.pts.visible),
+        podiumY: PODIUM.g ? +PODIUM.g.position.y.toFixed(2) : null,
+        cam: { tx: +app.cam.tx.toFixed(1), tz: +app.cam.tz.toFixed(1), az: +app.cam.az.toFixed(2), dist: +app.cam.dist.toFixed(1) }
+      };
+    },
+    /** 다음 프레임에 시상식을 바로 띄워 본다(헤드리스 렌더용 — 앱 동작에는 안 쓴다). */
+    ceremonyDemo: function (json) {
+      var c = typeof json === 'string' ? JSON.parse(json) : json;
+      startCeremony(c);
+      return this.ceremony();
     },
     carCheck: function (clock) {
       // 서킷 위 차체(+x 정면)와 길의 진행 방향이 이루는 각 — 차가 옆으로 가면 90° 가 된다.

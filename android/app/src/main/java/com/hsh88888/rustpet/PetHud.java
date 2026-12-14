@@ -1201,6 +1201,7 @@ public class PetHud {
         else if ("wallet".equals(ledgerTab)) rows = world.walletRows();
         else rows = world.summaryRows();
         for (String r : rows) b.append(r).append('\n');
+        if (world.ceremony != null) b.append('\n').append(world.ceremony.line());
         if (world.race != null) b.append('\n').append(world.race.line());
         if (world.grand != null) b.append('\n').append(world.grand.line());
         ledgerBody.setText(b.toString());

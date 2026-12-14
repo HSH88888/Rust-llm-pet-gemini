@@ -105,6 +105,45 @@ pub struct Exchange {
     pub seq: u64,
 }
 
+/// 경기가 끝난 뒤의 **시상식** — 우승·준우승·3위가 시상대에 오르고 마을이 환호한다(v4.1.2).
+///
+/// 엔진이 지속 시간(`duration`) 동안 참가 로봇의 자리를 시상대(`layout::podium_step`)로
+/// 옮기고, 화면(pet3d.js)이 포디움·트로피·꽃가루·스포트라이트를 그린다.
+/// 경기 상태(`race`/`grand_prix`)는 `Done` 으로 남아 있으니 화면은 둘 다 받아 쓸 수 있다.
+#[derive(Clone, Debug)]
+pub struct Ceremony {
+    /// 화면이 "새 시상식"을 알아보는 번호(경기 seq 를 그대로 쓴다)
+    pub seq: u64,
+    /// race | grand
+    pub kind: &'static str,
+    /// 화면·HUD 에 띄울 경기 이름 — "자동차 레이싱" / "자동차 그랑프리"
+    pub label: &'static str,
+    /// 몇 바퀴 경기였나
+    pub laps: u8,
+    /// 결승 순서대로의 로봇 id(우승이 0번)
+    pub podium: Vec<usize>,
+    /// 우승 로봇
+    pub winner: usize,
+    /// 우승 상금(원)
+    pub prize: i64,
+    /// 흐른 시간(초)
+    pub t: f32,
+    /// 이만큼 지나면 끝난다
+    pub duration: f32,
+}
+
+impl Ceremony {
+    /// 이 로봇이 시상대 몇 번째(0 = 우승)에 서는가.
+    pub fn place_of(&self, id: usize) -> Option<usize> {
+        self.podium.iter().position(|w| *w == id)
+    }
+
+    /// 시상식이 한창인가(포디움·꽃가루를 그릴 시간).
+    pub fn running(&self) -> bool {
+        self.t < self.duration
+    }
+}
+
 /// 성향 설명 + 30감정 가중치(1.0 = 보통, 높을수록 그 감정으로 잘 반응)
 struct Design {
     name: &'static str,
@@ -608,7 +647,7 @@ pub struct World {
     pub(crate) race_cool: f32,
     /// 시작부터 열린 경기 수
     pub races_run: u32,
-    /// 그랑프리(4~8마리 · 20~30바퀴) — v4.1.0
+    /// 그랑프리(4~8마리 · 자동차 40~50바퀴) — v4.1.0
     pub grand_prix: Option<econ::GrandPrix>,
     /// 그랑프리가 열리는 시각(초) — 일정 간격으로 심판이 연다.
     pub grand_cool: f32,
@@ -619,6 +658,8 @@ pub struct World {
     /// 그랑프리가 지급한 상금(참가상 포함) 누계 · 가장 큰 우승 상금(v4.1.0)
     pub grand_prizes_paid: i64,
     pub grand_best_prize: i64,
+    /// 경기 뒤 시상식(우승자가 시상대에 오르는 몇 초) — v4.1.2
+    pub ceremony: Option<Ceremony>,
     /// 마지막 두뇌 자기개선 결과 한 줄(v4.1.0)
     pub self_improve: String,
     /// 자기개선을 돌린 횟수
@@ -721,6 +762,13 @@ pub struct World {
 /// [`Race`] 가 걸치지 않은지 확인하기 위한 도우미.
 fn invited(race: &Race, id: usize) -> bool {
     race.a == id || race.b == id
+}
+
+/// 한 경기가 끝났다고 보는 **실제 초** — 45바퀴를 기다리다 멈추지 않게(v4.1.2).
+///
+/// 가장 느린 평균(3m/s)·배속까지 반영해 상한을 잡는다. 보통 경기는 이보다 훨씬 빨리 끝난다.
+fn race_timeout(laps: u8, kind: TrackKind) -> f32 {
+    (laps as f32 * kind.lap_len() / (3.0 * kind.pace_scale())).max(120.0)
 }
 
 fn seed_mood(e: usize) -> [f32; OUT] {
@@ -1226,6 +1274,7 @@ impl World {
             grand_sponsor_total: 0,
             grand_prizes_paid: 0,
             grand_best_prize: 0,
+            ceremony: None,
             self_improve: String::new(),
             self_improve_runs: 0,
             room_talks: 0,
@@ -1810,6 +1859,34 @@ impl World {
     fn walk(&mut self, i: usize, dt: f32) {
         let clock = self.clock;
 
+        // ---- 시상식 — 1·2·3위는 시상대에, 나머지 참가자는 앞줄에서 박수(v4.1.2).
+        //   (결과 화면이니 만큼 경기 단계보다 먼저 본다 — 로봇이 트랙으로 돌아가지 않게)
+        let ceremony_place = self.ceremony.as_ref().and_then(|c| {
+            c.place_of(i).map(|p| {
+                let fill = if p > 2 { Some(layout::podium_row(p - 3)) } else { None };
+                (p, fill)
+            })
+        });
+        if let Some((place, front)) = ceremony_place {
+            let p = &mut self.pets[i];
+            let (x, base_y, z, yaw) = match front {
+                Some((fx, fz, fyaw)) => (fx, 0.02, fz, fyaw),
+                None => {
+                    let (px, py, pz, pyaw) = layout::podium_step(place);
+                    (px, py + 0.02, pz, pyaw)
+                }
+            };
+            let bounce = state(p.state_id as usize).motion.bounce;
+            p.pos[0] = x;
+            p.pos[2] = z;
+            p.pos[1] = base_y + ((clock * (2.2 + bounce * 3.0) + i as f32).sin().abs()) * 0.05;
+            p.yaw = yaw;
+            p.target = [x, 0.0, z];
+            p.vel = [0.0; 3];
+            p.driving = false;
+            return;
+        }
+
         // ---- 그랑프리 — 출전 로봇은 트랙이 데리고 간다(출발선 대기 → 달리기).
         let gp_hint = self
             .grand_prix
@@ -2240,8 +2317,9 @@ impl World {
             self.pets[i].target = [hx, 0.0, hz];
             self.pets[i].hint = format!("{}는 보금자리로 돌아가는 중이에요", self.pets[i].name);
         } else if let Some(k) = self.cheer_slot(i) {
-            // 응원 투자를 건 로봇은 트랙 관중석으로 가서 본다.
-            let (sx, sz) = layout::stand_point(k);
+            // 응원 투자를 건 로봇은 트랙 관중석으로 가서 본다(자동차 경기면 서킷 관중석).
+            let kind = self.race.as_ref().map(|r| r.kind).unwrap_or(TrackKind::Foot);
+            let (sx, sz) = kind.stand(k);
             self.pets[i].target = [sx, 0.0, sz];
             self.pets[i].hint = format!("{}는 관중석에서 응원하는 중이에요", self.pets[i].name);
         }
@@ -2403,7 +2481,8 @@ impl World {
     /// 이 로봇이 지금 경기에 응원 투자를 걸었다면 관중석 자리 번호.
     pub fn cheer_slot(&self, i: usize) -> Option<usize> {
         let race = self.race.as_ref()?;
-        if race.phase == Phase::Done && race.t > 5.0 {
+        // 결과가 나온 뒤에도 시상식이 끝날 때까지는 관중석에 남는다(v4.1.2).
+        if race.phase == Phase::Done && self.ceremony.is_none() {
             return None;
         }
         race.bets.iter().position(|b| b.who == i)
@@ -2887,13 +2966,24 @@ impl World {
     /// 경제 틱 — 경기 진행, 상가 심부름, 알바, 새 일거리 판단.
     /// 경제 틱 — 경기 진행, 상가 심부름, 알바, 은행, 배당, 새 일거리 판단.
     fn economy(&mut self, dt: f32) {
+        // 시상식 — 포디움에 선 로봇들이 인사하고 꽃가루가 날리는 시간.
+        if let Some(c) = self.ceremony.as_mut() {
+            c.t += dt;
+            if !c.running() {
+                self.ceremony = None;
+            } else if (c.t - dt) < 0.01 {
+                // 시작하는 순간에만 마을이 환호하게 만든다(매 틱 덮쓰지 않는다).
+                let who: Vec<usize> = c.podium.clone();
+                self.start_ceremony_cheer(&who);
+            }
+        }
         if let Some(mut race) = self.race.take() {
             // 결과를 보여 주는 시간이 끝나면 경기를 놓아 준다.
             if self.advance_race(&mut race, dt) {
                 self.race = Some(race);
             }
         }
-        // ---- 그랑프리(4~8마리 · 20~30바퀴) — 1:1 내기와 따로 돌아간다.
+        // ---- 그랑프리(4~8마리 · 자동차 40~50바퀴) — 1:1 내기와 따로 돌아간다.
         if self.grand_prix.is_none() && self.race.is_none() && self.clock >= self.grand_cool {
             self.try_start_grand_prix();
         }
@@ -3749,6 +3839,109 @@ impl World {
         );
     }
 
+    /// 경기 직후 시상식을 연다 — 1·2·3위가 시상대에 오른다(v4.1.2).
+    ///
+    /// `order` 는 결승 순서의 로봇 id (0번이 우승). 자리를 바로 시상대로 옮겨 두고,
+    /// 화면(pet3d.js)이 포디움·트로피·꽃가루를 그린다. 시상식은 `Ceremony::duration` 초.
+    fn open_ceremony(
+        &mut self,
+        seq: u64,
+        kind: &'static str,
+        label: &'static str,
+        laps: u8,
+        order: Vec<usize>,
+        prize: i64,
+    ) {
+        let winner = order.first().copied().unwrap_or(REFEREE);
+        let duration = if kind == "grand" { 20.0 } else { 16.0 };
+        for (place, id) in order.iter().take(3).enumerate() {
+            if *id >= PET_COUNT {
+                continue;
+            }
+            let (x, y, z, yaw) = layout::podium_step(place);
+            let p = &mut self.pets[*id];
+            p.pos = [x, y + 0.02, z];
+            p.yaw = yaw;
+            p.target = [x, 0.0, z];
+            p.vel = [0.0; 3];
+            p.driving = false;
+            p.at_home = false;
+            p.mode = Mode::Idle;
+            p.errand = None;
+            let place_label = match place {
+                0 => "우승",
+                1 => "준우승",
+                _ => "3위",
+            };
+            p.hint = format!("{}는 {} 시상대에서 인사해요", p.name, place_label);
+            if place > 0 {
+                // 2·3위도 시상대에서는 활짝 — 응원(6)·많이 상태라 집게 팔을 든다.
+                set_state(&mut self.pets[*id], 6 * VARIANT_COUNT + 2, 0.7);
+            }
+        }
+        // 3위 밖 참가자는 시상대 앞줄에서 박수.
+        for (slot, id) in order.iter().enumerate().skip(3) {
+            if *id >= PET_COUNT {
+                continue;
+            }
+            let (x, z, yaw) = layout::podium_row(slot - 3);
+            let p = &mut self.pets[*id];
+            p.pos = [x, 0.02, z];
+            p.yaw = yaw;
+            p.target = [x, 0.0, z];
+            p.vel = [0.0; 3];
+            p.driving = false;
+            p.at_home = false;
+            p.mode = Mode::Idle;
+            p.errand = None;
+            p.hint = format!("{}는 시상대 뒤에서 박수 쳐요", p.name);
+            set_state(&mut self.pets[*id], 6 * VARIANT_COUNT + 1, 0.6);
+        }
+        let name = self.pets[winner].name;
+        self.push_log(
+            REFEREE,
+            winner,
+            format!(
+                "시상식 — {} {} 우승! {}바퀴 완주 · 상금 {} · 포디움에서 트로피를 들어 올려요",
+                label,
+                name,
+                laps,
+                econ::short_money(prize),
+            ),
+        );
+        self.ceremony = Some(Ceremony {
+            seq,
+            kind,
+            label,
+            laps,
+            podium: order,
+            winner,
+            prize,
+            t: 0.0,
+            duration,
+        });
+    }
+
+    /// 시상식이 시작될 때 마을이 환호하게 — 구경꾼(응원을 건 로봇)이 박수 치고 깡충깡충.
+    fn start_ceremony_cheer(&mut self, podium: &[usize]) {
+        let mut watchers: Vec<usize> = Vec::new();
+        if let Some(r) = &self.race {
+            watchers.extend(r.bets.iter().map(|b| b.who));
+        }
+        if let Some(g) = &self.grand_prix {
+            watchers.extend(g.bets.iter().map(|b| b.who));
+        }
+        watchers.sort_unstable();
+        watchers.dedup();
+        for w in watchers {
+            if w >= PET_COUNT || podium.contains(&w) {
+                continue;
+            }
+            set_state(&mut self.pets[w], 6 * VARIANT_COUNT + 2, 0.8);
+            self.pets[w].hint = format!("{}는 시상식에서 박수 치고 있어요", self.pets[w].name);
+        }
+    }
+
     /// 경기 한 판의 단계를 진행한다. 계속 볼 경기면 true, 끝났으면 false.
     fn advance_race(&mut self, race: &mut Race, dt: f32) -> bool {
         let a_name = self.pets[race.a].name;
@@ -3817,12 +4010,18 @@ impl World {
                         self.push_log(REFEREE, race.racer(s), format!("중계: {}의 막판 스퍼트!", who));
                     }
                 }
-                if finished.is_some() || race.t > 120.0 {
+                if finished.is_some() || race.t > race_timeout(race.laps, race.kind) {
                     let win = finished.unwrap_or(if race.progress[0] >= race.progress[1] { 0 } else { 1 });
                     race.winner = Some(win);
                     self.settle_race(race);
                     race.phase = Phase::Done;
                     race.t = 0.0;
+                    // 자동차 레이싱이면 결승선 옆 시상대로 — 우승·준우승이 포디움에 오른다(v4.1.2).
+                    if race.kind == TrackKind::Car {
+                        let order = vec![race.racer(win as usize), race.racer(1 - win as usize)];
+                        let prize = race.stake * 2 * (10_000 - econ::FEE_BPS) / 10_000;
+                        self.open_ceremony(race.seq, "race", race.kind.label(), race.laps, order, prize);
+                    }
                 } else {
                     let (lead, back) = if race.leader == 0 { (0, 1) } else { (1, 0) };
                     let gap = (race.progress[lead] - race.progress[back]) * race.kind.lap_len();
@@ -3837,7 +4036,8 @@ impl World {
             }
             Phase::Done => {
                 race.t += dt;
-                if race.t > 8.0 {
+                // 결과·시상식을 보여 주는 시간 — 시상식(16초)이 끝난 뒤에 경기를 놓아 준다.
+                if race.t > 16.5 {
                     self.race_cool = self.clock + 24.0 + self.rng.range(0.0, 30.0);
                     for i in [race.a, race.b] {
                         self.pets[i].mode = Mode::Idle;
@@ -3904,7 +4104,12 @@ impl World {
             sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        let laps = 20 + (self.rng.below(11) as u8); // 20~30바퀴
+        let laps = if kind == TrackKind::Car {
+            // 실제 레이스처럼 40~50바퀴(v4.1.2)
+            layout::CAR_LAPS_MIN + self.rng.below((layout::CAR_LAPS_MAX - layout::CAR_LAPS_MIN + 1) as usize) as u8
+        } else {
+            20 + (self.rng.below(11) as u8) // 맨몸은 20~30바퀴
+        };
         self.race_seq += 1;
         let mut gp = econ::GrandPrix::new(self.race_seq, candidates, kind, laps, econ::GRAND_ENTRY);
         // 후원금 — 협동조합 금고(전력 판매 수입)에서. 모자라면 그만큼만 후원한다.
@@ -4024,12 +4229,11 @@ impl World {
                 }
             }
             Phase::Run => {
-                // 20~30바퀴는 길어서 중계를 조금 빠르게 돌린다 — 폰에서 기다리지 않게.
-                //  (자동차 2.2배 · 맨몸 1.25배)
-                let scale = if gp.kind == TrackKind::Car { 2.2 } else { 1.25 };
+                // 40~50바퀴는 길어서 빠르게 돌린다 — 폰에서 기다리지 않게.
+                //  (자동차 6배 · 맨몸 1.25배 — `TrackKind::pace_scale`)
                 let before_lap: Vec<u8> = (0..gp.count()).map(|k| gp.lap_no(k)).collect();
                 let before_leader = gp.leader();
-                let done = gp.run(dt * scale);
+                let done = gp.run(dt);
                 // 5바퀴마다 심판이 중계한다.
                 for (k, slot) in gp.entrants.iter().enumerate() {
                     let lap = gp.lap_no(k);
@@ -4058,7 +4262,7 @@ impl World {
                         ),
                     );
                 }
-                let timeout = gp.laps as f32 * gp.kind.lap_len() / 1.5;
+                let timeout = race_timeout(gp.laps, gp.kind) * 1.5;
                 if done || gp.t > timeout {
                     if gp.finish.is_empty() {
                         let mut order: Vec<usize> = (0..gp.count()).collect();
@@ -4069,6 +4273,16 @@ impl World {
                     self.settle_grand_prix(gp);
                     gp.phase = Phase::Done;
                     gp.t = 0.0;
+                    // 자동차 그랑프리면 결승선 옆 시상식 — 1·2·3위가 포디움에 오른다(v4.1.2).
+                    if gp.kind == TrackKind::Car {
+                        let order: Vec<usize> = gp.finish.iter().map(|k| gp.entrants[*k]).collect();
+                        let label = if gp.kind == TrackKind::Car {
+                            "자동차 그랑프리"
+                        } else {
+                            gp.kind.label()
+                        };
+                        self.open_ceremony(gp.seq, "grand", label, gp.laps, order, gp.prize(0));
+                    }
                 } else {
                     let lead = gp.leader();
                     let gap = if gp.count() > 1 {
@@ -4087,7 +4301,8 @@ impl World {
             }
             Phase::Done => {
                 gp.t += dt;
-                if gp.t > 12.0 {
+                // 시상식(20초)이 끝난 뒤에 대회를 놓아 준다.
+                if gp.t > 20.5 {
                     self.grand_cool = self.clock + econ::GRAND_INTERVAL;
                     for id in gp.entrants.clone() {
                         self.pets[id].mode = Mode::Idle;
@@ -5012,6 +5227,77 @@ mod tests {
         false
     }
 
+    /// v4.1.2 — 자동차 레이싱이 끝나면 우승자가 시상대에 오르고, 몇 초 뒤 시상식이 끝난다.
+    #[test]
+    fn a_car_race_ends_on_the_podium() {
+        let mut w = World::new();
+        w.time_override = Some(13.0);
+        for i in 0..PET_COUNT {
+            w.pets[i].wallet.car = 3;
+        }
+        w.pets[1].wallet.car = 4;
+        assert!(forced_race(&mut w));
+        // 경기가 끝날 때까지 (자동차는 45바퀴 · 배속 포함 실제 초)
+        let mut guard = 0;
+        while w.race.as_ref().map(|r| r.phase) != Some(Phase::Done) {
+            w.tick(0.5);
+            guard += 1;
+            assert!(guard < 4_000, "경기가 끝나야 한다");
+        }
+        let race = w.race.clone().expect("race");
+        assert_eq!(race.kind, TrackKind::Car, "차를 가진 로봇끼리라 자동차 레이싱");
+        let c = w.ceremony.clone().expect("시상식이 열려야 한다");
+        assert_eq!(c.kind, "race");
+        let win = race.racer(race.winner.expect("winner") as usize);
+        assert_eq!(c.winner, win, "시상식 우승 = 경기 우승");
+        assert_eq!(c.podium.first().copied(), Some(win));
+        assert!(c.prize > 0);
+        // 우승 로봇은 포디움 1등 자리에 서 있다.
+        let (x, y, z, _) = layout::podium_step(0);
+        let p = w.pets[win].pos;
+        assert!((p[0] - x).abs() < 0.05 && (p[2] - z).abs() < 0.05, "{p:?}");
+        assert!(p[1] >= y - 0.05, "시상대 높이에 서야 한다: {}", p[1]);
+        // 준우승은 2단(더 낮은 자리).
+        let (x2, y2, z2, _) = layout::podium_step(1);
+        let lose = race.racer(1 - race.winner.expect("winner") as usize);
+        let q = w.pets[lose].pos;
+        assert!((q[0] - x2).abs() < 0.05 && (q[2] - z2).abs() < 0.05, "{q:?}");
+        assert!(y2 < y && q[1] < p[1], "2단이 더 낮다");
+        // 시상식은 몇 초 동안만 — 끝나면 사라지고 경기도 놓아 준다.
+        for _ in 0..80 {
+            w.tick(0.5);
+        }
+        assert!(w.ceremony.is_none(), "시상식은 {:.0}초면 끝난다", c.duration);
+        assert!(w.race.is_none(), "경기도 놓아 준다");
+    }
+
+    /// v4.1.2 — 시상식은 스냅샷에 우승자·포디움·남은 시간과 함께 실린다.
+    #[test]
+    fn the_snapshot_carries_the_ceremony() {
+        let mut w = World::new();
+        w.time_override = Some(13.0);
+        for i in 0..PET_COUNT {
+            w.pets[i].wallet.car = 3;
+        }
+        assert!(forced_race(&mut w));
+        let mut guard = 0;
+        while w.ceremony.is_none() {
+            w.tick(0.5);
+            guard += 1;
+            assert!(guard < 4_000, "시상식이 열려야 한다");
+        }
+        let j = crate::json::world_json(&w);
+        for key in [
+            "\"ceremony\":{",
+            "\"winnerName\":",
+            "\"podium\":[",
+            "\"duration\":",
+            "\"kind\":\"podium\"",
+        ] {
+            assert!(j.contains(key), "missing {key}");
+        }
+    }
+
     #[test]
     fn every_robot_starts_with_ten_million_won() {
         let w = World::new();
@@ -5795,6 +6081,18 @@ mod tests {
         let gp = w.grand_prix.clone().expect("grand prix");
         assert_eq!(gp.kind, TrackKind::Car, "차가 넷 이상이면 자동차 그랑프리");
         assert!(gp.entrants.iter().all(|i| w.pets[*i].wallet.has_car()));
+        // v4.1.2 — 자동차 그랑프리는 실제 레이스처럼 40~50바퀴.
+        assert!((40..=50).contains(&gp.laps), "{}바퀴", gp.laps);
+        // 그리고 그 바퀴를 폰에서 기다릴 만한 시간 안에 돈다.
+        let mut guard = 0;
+        while w.grand_prix.as_ref().map(|g| g.phase) != Some(Phase::Done) {
+            w.tick(0.5);
+            guard += 1;
+            assert!(guard < 20_000, "그랑프리가 끝나야 한다");
+        }
+        let spent = guard as f32 * 0.5;
+        eprintln!("자동차 그랑프리 {laps}바퀴 → {spent:.0}초", laps = gp.laps);
+        assert!(spent < 700.0, "자동차 그랑프리가 {spent}초 — 폰에서 너무 길다");
     }
 
     #[test]

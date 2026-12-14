@@ -65,6 +65,17 @@ pub const GRAND_ENTRY_SHARE_BPS: i64 = 3500;
 /// 그랑프리도 이만큼 걸러 한 번씩 열린다(초).
 pub const GRAND_INTERVAL: f32 = 2_700.0;
 
+// ---------------------------------------------------------------- 자동차 경기 배속 (v4.1.2)
+
+/// 자동차 경주(1:1·그랑프리)의 시뮬레이션 배속 — 45바퀴를 폰에서 몇 분 안에 보여 준다.
+///
+/// v4.1.1 까지는 자동차 1:1 이 **두 바퀴**였고 40~110초에 끝났다. 이제 45바퀴(18km)다.
+/// 배속 없이 그대로 돌리면 마을 차들 평균 8~20m/s 로 **15~40분**이 걸리고, 그동안
+/// 참가 로봇이 마을 일을 못 한다. 그래서 엔진은 실제 시간 대비 이만큼 빠르게 달린다:
+/// 45바퀴 · 평균 8~14m/s → 1300~2400초 ÷ 5 = **4~8분**(화면에서는 차가 40~70m/s 로 지나간다).
+/// 바퀴 수·배속을 바꾸면 `a_car_race_takes_minutes_not_hours` 테스트가 같이 검산한다.
+pub const CAR_RACE_SCALE: f32 = 5.0;
+
 /// 상가 판매 대금 중 상인(장돌)이 갖는 수수료 몫 — 18%. 나머지 82%는 협동조합 공장 금고로.
 pub const FACTORY_FEE_BPS: i64 = 1_800;
 /// 공장 금고가 이만큼 쌓이면 마을 로봇들에게 배당한다.
@@ -615,6 +626,18 @@ impl TrackKind {
         }
     }
 
+    /// 화면 배속 — 엔진이 실제 시간 대비 이만큼 빠르게 달린다(자동차만).
+    ///
+    /// 45바퀴(18km)를 실제 속도로 돌리면 15~40분이라, 폰에서는 `CAR_RACE_SCALE` 배로
+    /// 시뮬레이션을 돌려 3~6분 안에 끝낸다(v4.1.2).
+    pub fn pace_scale(self) -> f32 {
+        match self {
+            // 맨몸 그랑프리는 20~30바퀴라 조금만 빠르게(1.25배) 보여 준다.
+            TrackKind::Foot => 1.25,
+            TrackKind::Car => CAR_RACE_SCALE,
+        }
+    }
+
     /// 진행도 → 좌표(차선 반영).
     pub fn point(self, p: f32, lane: f32) -> (f32, f32) {
         match self {
@@ -729,7 +752,7 @@ pub struct Race {
     pub phase: Phase,
     /// 맨몸 달리기 / 자동차 레이싱
     pub kind: TrackKind,
-    /// 몇 바퀴 도는가(자동차는 두 바퀴)
+    /// 몇 바퀴 도는가(자동차는 45바퀴 · 맨몸은 한 바퀴)
     pub laps: u8,
     /// 지금 단계에서 흐른 시간(초)
     pub t: f32,
@@ -818,10 +841,23 @@ impl Race {
         ((self.progress[slot].floor() as i32) + 1).clamp(1, self.laps as i32) as u8
     }
 
-    /// 달리는 중 dt 초를 진행한다. 결승선을 먼저 지난 주자가 있으면 그 슬롯을 돌려준다.
+    /// 달리는 중 한 틱을 진행한다. 결승선을 먼저 지난 주자가 있으면 그 슬롯을 돌려준다.
+    ///
+    /// `dt` 는 **실제로 흔른 시간**이다(0.5초 틱). 자동차는 여기서 `CAR_RACE_SCALE` 만큼
+    /// 빠르게 달린다 — 45바퀴를 실제 시간으로 기다리지 않게(v4.1.2).
     /// 역전(초반 15% 이후 선두 교체)이 나면 `lead_changes` 가 오른다.
     pub fn run(&mut self, dt: f32) -> Option<u8> {
         self.t += dt;
+        let scale = if self.kind == TrackKind::Car {
+            CAR_RACE_SCALE
+        } else {
+            1.0
+        };
+        self.step(dt * scale)
+    }
+
+    /// `dt`(시뮬레이션 속) 초를 달린다 — 시간은 세지 않는다(`run` 이 센다).
+    pub fn step(&mut self, dt: f32) -> Option<u8> {
         let lap = self.kind.lap_len().max(1.0);
         for s in 0..2 {
             let p = self.progress[s].rem_euclid(1.0);
@@ -847,7 +883,9 @@ impl Race {
     }
 }
 
-/// 그랑프리 한 판 — 4~8마리가 20~30바퀴를 도는 마을 최대 경기(v4.1.0).
+/// 그랑프리 한 판 — 4~8마리가 도는 마을 최대 경기(v4.1.0).
+///
+/// 바퀴 수는 자동차 40~50바퀴 · 맨몸 20~30바퀴(v4.1.2).
 ///
 /// 1:1 내기(`Race`)와 달리 여럿이 한꺼번에 달리고, 심판(휘슬)이 출발·랩·판정·시상을 맡는다.
 /// 상금은 참가비 + 협동조합 후원금으로 만들고 1·2·3위 차등 + 참가상으로 나눈다.
@@ -887,7 +925,11 @@ impl GrandPrix {
             seq,
             phase: Phase::Call,
             kind,
-            laps: laps.clamp(20, 30),
+            // 자동차 그랑프리는 실제 레이스처럼 40~50바퀴, 맨몸 달리기는 20~30바퀴(v4.1.2).
+            laps: match kind {
+                TrackKind::Car => laps.clamp(crate::layout::CAR_LAPS_MIN, crate::layout::CAR_LAPS_MAX),
+                TrackKind::Foot => laps.clamp(20, 30),
+            },
             entrants,
             runners: vec![Race::new(0, 0, 0, 0, 0, kind).runners[0]; n],
             progress: vec![0.0; n],
@@ -987,9 +1029,10 @@ impl GrandPrix {
         best
     }
 
-    /// dt 초 달린다. 모두 결승선을 지났으면 true.
+    /// dt 초 달린다. 모두 결승선을 지났으면 true. (`dt` 는 실제 흐른 시간)
     pub fn run(&mut self, dt: f32) -> bool {
         self.t += dt;
+        let dt = dt * self.kind.pace_scale();
         let lap = self.kind.lap_len().max(1.0);
         let before = self.leader();
         for k in 0..self.count() {
@@ -2272,16 +2315,46 @@ mod tests {
         let v_slow = (slow.car_grip() * 9.81 * 0.64 / corner).sqrt();
         let v_fast = (fast.car_grip() * 9.81 * 0.64 / corner).sqrt();
         assert!(v_fast > v_slow, "{v_slow} {v_fast}");
-        // 두 바퀴를 다 돌아야 끝난다.
+        // 45바퀴를 다 돌아야 끝난다(v4.1.2 — 화면 배속을 반영한 **실제 시간**으로 잰다).
         let mut r = Race::new(2, 0, 1, 200_000, 0, TrackKind::Car);
         r.phase = Phase::Run;
         r.runners = [b, b];
         let mut guard = 0;
-        while r.run(0.05).is_none() && guard < 20_000 {
+        while r.run(0.05).is_none() && guard < 200_000 {
             guard += 1;
         }
         assert!(r.progress[0] >= CAR_LAPS as f32 - 0.01, "{}", r.progress[0]);
-        assert!(r.t < 90.0, "자동차 두 바퀴가 너무 오래 걸린다: {}", r.t);
+        // 화면에서 보는 시간(배속 반영) — 폰에서 기다릴 만해야 한다.
+        assert!(r.t < 600.0, "자동차 {CAR_LAPS}바퀴가 너무 오래 걸린다: {}", r.t);
+    }
+
+    /// v4.1.2 — 45바퀴가 폰에서 쓸 만한 시간에 끝나는가(배속 포함).
+    /// 차·튜닝이 보통(등급 3~5)인 주자로 40~50바퀴를 한 번씩 돌려 본다.
+    #[test]
+    fn a_car_race_takes_minutes_not_hours() {
+        for car in [2u8, 3, 5] {
+            let mut w = Wallet::new(START_MONEY);
+            w.car = car;
+            w.motor = 2;
+            w.tires = 2;
+            let r0 = make_runner(TrackKind::Car, 0.5, &w, 0.9, 0.3, "lively", 0.4, 0.4, 0.4);
+            for laps in [crate::layout::CAR_LAPS_MIN, crate::layout::CAR_LAPS] {
+                let mut race = Race::new(9, 0, 1, 0, 0, TrackKind::Car);
+                race.laps = laps;
+                race.phase = Phase::Run;
+                race.runners = [r0, r0];
+                let mut t = 0.0f32;
+                while t < 7_200.0 {
+                    if race.run(0.5).is_some() {
+                        break;
+                    }
+                    t += 0.5;
+                }
+                eprintln!("차 {car} · {laps}바퀴 → {t:.0}초");
+                assert!(t < 600.0, "차 {car} {laps}바퀴가 {t}초 — 폰에서 너무 길다");
+                assert!(t > 60.0, "차 {car} {laps}바퀴가 {t}초 — 45바퀴를 1분에 끝내면 레이스가 아니다");
+            }
+        }
     }
 
     #[test]

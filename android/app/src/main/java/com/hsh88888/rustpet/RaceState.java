@@ -73,7 +73,7 @@ public final class RaceState {
         return Math.round(lap * 100);
     }
 
-    /** 한 줄 — "🏁 🚗 루루 vs 토토 · 2바퀴 · 판돈 45만 · 32% / 28%" */
+    /** 한 줄 — "🏁 🚗 루루 vs 토토 · 45바퀴 · 판돈 45만 · 32% / 28%" */
     public String line() {
         String car = "car".equals(kind) ? "🚗 " : "🏃 ";
         if (finished()) return "🏁 " + car + note;

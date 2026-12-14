@@ -559,8 +559,58 @@ pub const CAR_LAP_LENGTH: f32 = 402.0;
 /// 피트 레인 — 결승선 북쪽 스트레이트 앞.
 pub const PIT_LANE: ((f32, f32), (f32, f32)) = ((-76.0, 45.2), (-21.0, 45.2));
 pub const PIT_Z: f32 = 42.7;
-/// 자동차 경기는 두 바퀴.
-pub const CAR_LAPS: u8 = 2;
+/// 자동차 1:1 레이싱은 **45바퀴** — 실제 레이스처럼 오래 달린다(v4.1.2).
+///
+/// v4.1.1 까지는 두 바퀴라 40~110초 만에 끝났다(사용자: "레이싱은 실제처럼 한 40, 50바퀴").
+/// 45바퀴 × 402m = 18km 이고, 폰에서 기다리지 않도록 시뮬레이션을 `econ::CAR_RACE_SCALE`
+/// 배속으로 돌린다(3~6분). 바퀴 수만 늘리고 배속을 안 하면 20~40분이 걸린다.
+pub const CAR_LAPS: u8 = 45;
+/// 그랑프리(자동차)가 도는 바퀴 수 범위 — 40~50바퀴.
+pub const CAR_LAPS_MIN: u8 = 40;
+pub const CAR_LAPS_MAX: u8 = 50;
+
+// ---------------------------------------------------------------- 시상대(포디움)
+
+/// 자동차 서킷 결승선 안쪽(인필드) 잔디 — 결승선 `(-56, 74)` 에서 12m 북쪽.
+///
+/// 결승선을 지난 로봇이 그 자리에서 시상대로 옮겨 타도록 트랙에서 가까운 잔디다.
+/// 시상대는 **남쪽(+z, 결승선 쪽)을 바라본다** — `podium_yaw()`.
+/// 3위 밖 참가자(뒷줄)는 포디움 북쪽에 서고, 남은 잔디는 트랙 노면(z 70.6)까지 8m 다.
+pub const PODIUM_X: f32 = -56.0;
+pub const PODIUM_Z: f32 = 62.0;
+/// 1·2·3단의 좌우 위치(로컬 x) — 1단이 가운데, 2단이 왼쪽, 3단이 오른쪽.
+pub const PODIUM_STEP_X: [f32; 3] = [0.0, -2.2, 2.2];
+/// 1·2·3단의 윗면 높이(m) — 1등이 가장 높다.
+pub const PODIUM_STEP_Y: [f32; 3] = [1.05, 0.70, 0.40];
+/// 시상대 폭(단 하나의 가로·세로).
+pub const PODIUM_STEP_W: f32 = 2.0;
+
+/// 시상대가 바라보는 방향 — 남쪽(+z) 결승선 쪽.
+pub fn podium_yaw() -> f32 {
+    PI
+}
+
+/// `place`(0 = 우승, 1 = 준우승, 2 = 3위)가 올라설 자리 — (x, y, z, yaw).
+///
+/// 3위 밖은 시상대 뒤줄(`podium_row`)에 선다.
+pub fn podium_step(place: usize) -> (f32, f32, f32, f32) {
+    let k = place.min(2);
+    (PODIUM_X + PODIUM_STEP_X[k], PODIUM_STEP_Y[k], PODIUM_Z, podium_yaw())
+}
+
+/// 시상대 **뒷줄** `k`번 자리 — 3위 밖 참가자가 우승자 뒤에서 박수 친다.
+///
+/// 앞(남쪽)에 세우면 카메라가 보는 포디움을 가리므로, 뒤(북쪽)에 좌우로 늘어세운다.
+/// 자리는 (x, z, yaw) — 시상대와 같은 쪽(+z)을 바라본다.
+pub fn podium_row(k: usize) -> (f32, f32, f32) {
+    let side = k as f32 - 1.5;
+    let row = (k / 4) as f32;
+    (
+        PODIUM_X + side * 1.35,
+        PODIUM_Z - 2.6 - row * 1.15,
+        podium_yaw(),
+    )
+}
 
 /// 서킷 중심선 제어점 — 구불구불한 S자 헤어핀(닫힌 고리). 0번이 결승선 직선이다.
 const CIRCUIT_CTRL: [(f32, f32); 23] = [
@@ -2576,6 +2626,74 @@ mod tests {
             assert!(gap < 2.0, "p={p} 구간 점프 {gap}");
             prev = q;
         }
+    }
+
+    /// v4.1.2 — 시상대가 결승선 안쪽 잔디에 서고, 트랙 노면·건물을 침범하지 않는다.
+    /// 화면(pet3d.js)이 그리는 자리와 엔진이 로봇을 올리는 자리가 같아야 한다.
+    #[test]
+    fn the_podium_stands_on_the_infield_next_to_the_finish_line() {
+        for place in 0..3 {
+            let (x, y, z, yaw) = podium_step(place);
+            assert!(on_ground([x, 0.0, z]), "시상대 {place}단이 땅 밖");
+            // 트랙 노면(중심선에서 반폭)에서 벗어나 있어야 한다 — 로봇이 차에 치지 않게.
+            let mut nearest = f32::MAX;
+            for k in 0..2000 {
+                let (cx, cz) = circuit_point(k as f32 / 2000.0);
+                nearest = nearest.min(dist((x, z), (cx, cz)));
+            }
+            assert!(nearest > CAR_HALF_WIDTH + 1.0, "{place}단이 트랙 위: {nearest}");
+            assert_eq!(y, PODIUM_STEP_Y[place]);
+            assert!((yaw - PI).abs() < 1e-4, "시상대는 결승선 쪽(+z)을 본다");
+            // 건물·소품과도 겹치지 않는다.
+            assert!(
+                scenery().rects.iter().all(|r| !inside_rect(x, z, r)),
+                "{place}단이 건물 안"
+            );
+        }
+        // 1등 자리가 가장 높고, 가운데에 있다.
+        assert!(PODIUM_STEP_Y[0] > PODIUM_STEP_Y[1] && PODIUM_STEP_Y[1] > PODIUM_STEP_Y[2]);
+        assert_eq!(PODIUM_STEP_X[0], 0.0);
+        // 뒷줄(3위 밖 참가자)은 포디움 **뒤**에서 박수 — 앞에서 카메라를 가리지 않는다.
+        for k in 0..4 {
+            let (x, z, yaw) = podium_row(k);
+            assert!(on_ground([x, 0.0, z]), "뒷줄 {k} 땅 밖");
+            assert!(z < PODIUM_Z - 2.0 && z > PODIUM_Z - 6.0, "뒷줄 {k} 자리: {z}");
+            assert!((yaw - PI).abs() < 1e-4, "뒷줄도 시상대와 같은 쪽을 본다");
+        }
+    }
+
+    /// 화면(pet3d.js)의 시상대 좌표가 엔진과 같아야 한다 — 어긋나면 로봇이 허공에 선다.
+    #[test]
+    fn the_js_podium_matches_the_engine() {
+        let js = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../android/app/src/main/assets/pet3d.js"
+        ))
+        .expect("pet3d.js");
+        let grab = |key: &str| -> f32 {
+            let pat = format!("{key} = ");
+            let i = js.find(&pat).unwrap_or_else(|| panic!("pet3d.js 에 {key} 가 없다"));
+            let rest = &js[i + pat.len()..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                .unwrap_or(rest.len());
+            rest[..end].parse().unwrap_or_else(|_| panic!("pet3d.js {key} 숫자"))
+        };
+        assert_eq!(grab("var PODIUM_X"), PODIUM_X);
+        assert_eq!(grab("var PODIUM_Z"), PODIUM_Z);
+        assert!((grab("var PODIUM_YAW") - podium_yaw()).abs() < 1e-3);
+        let list = |key: &str| -> Vec<f32> {
+            let pat = format!("{key} = [");
+            let i = js.find(&pat).unwrap_or_else(|| panic!("pet3d.js 에 {key} 가 없다"));
+            let rest = &js[i + pat.len()..];
+            let end = rest.find(']').unwrap_or(0);
+            rest[..end]
+                .split(',')
+                .map(|s| s.trim().parse::<f32>().unwrap())
+                .collect()
+        };
+        assert_eq!(list("var PODIUM_STEP_X"), PODIUM_STEP_X.to_vec());
+        assert_eq!(list("var PODIUM_STEP_Y"), PODIUM_STEP_Y.to_vec());
     }
 
     #[test]

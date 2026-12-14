@@ -441,7 +441,7 @@ pub fn world_json(w: &World) -> String {
             )
         }
     };
-    // ---- 그랑프리(4~8마리 · 20~30바퀴) — 출전·진행·결승을 중계한다(v4.1.0).
+    // ---- 그랑프리(4~8마리 · 자동차 40~50바퀴) — 출전·진행·결승을 중계한다(v4.1.0).
     let grand = match &w.grand_prix {
         None => "null".to_string(),
         Some(g) => {
@@ -482,8 +482,17 @@ pub fn world_json(w: &World) -> String {
         }
     };
     // ---- 카메라 초점 — 그랑프리가 막 열리면 출발선(심판 자리)으로 부드럽게 옮기라는 신호.
-    let focus = match &w.grand_prix {
-        Some(g) if g.phase == crate::econ::Phase::Call && g.t < 8.0 => {
+    //      시상식이 열리면 그보다 우선해 포디움으로 카메라를 옮긴다(v4.1.2).
+    let focus = match (&w.ceremony, &w.grand_prix) {
+        (Some(c), _) if c.t < 1.5 => format!(
+            "{{\"kind\":\"podium\",\"seq\":{},\"x\":{},\"z\":{},\"refX\":{},\"refZ\":{}}}",
+            c.seq,
+            num(crate::layout::PODIUM_X),
+            num(crate::layout::PODIUM_Z + 1.0),
+            num(crate::layout::PODIUM_X),
+            num(crate::layout::PODIUM_Z)
+        ),
+        (_, Some(g)) if g.phase == crate::econ::Phase::Call && g.t < 8.0 => {
             let (fx, fz) = g.kind.start(0);
             let (rx, rz) = crate::layout::referee_post();
             format!(
@@ -496,6 +505,46 @@ pub fn world_json(w: &World) -> String {
             )
         }
         _ => "null".to_string(),
+    };
+    // ---- 시상식 — 우승자가 포디움에 오르는 몇 초(v4.1.2).
+    let ceremony = match &w.ceremony {
+        None => "null".to_string(),
+        Some(c) => {
+            let mut pod = String::new();
+            for (place, id) in c.podium.iter().take(3).enumerate() {
+                if place > 0 {
+                    pod.push(',');
+                }
+                let (x, y, z, yaw) = crate::layout::podium_step(place);
+                let name = w.pets.get(*id).map(|p| p.name).unwrap_or("-");
+                pod.push_str(&format!(
+                    "{{\"id\":{},\"name\":\"{}\",\"place\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{}}}",
+                    id,
+                    esc(name),
+                    place + 1,
+                    num(x),
+                    num(y),
+                    num(z),
+                    num(yaw)
+                ));
+            }
+            format!(
+                "{{\"kind\":\"{}\",\"seq\":{},\"label\":\"{}\",\"laps\":{},\"t\":{},\"duration\":{},\"winnerId\":{},\"winnerName\":\"{}\",\"prize\":{},\"x\":{},\"z\":{},\"yaw\":{},\"podium\":[{}]}}",
+                c.kind,
+                c.seq,
+                esc(c.label),
+                c.laps,
+                num(c.t),
+                num(c.duration),
+                c.winner,
+                esc(w.pets.get(c.winner).map(|p| p.name).unwrap_or("-")),
+                c.prize,
+                num(crate::layout::PODIUM_X),
+                num(crate::layout::PODIUM_Z),
+                num(crate::layout::podium_yaw()),
+                pod
+            )
+        }
     };
 
     // ---- 거래 장부(최근 것이 앞) · 가게별 장사 기록
@@ -679,10 +728,13 @@ pub fn world_json(w: &World) -> String {
         talk,
         PARAM_COUNT
     );
-    // 그랑프리·카메라 초점은 상점 앞에 끼워 넣는다(거대한 format! 문자열을 건드리지 않게).
+    // 그랑프리·시상식·카메라 초점은 상점 앞에 끼워 넣는다(거대한 format! 문자열을 건드리지 않게).
     j.replacen(
         "\"shop\":{",
-        &format!("\"grand\":{},\"focus\":{},{}", grand, focus, "\"shop\":{"),
+        &format!(
+            "\"grand\":{},\"focus\":{},\"ceremony\":{},{}",
+            grand, focus, ceremony, "\"shop\":{"
+        ),
         1,
     )
 }

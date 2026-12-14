@@ -191,6 +191,26 @@ public class WorldSnapshotTest {
         assertNull(WorldSnapshot.parse("{\"ok\":true,\"race\":null,\"pets\":[]}").race);
     }
 
+    /** v4.1.2 — 경기가 끝나면 시상식이 스냅샷에 실리고 HUD 에 한 줄로 나온다. */
+    @Test
+    public void parsesThePodiumCeremonyAfterTheRace() {
+        WorldSnapshot w = WorldSnapshot.parse("{\"ok\":true,\"ceremony\":{\"kind\":\"grand\",\"seq\":12,"
+                + "\"label\":\"자동차 그랑프리\",\"laps\":45,\"winnerId\":1,\"winnerName\":\"루루\",\"prize\":4200000,"
+                + "\"t\":2.5,\"duration\":20,\"podium\":[{\"id\":1,\"name\":\"루루\",\"place\":1}]},\"pets\":[]}");
+        assertNotNull(w.ceremony);
+        assertEquals("grand", w.ceremony.kind);
+        assertEquals(12L, w.ceremony.seq);
+        assertEquals(45, w.ceremony.laps);
+        assertEquals("루루", w.ceremony.winnerName);
+        assertEquals(4_200_000L, w.ceremony.prize);
+        assertEquals(20f, w.ceremony.duration, 1e-4f);
+        assertEquals("🏆 시상식 — 자동차 그랑프리 우승 루루 · 45바퀴 완주 · 상금 420만 · 포디움에서 트로피를 들어 올려요",
+                w.ceremony.line());
+        // 시상식이 없으면 null (경기 종료 화면은 종전대로).
+        assertNull(WorldSnapshot.parse("{\"ok\":true,\"pets\":[]}").ceremony);
+        assertNull(WorldSnapshot.parse("{\"ok\":true,\"ceremony\":null,\"pets\":[]}").ceremony);
+    }
+
     @Test
     public void moneyReadsInKoreanUnits() {
         assertEquals("1,000만", WorldPet.won(10_000_000L));

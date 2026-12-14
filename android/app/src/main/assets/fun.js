@@ -407,6 +407,9 @@
       var tan = curve.getTangentAt(t2);
       var yaw = Math.atan2(tan.x, tan.z);
       var car = MV.group(g, p2.x, p2.y + 0.16, p2.z, yaw);
+      // 레일 경사를 차체에 그대로 — `animateRides` 가 매 프레임 같은 식으로 맞춘다(v4.1.2).
+      car.rotation.order = 'YXZ';
+      car.rotation.x = -Math.asin(Math.max(-0.995, Math.min(0.995, tan.y)));
       RIDES.coaster.cars.push(car);
       var col = [0xe05a4a, 0xffd166, 0x6fa8f0, 0x8fd6b4][c2];
       MV.rbox(car, 0.66, 0.44, 1.1, 0.12, null, 0, 0.2, 0, { material: MV.mat(col, { rough: 0.5 }) });
