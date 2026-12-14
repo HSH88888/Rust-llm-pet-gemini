@@ -629,7 +629,7 @@
     var scene = new T.Scene();
     MV.scene = scene;
     scene.background = new T.Color(0xbfe4ff);
-    scene.fog = new T.Fog(0xbfe4ff, 460, 1500);
+    scene.fog = new T.Fog(0xbfe4ff, 460, 1400);
 
     var camera = new T.PerspectiveCamera(34, 1.6, 1, 3000);
     MV.camera = camera;
@@ -652,11 +652,16 @@
       c.width = 8; c.height = 512;
       var g = c.getContext('2d');
       var gr = g.createLinearGradient(0, 0, 0, 512);
-      gr.addColorStop(0.00, '#4f97e8');
-      gr.addColorStop(0.26, '#78b3f2');
-      gr.addColorStop(0.46, '#9fd0ff');
-      gr.addColorStop(0.64, '#cbe8ff');
-      gr.addColorStop(1.00, '#e6f5ff');
+      // 지평선 색을 **안개색(0xbfe4ff)과 똑같이** 맞춘다(v4.1.1).
+      // v4.1.0 은 지평선 자리 하늘이 #9fd0ff, 안개가 #bfe4ff 라서 대지가 끝나는 자리가
+      // 더 밝은 띠로 갈라져 보였다(사용자 제보 "지평선이 없네" — 경계가 뿌옇게 뭉갠 띠).
+      gr.addColorStop(0.00, '#3d80d8');
+      gr.addColorStop(0.22, '#5f9ee8');
+      gr.addColorStop(0.38, '#88bdf3');
+      gr.addColorStop(0.47, '#a8d4fa');
+      gr.addColorStop(0.52, '#bfe4ff');   // ← 안개색과 같은 지점(지평선)
+      gr.addColorStop(0.62, '#c9e7fb');
+      gr.addColorStop(1.00, '#bfe4ff');
       g.fillStyle = gr; g.fillRect(0, 0, 8, 512);
       var tex = new T.CanvasTexture(c);
       if (T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
@@ -832,8 +837,9 @@
     MV.root.add(lawnEdge);
   }
 
-  // ---------------------------------------------------------------- 강·산·구름
-  function waterLine(a, b, width) {
+  // ---------------------------------------------------------------- 강·산·호수·구름
+  function waterLine(a, b, width, parent) {
+    parent = parent || MV.root;
     var dx = b[0] - a[0], dz = b[1] - a[1];
     var len = Math.hypot(dx, dz);
     var steps = Math.max(2, Math.ceil(len / 26));
@@ -842,40 +848,148 @@
       var t = i / steps;
       pts.push([a[0] + dx * t + Math.sin(t * 5.2) * len * 0.012, a[1] + dz * t + Math.cos(t * 4.1) * len * 0.012]);
     }
-    var water = MV.ribbon(MV.root, pts, width / 2, 0.02, 0x8fd0e4, { rough: 0.18, metal: 0.5 });
+    var water = MV.ribbon(parent, pts, width / 2, 0.02, 0x5fb2d4, { rough: 0.22, metal: 0.28 });
     water.material.transparent = true;
-    water.material.opacity = 0.95;
+    water.material.opacity = 0.96;
     // 둑
-    MV.ribbon(MV.root, pts, width / 2 + 2.2, 0.012, 0xe9dcae, { rough: 1 });
+    MV.ribbon(parent, pts, width / 2 + 1.4, 0.012, 0xdccd96, { rough: 1 });
     return pts;
   }
 
-  function mountainRange(cx, cz, count, spread, minH, maxH, dist, tint) {
-    var g = new T.Group();
-    for (var i = 0; i < count; i++) {
-      var a = (i / count) * Math.PI * 2;
-      var rr = dist + Math.sin(i * 2.7) * 22;
-      var x = cx + Math.cos(a) * rr * spread;
-      var z = cz + Math.sin(a) * rr;
-      var h = minH + ((i * 37) % 100) / 100 * (maxH - minH);
-      var rad = h * (0.9 + ((i * 13) % 10) / 26);
-      var col = new T.Color(tint).lerp(new T.Color(0xe4efef), 0.28 + 0.24 * ((i * 7) % 10) / 10);
-      var m = new T.Mesh(MV.coneGeo(1, 1, 7), new T.MeshBasicMaterial({ color: col, fog: true }));
-      m.scale.set(rad, h, rad);
-      m.position.set(x, h / 2 - 4, z);
-      m.rotation.y = i * 0.7;
-      g.add(m);
-      if (h > maxH * 0.78) {
-        var cap = new T.Mesh(MV.coneGeo(1, 1, 7), new T.MeshBasicMaterial({ color: 0xf4fbff, fog: true }));
-        cap.scale.set(rad * 0.3, h * 0.26, rad * 0.3);
-        cap.position.set(x, h - h * 0.13 - 4, z);
-        cap.rotation.y = i * 0.7;
-        g.add(cap);
+  /**
+   * 먼 산맥 한 겹 — 마을을 한 바퀴 감싸는 **능선 띠**.
+   *
+   * v4.1.0 까지 이 자리에는 산을 세우는 함수가 정의만 되어 있고 부르는 곳이 없었다
+   * (`mountainRange`). 그래서 3D 화면에 산이 하나도 없었고, 지평선은 민둥 들판이
+   * 하늘과 맞닿은 자리만 남았다(사용자 제보 "산이 없네").
+   *
+   * 봉우리를 하나씩 세우면 멀리서 '콘' 여러 개가 흩어진 것처럼 보인다. 그래서 여기서는
+   * **이어진 능선 하나**를 만든다 — 원 둘레를 봉우리 수만큼 접어 올린 띠(아래는 들판,
+   * 위는 뾰족한 능선)에 정점 색으로 '아래는 옅고 위는 진한' 공기 원근을 넣는다.
+   * 봉우리가 높은 곳은 눈(흰색)으로 칠한다. 거리별로 세 겹(가까운 산 → 중간 산 → 먼 산)을
+   * 겹쳐 깔면 능선에 깊이가 생긴다. 한 겹이 그리기 호출 1번이다.
+   */
+  function mountainBand(o) {
+    var N = o.count * o.seg;
+    var seed = o.seed || 7;
+    function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    var tops = [], jit = [];
+    for (var p = 0; p < o.count; p++) tops.push(o.minH + rnd() * (o.maxH - o.minH));
+    for (var j = 0; j <= N; j++) jit.push((rnd() - 0.5) * (o.rough || 0));
+    var low = new T.Color(o.lowCol), high = new T.Color(o.highCol), snow = new T.Color(o.snowCol || 0xeaf4fb);
+    var pos = [], col = [], idx = [];
+    var c = new T.Color();
+    for (var i = 0; i <= N; i++) {
+      var a = (i / N) * Math.PI * 2;
+      var pk = Math.floor(i / o.seg) % o.count;
+      var u = (i % o.seg) / o.seg;
+      var tri = 1 - Math.abs(2 * u - 1);                 // 골(0) → 봉우리(1)
+      var y = tops[pk] * Math.pow(tri, o.sharp || 1.5) + jit[i];
+      if (y < 0) y = 0;
+      var x = Math.cos(a) * o.radius, z = Math.sin(a) * o.radius;
+      pos.push(x, -2, z, x, y, z);
+      // 아래(들판과 이어지는 옅은 색) → 위(진한 산 색)
+      var t = Math.min(1, y / (o.maxH || 1));
+      c.copy(low).lerp(high, 0.25 + 0.75 * Math.pow(t, 0.8));
+      col.push(low.r, low.g, low.b);
+      if (o.snowAt && y > o.snowAt) {
+        c.lerp(snow, Math.min(0.92, (y - o.snowAt) / (o.snowFade || 26)));
       }
+      col.push(c.r, c.g, c.b);
     }
-    MV.root.add ? null : null;
-    MV.scene.add(g);
-    return g;
+    for (var k = 0; k < N; k++) {
+      var b0 = k * 2, t0 = k * 2 + 1, b1 = (k + 1) * 2, t1 = (k + 1) * 2 + 1;
+      idx.push(b0, b1, t0, b1, t1, t0);
+    }
+    var geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    var m = new T.Mesh(geo, new T.MeshBasicMaterial({
+      vertexColors: true, side: T.DoubleSide, fog: false
+    }));
+    m.castShadow = false;
+    m.receiveShadow = false;
+    // 밤에는 능선도 어두워져야 한다 — MeshBasicMaterial 은 빛을 받지 않으므로
+    // applyTime(pet3d.js)이 이 재질의 color 를 곱해 밤빛으로 낮춘다.
+    MV.ridgeMats = MV.ridgeMats || [];
+    MV.ridgeMats.push(m.material);
+    MV.far.add(m);
+    return m;
+  }
+
+  /**
+   * 호수 — 마을 북서쪽 들판. v4.1.0 까지 호수는 코드에 아예 없었다(사용자 제보 "호수가 없네").
+   *
+   * 모래 물가 → 얕은 물 → 넓은 수면 순으로 겹쳐 깔고, 수면에는 물결 캔버스 텍스처를 흘린다
+   * (`MV.lakeTex` — pet3d.js frame 이 offset 을 조금씩 밀어 반짝이게 한다). 섬 하나와
+   * 나룻배·부두를 두어 크기 감을 준다. 수면 메시만 굽지 않고 따로 둔다(텍스처를 움직여야 해서).
+   */
+  function buildLake(cx, cz, rx, rz) {
+    var N = 72, ring = [];
+    for (var i = 0; i < N; i++) {
+      var a = (i / N) * Math.PI * 2;
+      // 물가를 조금씩 흔든다 — 완전한 타원은 인공적으로 보인다.
+      var wob = 1 + Math.sin(a * 3 + 0.7) * 0.05 + Math.sin(a * 5 + 2.1) * 0.03;
+      ring.push([cx + Math.cos(a) * rx * wob, cz + Math.sin(a) * rz * wob]);
+    }
+    MV.ribbon(MV.far, ring, 6.5, 0.02, 0xdccb98, { closed: true, rough: 1 });       // 모래 물가
+    MV.ribbon(MV.far, ring, 4.0, 0.034, 0xa6e0ee, { closed: true, rough: 0.4 });  // 얕은 물
+
+    var c = document.createElement('canvas');
+    c.width = c.height = 256;
+    var g2 = c.getContext('2d');
+    g2.fillStyle = '#5fb6dc'; g2.fillRect(0, 0, 256, 256);
+    for (var k = 0; k < 240; k++) {
+      var x = Math.random() * 256, y = Math.random() * 256, w = 5 + Math.random() * 20;
+      g2.strokeStyle = 'rgba(255,255,255,' + (0.05 + Math.random() * 0.15).toFixed(3) + ')';
+      g2.lineWidth = 0.8 + Math.random() * 1.6;
+      g2.beginPath(); g2.moveTo(x, y); g2.lineTo(x + w, y + 0.7); g2.stroke();
+    }
+    for (var k2 = 0; k2 < 40; k2++) {
+      var x2 = Math.random() * 256, y2 = Math.random() * 256;
+      g2.fillStyle = 'rgba(255,255,255,' + (0.16 + Math.random() * 0.3).toFixed(3) + ')';
+      g2.beginPath(); g2.arc(x2, y2, 0.8 + Math.random() * 1.4, 0, 6.2832); g2.fill();
+    }
+    var tex = new T.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    tex.repeat.set(5, 3.2);
+    if (T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
+    MV.lakeTex = tex;
+    var water = new T.Mesh(new T.CircleGeometry(1, 72), new T.MeshStandardMaterial({
+      color: 0xffffff, map: tex, roughness: 0.13, metalness: 0.42,
+      transparent: true, opacity: 0.97
+    }));
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(cx, 0.05, cz);
+    water.scale.set(rx - 3, rz - 3, 1);
+    MV.scene.add(water);
+    MV.lake = water;
+
+    // 섬 하나 — 모래 둔덕 + 나무
+    var icx = cx + rx * 0.3, icz = cz - rz * 0.16;
+    var island = new T.Mesh(new T.CircleGeometry(1, 26), MV.mat(0xe4d5a4, { rough: 1 }));
+    island.rotation.x = -Math.PI / 2;
+    island.position.set(icx, 0.075, icz);
+    island.scale.set(rx * 0.15, rz * 0.2, 1);
+    MV.far.add(island);
+    farTree(icx - rx * 0.03, icz, 2.6, 0x5f9f57);
+    farTree(icx + rx * 0.05, icz - rz * 0.06, 2.0, 0x6aa85e);
+
+    // 부두 — 물가에서 호수로
+    var dockX = cx - rx * 0.52, dockZ = cz + rz * 0.72;
+    var dock = MV.group(MV.far, dockX, 0, dockZ, 0.4);
+    MV.box(dock, 2.0, 0.14, 16, null, 0, 0.28, -3, { material: MV.mat(0xb98f5e, { rough: 0.9 }) });
+    for (var d = 0; d < 5; d++) {
+      MV.box(dock, 0.3, 1.1, 0.3, null, -0.85, 0.55, 3.6 - d * 3.4, { material: MV.mat(0x8d6a44, { rough: 0.9 }) });
+      MV.box(dock, 0.3, 1.1, 0.3, null, 0.85, 0.55, 3.6 - d * 3.4, { material: MV.mat(0x8d6a44, { rough: 0.9 }) });
+    }
+    // 나룻배 한 척
+    var boat = MV.group(MV.far, dockX + 3.2, 0.1, dockZ - 8.5, 0.9);
+    MV.box(boat, 1.1, 0.42, 3.0, null, 0, 0.2, 0, { material: MV.mat(0xf2e6cc, { rough: 0.85 }) });
+    MV.box(boat, 0.9, 0.2, 2.2, null, 0, 0.42, 0, { material: MV.mat(0x8d6a44, { rough: 0.9 }) });
+    return water;
   }
 
   function cloudPuff(x, y, z, s) {
@@ -989,14 +1103,21 @@
   }
 
   function buildNature() {
-    // 강 — 서쪽 대각선 · 동쪽 대각선 · 먼 북쪽
-    waterLine([-520, 300], [-150, -260], 40);
-    waterLine([170, -330], [430, 190], 32);
-    waterLine([-700, -420], [700, -520], 50);
+    // 강 — 서쪽 대각선(호수로 흘러든다) · 동쪽 대각선 (v4.1.1: 더 넓고 진한 물빛으로 —
+    //  안개에 묻혀 실오라기처럼 보이던 것을 화면에서 강으로 읽히게)
+    waterLine([-520, 300], [-105, -248], 66);
+    waterLine([170, -330], [430, 190], 52);
 
-    // 먼 산맥 (북쪽·동쪽·서쪽)
+    // 먼 산맥 — 마을을 한 바퀴 감싸는 능선 세 겹(가까운 산 → 중간 산 → 먼 산)
+    mountainBand({ radius: 760, count: 26, seg: 14, minH: 30, maxH: 74, sharp: 1.7, rough: 3, lowCol: 0x9ecd7c, highCol: 0x6b9a63, seed: 5 });
+    mountainBand({ radius: 990, count: 22, seg: 14, minH: 58, maxH: 128, sharp: 1.75, rough: 4, lowCol: 0xa6c9bd, highCol: 0x567c8b, seed: 19 });
+    mountainBand({ radius: 1215, count: 20, seg: 16, minH: 92, maxH: 186, sharp: 1.8, rough: 5, lowCol: 0xb9d5de, highCol: 0x7493a8, seed: 37 });
 
     distantForest();
+
+    // 호수 — 마을 북쪽 들판. 기본 시점에서 마을 바로 위로 보이고, 서쪽 강이 이 호수로 흘러든다.
+    buildLake(10, -250, 118, 62);
+    waterLine([-30, -190], [-6, -118], 16);
 
     // 구름
     cloudPuff(-330, 150, -320, 30);

@@ -845,6 +845,12 @@
     if (dome && dome.material) {
       dome.material.color.setRGB(night ? 0.26 : 1, night ? 0.31 : 1, night ? 0.52 : 1);
     }
+    // 먼 산맥 — MeshBasicMaterial(빛을 안 받는다)이라 밤에는 재질 색을 곱해 어둡게 낮춘다.
+    if (MV.ridgeMats) {
+      MV.ridgeMats.forEach(function (rm) {
+        if (rm && rm.color) rm.color.setRGB(night ? 0.24 : 1, night ? 0.29 : 1, night ? 0.46 : 1);
+      });
+    }
   }
 
   // ------------------------------------------------------------ 1인칭 / 실내
@@ -1373,6 +1379,11 @@
       animateTalks();
       spawnEmotionEffects(dt);
       updateEffects(dt);
+      // 호수 물결 — 텍스처를 아주 천천히 흘려 수면이 반짝이게 한다(그리기 호출은 그대로).
+      if (MV.lakeTex) {
+        MV.lakeTex.offset.x = (app.clock * 0.006) % 1;
+        MV.lakeTex.offset.y = (app.clock * 0.0035) % 1;
+      }
       updateCamera(dt);
       updateSunShadow();
       if (now - app.lastOverlay > 90) { app.lastOverlay = now; postOverlay(); }

@@ -160,6 +160,7 @@ public class PetHud {
         insetTop = Math.max(0, top);
         insetBottom = Math.max(0, boxBottom);
         if (topBar != null) {
+            // topBar 는 이제 **세로 두 줄 묶음**이다 — 여백 한곳에서 칩 줄·요약 줄이 함께 내려간다.
             topBar.setPadding(dp(10), insetTop + dp(6), dp(10), 0);
         }
         if (bottomBar != null && bottomBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
@@ -188,18 +189,29 @@ public class PetHud {
         root.addView(labelsLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ---- 상단 바
+        // ---- 상단 바 — **두 줄**을 세로로 쌓는다(첫 줄: 칩 + 아이콘, 둘째 줄: 요약).
+        //
+        // v4.1.0 은 요약 줄(chromeText)을 topBar 안이 아니라 root 에 **고정 여백**
+        // (topMargin = iconSize + 20dp)으로 얹어 두었다. 펀치홀·상태바 안전 여백(insetTop)이
+        // 큰 폰에서는 칩 줄만 그만큼 아래로 밀려서, 요약 줄이 칩·아이콘과 **같은 높이에서**
+        // 겹쳤다(사용자 제보 스크린샷의 겹침이 정확히 이 모양). 세로 LinearLayout 의 둘째 줄로
+        // 넣으면 여백·글자 크기·화면 폭과 무관하게 절대 겹칠 수 없다.
+        LinearLayout topWrap = new LinearLayout(ctx);
+        topWrap.setOrientation(LinearLayout.VERTICAL);
+        topWrap.setPadding(dp(10), dp(10), dp(10), 0);   // 안전 여백을 받기 전 기본값
+
         LinearLayout top = new LinearLayout(ctx);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(10), dp(10), dp(10), 0);
 
         // 상단 왼쪽 칩은 **한 줄 콤팩트 알약** — 폭을 제한하고 넘치면 말줄임표.
         // 그래야 오른쪽 아이콘 6개가 화면 밖으로 밀리지 않는다.
         int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
         int iconSize = Math.min(dp(32), Math.round(screenW * 0.077f));
         int iconGap = Math.max(dp(3), Math.round(screenW * 0.008f));
-        int iconsW = iconSize * 6 + iconGap * 5;
+        // 좁은 폰에서도 아이콘 6개가 화면 밖으로 밀리지 않게 폭을 다시 잡는다(v4.1.1).
+        // addIcon 은 아이콘마다 왼쪽 간격을 주므로 간격은 6개분이다(예전엔 5개로 세어 3dp 넘쳤다).
+        int iconsW = iconSize * 6 + iconGap * 6;
         int chipMax = Math.max(dp(74), screenW - iconsW - dp(34));
 
         chip = new LinearLayout(ctx);
@@ -216,21 +228,16 @@ public class PetHud {
         chipText.setMaxWidth(chipMax - dp(24));
         chipText.setText("러스트 펫 · 마을");
         chip.addView(chipText);
-        // 요약 줄은 칩 안이 아니라 칩 **아래**에 따로 띄운다 — 칩은 언제나 한 줄.
+        // 요약 줄은 칩 아래 **둘째 줄** — 폭은 화면 폭에서 여백만 뺀 만큼, 넘치면 말줄임표.
         chromeText = new TextView(ctx);
         chromeText.setTextColor(0xFF5F5869);
         chromeText.setTextSize(10f);
         chromeText.setSingleLine(true);
         chromeText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        chromeText.setMaxWidth(Math.round(screenW * 0.72f));
+        chromeText.setMaxWidth(screenW - dp(20));
         chromeText.setPadding(dp(10), dp(3), dp(10), dp(3));
         chromeText.setBackground(pill(0xD9FFFFFF, dp(10)));
         chromeText.setVisibility(View.GONE);
-        FrameLayout.LayoutParams chlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
-        chlp.topMargin = iconSize + dp(20);
-        chlp.leftMargin = dp(10);
-        root.addView(chromeText, chlp);
         chip.setOnClickListener(v -> host.onToggleService());
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -251,7 +258,15 @@ public class PetHud {
         addIcon(icons, "⛶", "전체 화면", iconSize, iconGap, v -> setFullscreen(!full));
         top.addView(icons, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        topBar = top;
+
+        topWrap.addView(top, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chlp.topMargin = dp(4);
+        chlp.leftMargin = dp(2);
+        topWrap.addView(chromeText, chlp);
+        topBar = topWrap;
         FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
         root.addView(topBar, tlp);
@@ -894,7 +909,9 @@ public class PetHud {
                     int bh = bs == null || bs[1] == 0 ? b.getMeasuredHeight() : bs[1];
                     b.setVisibility(View.VISIBLE);
                     float bx = Math.max(dp(6), Math.min(w - bw - dp(6), px - bw * 0.5f));
-                    float by = Math.max(dp(46), py - dp(18) - lh - bh - dp(4));
+                    // 요약 줄이 떠 있으면 그 아래로 내린다 — 말풍선이 요약 줄을 덮지 않게.
+                    int minY = dp(46) + (chromeText != null && chromeText.getVisibility() == View.VISIBLE ? dp(20) : 0);
+                    float by = Math.max(minY, py - dp(18) - lh - bh - dp(4));
                     place(b, bx, by);
                 }
             }
