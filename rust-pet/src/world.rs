@@ -1837,16 +1837,25 @@ impl World {
     }
 
     /// 이동 속도와 차를 타는지 — 가진 차가 있으면 먼 곳은 차로 간다.
+    /// 마을 안 이동 속도 — v4.1.3 부터 **차는 트랙 안에서만** 탄다.
+    ///
+    /// 예전에는 차가 있는 로봇이 14m 넘는 목표로 갈 때도 `(차 속도, true)` 를 돌려줘서
+    /// 공원 잔디·인도·상가 길 한복판을 카트로 달렸다. 이제 트랙 밖 이동은 **걷기**이고
+    /// 두 번째 값(차를 타는가)은 늘 `false` 다. 카트는 자동차 서킷 위 주행
+    /// (`Phase::Run`/`Phase::Done` 의 `TrackKind::Car`)에서만 쓴다.
     fn travel_speed(&self, i: usize, tx: f32, tz: f32) -> (f32, bool) {
         let p = &self.pets[i];
         let d = ((tx - p.pos[0]).powi(2) + (tz - p.pos[2]).powi(2)).sqrt();
         let base = DESIGNS[i].speed * 1.35 + 0.35;
-        if p.wallet.has_car() && d > 14.0 {
-            let car = p.wallet.car.min(6) as f32;
-            (5.5 + car * 1.5 + p.wallet.motor.min(4) as f32 * 0.9, true)
+        // 멀리 가야 하면 걸음이 조금 빨라진다(뛰거나 차를 타지는 않는다).
+        let hurry = if d > 25.0 {
+            1.25
+        } else if d > 12.0 {
+            1.12
         } else {
-            (base, false)
-        }
+            1.0
+        };
+        (base * hurry, false)
     }
 
     /// 심판이 지금 서 있어야 할 자리 — 자동차 레이싱이면 S자 서킷 결승선, 아니면 타원 트랙.
@@ -6218,6 +6227,119 @@ mod solar_tests {
         }
         assert_eq!(w.power_kw, 0.0, "밤에는 발전이 없다");
         assert!(w.power_discharged >= before);
+    }
+
+    /// 자동차 서킷 중심선에서 가장 가까운 거리(m) — '트랙 위에 있는가'를 잴 때 쓴다.
+    fn car_track_gap(x: f32, z: f32) -> f32 {
+        let mut best = f32::MAX;
+        for k in 0..1200 {
+            let (cx, cz) = layout::car_track_point(k as f32 / 1200.0, 0.0);
+            let d = ((x - cx).powi(2) + (z - cz).powi(2)).sqrt();
+            if d < best {
+                best = d;
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn a_car_owner_walks_in_the_village_instead_of_driving() {
+        // v4.1.3 — 차가 있어도 **트랙 밖에서는 카트를 타지 않는다**.
+        let mut w = World::new();
+        w.time_override = Some(13.0);
+        for i in 0..PET_COUNT {
+            w.pets[i].energy = 1.0;
+            w.pets[i].at_home = false;
+            w.pets[i].wallet.car = 4;
+            // 차고·수리소·놀이공원으로 멀리 걸어가게 한다.
+            w.pets[i].mode = match i % 3 {
+                0 => Mode::ToGarage,
+                1 => Mode::ToTune,
+                _ => Mode::ToPark,
+            };
+            w.pets[i].ride = Some(Ride::Ferris);
+        }
+        let start: Vec<[f32; 3]> = w.pets.iter().map(|p| p.pos).collect();
+        for _ in 0..120 {
+            w.tick(0.5);
+            for (i, p) in w.pets.iter().enumerate() {
+                assert!(!p.driving, "{} ({:?}) 가 트랙 밖에서 차를 탔다", i, p.mode);
+            }
+        }
+        let moved = w
+            .pets
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                ((p.pos[0] - start[*i][0]).powi(2) + (p.pos[2] - start[*i][2]).powi(2)).sqrt() > 1.0
+            })
+            .count();
+        assert!(moved >= PET_COUNT - 3, "걸어서 움직여야 한다: {moved}");
+    }
+
+    #[test]
+    fn only_the_circuit_race_puts_a_robot_in_a_car() {
+        // 차를 탄다는 것은 곧 'S자 서킷 위에 있다'는 뜻이다.
+        let mut w = World::new();
+        w.time_override = Some(13.0);
+        w.grand_cool = 0.0;
+        w.coop_vault = 6_000_000;
+        for i in 0..PET_COUNT {
+            w.pets[i].energy = 1.0;
+            w.pets[i].at_home = false;
+            w.pets[i].mode = Mode::Idle;
+            w.pets[i].wallet.car = if i < 6 { 3 } else { 0 };
+        }
+        assert!(w.try_start_grand_prix());
+        let mut drove = 0;
+        let mut guard = 0;
+        loop {
+            w.tick(0.5);
+            guard += 1;
+            for p in w.pets.iter() {
+                if !p.driving {
+                    continue;
+                }
+                drove += 1;
+                // 트랙 + 차선(CAR_LANE 1.25m) + 관중석(CAR_HALF_WIDTH+2.4m+줄)까지를 '트랙 안'으로 본다.
+                let gap = car_track_gap(p.pos[0], p.pos[2]);
+                assert!(gap < 12.0, "트랙 밖({gap:.1}m)에서 차를 탔다: {}", p.name);
+            }
+            if w.grand_prix.is_none() || guard > 6_000 {
+                break;
+            }
+        }
+        assert!(drove > 100, "서킷 주행에서는 차를 타야 한다(표본 {drove})");
+        // 시상식까지 끝나 그랑프리가 놓이고 마을로 흩어지면 — 다시 아무도 차를 타지 않는다.
+        for _ in 0..8 {
+            w.tick(0.5);
+        }
+        // 시상식이 끝나고 마을로 돌아간 뒤에도 **서킷 위(중심선 6m 안)에서 카트를 몰지 않는다**.
+        //  시상식 뒤 마을 밖 남쪽 둘레(서킷 뒤쪽, 길 그래프 밖)에 밀려 나가 더 못 들어가는
+        //  로봇은 그 자리에 멈춰 선 것으로 본다 — 트랙 밖으로 걸어가려다 길이 없어 서 있는
+        //  자리라, 카트를 몰고 다니는 게 아니다(v4.1.3).
+        let south_band = |p: &Pet| p.pos[2] > layout::CIRCUIT_CZ + 8.0;
+        let still: Vec<String> = w
+            .pets
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.driving && !south_band(p) && car_track_gap(p.pos[0], p.pos[2]) < 6.0)
+            .map(|(i, p)| {
+                format!(
+                    "{}({:?},gap {:.1},pos {:.1}/{:.1})",
+                    i,
+                    p.mode,
+                    car_track_gap(p.pos[0], p.pos[2]),
+                    p.pos[0],
+                    p.pos[2]
+                )
+            })
+            .collect();
+        assert!(
+            still.is_empty(),
+            "경기가 끝나면 서킷 위에서 카트를 몰고 다니지 않는다: {}",
+            still.join(", ")
+        );
     }
 
     #[test]

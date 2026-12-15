@@ -253,6 +253,14 @@
     this.wheels = [];
     this.cur = { x: p.x || 0, y: p.y || 0, z: p.z || 0 };
     this.target = { x: p.x || 0, y: p.y || 0, z: p.z || 0 };
+    // v4.1.3 — 스냅숏을 이어 그릴 때의 속도(감쇠 용수철). 0.5초 틱 마디에서 속도가
+    // 툭 바뀌지 않고 이어지게 하려고 속도를 따로 들고 있는다.
+    this.vx = 0;
+    this.vz = 0;
+    this.tx = p.x || 0;
+    this.tz = p.z || 0;
+    this.smooth = false;
+    this.tracked = false;
     this.face = Math.PI - (p.yaw !== undefined ? p.yaw : (Math.PI / 2 - (p.face || 0)));
     this.targetFace = this.face;
     this.stateId = -1;
@@ -367,11 +375,15 @@
     this.chestKey = '';
 
     // ---- 갑판 표시창(입) — 로봇은 말하지 않고 LED 로만 표정을 낸다
+    //  v4.1.3 — 가슴 LED 창(0.246)이 v4.1.2 에서 유리 앞으로 나오면서(9mm) 이 입(0.243)을
+    //  통째로 가렸다. 가슴 LED 가 켜지면 웃는 입이 사라져 버려서, 입을 LED **앞**(0.252)으로
+    //  옮겼다(claude 판과 같은 순서: 유리 → LED → 입).  둘 다 보인다.
     var mouth = new T.Mesh(
       new T.PlaneGeometry(0.32, 0.11),
       new T.MeshBasicMaterial({ map: this.mouthTex, transparent: true, depthWrite: false })
     );
-    mouth.position.set(0, 0.41, 0.243);
+    mouth.position.set(0, 0.41, 0.252);
+    mouth.renderOrder = 13;
     this.body.add(mouth);
 
     // ---- 집게 팔 2개
@@ -835,11 +847,22 @@
   };
 
   /** 화면이 보간해 정한 자리를 그대로 따라가게 한다(스냅샷 보간용). */
-  Robot.prototype.follow = function (x, y, z) {
-    this.cur.x = x;
-    this.cur.y = y;
-    this.cur.z = z;
+  Robot.prototype.follow = function (x, y, z, smooth, snap) {
+    this.target.x = x;
+    this.target.y = y;
+    this.target.z = z;
     this.driven = true;
+    this.smooth = smooth !== false;
+    if (snap || !this.smooth || !this.tracked) {
+      this.tracked = true;
+      this.cur.x = x;
+      this.cur.y = y;
+      this.cur.z = z;
+      this.vx = 0;
+      this.vz = 0;
+      this.tx = x;
+      this.tz = z;
+    }
   };
 
   Robot.prototype.update = function (dt, now, isSelected, talk, otherPos, lookAtCamera) {
@@ -852,6 +875,55 @@
       this.cur.x = approach(this.cur.x, this.target.x, 3.4, dt);
       this.cur.y = approach(this.cur.y, this.target.y, 8, dt);
       this.cur.z = approach(this.cur.z, this.target.z, 3.4, dt);
+      this.vx = 0;
+      this.vz = 0;
+    } else if (this.smooth) {
+      // v4.1.3 — 임계 감쇠 용수철 + **목표 속도 앞먹임**.
+      //  목표(0.5초 스냅숏 사이를 직선으로 이은 자리)를 그대로 따라가면 틱마다 속도가 툭 바뀌고
+      //  서 있을 때도 가속 없이 튀어나가 기계처럼 보였다. 걷는 로봇은 화면에서 한 번 더 다듬어
+      //  출발·정지에 가감속이 붙고 방향 전환도 둥글게 돈다(claude 판의 approach 감각).
+      //  ω=8.5rad/s — 0.35초에 90% 따라붙고, 앞먹임 때문에 정상 보행에서는 뒤처지지 않는다.
+      if (Math.abs(this.target.y - this.cur.y) > 1.0) {
+        // 탑승·하차·층 이동 — 높이는 그대로 맞춘다(공중을 떠다니면 안 된다).
+        this.cur.y = this.target.y;
+      } else {
+        this.cur.y = approach(this.cur.y, this.target.y, 10, dt);
+      }
+      var ex = this.target.x - this.cur.x, ez = this.target.z - this.cur.z;
+      if (ex * ex + ez * ez > 12.25) {   // 3.5m 넘게 벌어지면 순간 이동(Track 이 텔레포트로 본 틱)
+        this.cur.x = this.target.x;
+        this.cur.z = this.target.z;
+        this.vx = 0;
+        this.vz = 0;
+        this.tx = this.target.x;
+        this.tz = this.target.z;
+      } else {
+        // 목표가 스스로 움직이는 속도 — 6m/s 를 넘으면 텔레포트로 보고 잘라 낸다.
+        var idt = dt > 1e-4 ? 1 / dt : 0;
+        var vtx = (this.target.x - this.tx) * idt;
+        var vtz = (this.target.z - this.tz) * idt;
+        var sp2 = vtx * vtx + vtz * vtz;
+        if (sp2 > 36) {
+          var k2 = 6 / Math.sqrt(sp2);
+          vtx *= k2;
+          vtz *= k2;
+        }
+        this.tx = this.target.x;
+        this.tz = this.target.z;
+        // 헤드리스(느린 프레임)에서도 터지지 않게 1/60초 이하로 쪼개 적분한다.
+        var h = dt, guard = 0;
+        while (h > 1e-6 && guard < 12) {
+          var st2 = h > 0.0167 ? 0.0167 : h;
+          h -= st2;
+          guard++;
+          this.vx += (ex * 72.25 + (vtx - this.vx) * 17) * st2;   // ω²=72.25 · 2ω=17
+          this.vz += (ez * 72.25 + (vtz - this.vz) * 17) * st2;
+          this.cur.x += this.vx * st2;
+          this.cur.z += this.vz * st2;
+          ex = this.target.x - this.cur.x;
+          ez = this.target.z - this.cur.z;
+        }
+      }
     }
     var dx = this.cur.x - this.lastX;
     var dz = this.cur.z - this.lastZ;

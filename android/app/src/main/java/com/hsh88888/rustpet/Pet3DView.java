@@ -45,6 +45,8 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
     private volatile int eyePet = -1;
     private volatile int interior = -1;
     private volatile boolean pageReady = false;
+    /** 가슴 LED 프레임 표를 이미 보냈는가 — ready()·onPageFinished·첫 push 중 먼저 오는 한 곳에서 한 번만. */
+    private volatile boolean sceneSent = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     public Pet3DView(Context context) {
@@ -65,7 +67,13 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setFocusable(false);
         web.setFocusableInTouchMode(false);
-        web.setWebViewClient(new WebViewClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // JS 의 ready() 를 기다리지 않고도 한 번 보낸다 — 어떤 타이밍에도 가슴 LED 표가 비지 않게.
+                sendScene();
+            }
+        });
         web.addJavascriptInterface(new Bridge(), "Android");
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -126,10 +134,30 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
         return b.toString();
     }
 
+    /**
+     * 가슴 LED 프레임 표(러스트 chest.rs)를 화면에 한 번 넘긴다.
+     *
+     * <p>v4.1.3 — 예전에는 JS 의 {@code Android.ready()} 만 이 일을 했는데, WebView 가 인자 개수가
+     * 다른 호출을 거부해 ready() 가 아예 불리지 않아 표가 영영 오지 않았다(가슴 창이 꺼져 있었음).
+     * 이제 onPageFinished·ready()·첫 push 세 곳에서 부르고 {@code sceneSent} 로 한 번만 보낸다.</p>
+     */
+    private void sendScene() {
+        if (sceneSent) return;
+        try {
+            String sc = NativePet.nativeScene();
+            if (sc != null && !sc.isEmpty()) {
+                sceneSent = true;
+                js("window.PetApp && PetApp.chest(" + quote(sc) + ")");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 월드 스냅샷(JSON) 을 화면에 넘긴다. */
     public void push(String json) {
         if (json == null || json.isEmpty()) return;
         lastJson = json;
+        sendScene();
         js("window.PetApp && PetApp.push(" + quote(json) + ")");
     }
 
@@ -208,12 +236,8 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
         @JavascriptInterface
         public void ready() {
             pageReady = true;
-            // 가슴 LED 프레임 표(러스트 chest.rs)를 한 번 넘긴다 — 로봇 가슴 도트매트릭스가 이걸로 움직인다.
-            try {
-                String sc = NativePet.nativeScene();
-                if (sc != null && !sc.isEmpty()) js("window.PetApp && PetApp.chest(" + quote(sc) + ")");
-            } catch (Throwable ignored) {
-            }
+            // 가슴 LED 프레임 표(러스트 chest.rs) — 로봇 가슴 도트매트릭스가 이걸로 움직인다.
+            sendScene();
             if (!lastJson.isEmpty()) push(lastJson);
         }
 

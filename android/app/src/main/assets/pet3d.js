@@ -20,9 +20,18 @@
     if (errEl) { errEl.hidden = false; errEl.textContent = msg; }
     if (Android && Android.error) { try { Android.error(msg); } catch (e) {} }
   }
+  // 안드로이드 WebView 의 @JavascriptInterface 는 **매개변수 개수까지** 맞아야 호출된다.
+  // 인자가 없는 메서드(ready·screenTap)에 undefined 를 하나 넘기면 호출이 거부되고,
+  // 예전엔 그 예외를 아래 try/catch 가 삼켜서 `ready()` 가 한 번도 실행되지 않았다 —
+  // 그래서 가슴 LED 프레임 표(window.__CHEST__)가 영영 오지 않아 가슴 창이 꺼져 있었다(v4.1.3).
   function bridge(name, arg) {
     if (!Android) return;
-    try { if (typeof Android[name] === 'function') Android[name](arg); } catch (e) {}
+    try {
+      var fn = Android[name];
+      if (typeof fn !== 'function') return;
+      if (arguments.length < 2 || arg === undefined) fn.call(Android);
+      else fn.call(Android, arg);
+    } catch (e) {}
   }
   if (!T || !MV) { fail('three.js 를 불러오지 못했어요.'); return; }
   window.addEventListener('error', function (ev) {
@@ -61,7 +70,8 @@
     //  (0.5초에 100m 를 달려도 곡선을 제대로 따라가게, 진행도로 이어 그린다 — v4.1.2)
     this.pg = new Float64Array(cap);
     this.off = new Float64Array(cap);
-    this.out = { x: 0, y: 0, z: 0, yaw: 0, snap: false, empty: true };
+    // path=true 면 서킷 진행도로 이은 자리 — 화면 쪽에서 한 번 더 감쇠시키면 안 된다(경주차).
+    this.out = { x: 0, y: 0, z: 0, yaw: 0, snap: false, empty: true, path: false };
   }
   Track.prototype.push = function (t, x, y, z, yaw, pg, off) {
     var cap = this.cap, i = this.w, q = (this.w - 1 + cap) % cap;
@@ -102,6 +112,7 @@
   Track.prototype.at = function (rt) {
     var o = this.out, cap = this.cap;
     o.empty = true;
+    o.path = false;
     if (this.n === 0) return o;
     o.empty = false;
     var newest = (this.w - 1 + cap) % cap;
@@ -116,6 +127,7 @@
           var dp = this.pg[newest] - this.pg[p2];
           var q = circuitAt(this.pg[newest] + dp / dtv * ahead, this.off[newest], tmpPath);
           o.x = q.x; o.z = q.z; o.yaw = q.yaw;
+          o.path = true;
         } else {
           o.x += (this.x[newest] - this.x[p2]) / dtv * ahead;
           o.y += (this.y[newest] - this.y[p2]) / dtv * ahead;
@@ -147,6 +159,7 @@
       var off = this.off[older] + (this.off[newer] - this.off[older]) * u;
       var cq = circuitAt(pg, off, tmpPath);
       o.x = cq.x; o.z = cq.z; o.yaw = cq.yaw;
+      o.path = true;
     }
     o.snap = false;
     return o;
@@ -257,7 +270,10 @@
   };
 
   /// 이 거리(m) 밖의 로봇은 대체 메시 하나로 그린다(v4.1.0).
-  var LOD_FAR = 30;
+  // v4.1.3 — 30m 는 기본 시점(카메라 70m)에서 화면에 크게 보이는 중거리 로봇까지
+  // 3조각 나무토막으로 바뀌어 팔·고개·눈·바퀴가 사라졌다. 68m 로 넓혀 화면에 보이는
+  // 로봇은 모두 온전한 리그로 그린다(그리는 값은 perf-check 로 33마리 60fps 여유 확인).
+  var LOD_FAR = 68;
 
   // ------------------------------------------------------------ 카메라
   function eyeHeight(p) { return (p.ride ? 1.0 : 0.0); }
@@ -1526,13 +1542,30 @@
         var s = r.track.at(rt);
         if (!s.empty) {
           r.driven = true;
-          r.follow(s.x, s.y, s.z);
+          // v4.1.3 — 스냅숏 사이를 그대로 붙이면(0.5초 직선 보간) 틱 마다 속도가 툭 바뀌고
+          // 서 있을 때도 가속 없이 튀어나가 기계처럼 보인다. 걷는 로봇은 화면 쪽에서 한 번 더
+          // 용수철 감쇠(claude 식)로 이어 그려 출발·정지에 가감속이 붙고 코너도 끊기지 않는다.
+          // 서킷 경주차(s.path)는 v4.1.2 의 60fps 곡선 보간 그대로 — 한 프레임도 늦지 않는다.
+          r.follow(s.x, s.y, s.z, !s.path, s.snap);
           r.targetFace = Math.PI - s.yaw;
           if (s.snap) r.face = r.targetFace;
         } else {
           r.driven = true;
         }
         if (g.scale.x !== 1) g.scale.setScalar(1);
+      }
+      // 대화 중이면 상대를 마주 본다(엔진도 고정하지만, 걸어오는 사이에도 시선이 먼저 간다).
+      // (v4.1.3 — 대체 메시 판정보다 앞으로 옮겼다. 예전엔 var 호이스팅으로 여기서 늘 undefined 라
+      //  말하는 로봇도 나무토막이 될 수 있었다.)
+      var talk = null, other = null;
+      for (var t = 0; t < talks.length; t++) {
+        var ex = talks[t];
+        if (ex.fromId === p.id || ex.toId === p.id) {
+          talk = ex;
+          var o = app.robots[ex.fromId === p.id ? ex.toId : ex.fromId];
+          if (o) other = { x: o.group.position.x, z: o.group.position.z };
+          break;
+        }
       }
       // v4.1.0 — 먼 로봇은 대체 메시로(그리기 호출 절약). 선택·대화·운전·탑승 중이면 늘 상세히.
       var far = false;
@@ -1556,17 +1589,6 @@
       } else {
         if (r.proxy) r.proxy.visible = false;
         g.visible = true;
-      }
-      // 대화 중이면 상대를 마주 본다(엔진도 고정하지만, 걸어오는 사이에도 시선이 먼저 간다).
-      var talk = null, other = null;
-      for (var t = 0; t < talks.length; t++) {
-        var ex = talks[t];
-        if (ex.fromId === p.id || ex.toId === p.id) {
-          talk = ex;
-          var o = app.robots[ex.fromId === p.id ? ex.toId : ex.fromId];
-          if (o) other = { x: o.group.position.x, z: o.group.position.z };
-          break;
-        }
       }
       r.update(dt, nowMs, i === app.selected, talk, other, looks);
       // 시상식 — 우승자는 포디움 위에서 깡증깡증(팔은 응원 상태가 이미 들고 있다).
@@ -1915,6 +1937,27 @@
 
   window.__debug = {
     buildings: BUILDINGS,
+    /** 가슴 LED 프레임 표가 화면에 도착했는가(검사용). */
+    chestTable: function () {
+      var t = window.__CHEST__;
+      return t && t.states ? { w: t.w, h: t.h, frames: t.frames, states: t.states.length, fps0: t.states[0].fps } : null;
+    },
+    /** 로봇 한 마리의 가슴 LED 캔버스에 실제로 켜진 점 수(검사용). */
+    chestDots: function (i) {
+      var r = app.robots[i | 0];
+      if (!r || !r.chestCanvas) return null;
+      var g = r.chestCanvas.getContext('2d');
+      var d = g.getImageData(0, 0, r.chestCanvas.width, r.chestCanvas.height).data;
+      var lit = 0, best = 0, sum = 0;
+      for (var k = 0; k + 3 < d.length; k += 4) {
+        var v = (d[k] + d[k + 1] + d[k + 2]) / 3;
+        // 배경(어두운 패널 #16131f)보다 밝으면 켜진 점으로 본다.
+        if (v > 90 && d[k + 3] > 40) { lit++; if (v > best) best = v; sum += v; }
+      }
+      return { lit: lit, of: r.chestCanvas.width * r.chestCanvas.height, brightest: Math.round(best),
+        mean: lit ? Math.round(sum / lit) : 0, state: (r.data && r.data.chest && r.data.chest.id),
+        hasTable: !!(window.__CHEST__ && window.__CHEST__.states) };
+    },
     world: function () { return app.world; },
     rigs: function () {
       return app.robots.map(function (r) {

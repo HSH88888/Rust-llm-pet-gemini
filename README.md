@@ -4,6 +4,41 @@
 > 3D 마을을 **Three.js(WebView)** 로 되돌리고, 뇌를 **Rust-llm-brain v0.3.0** 으로 갈아 끼운 저장소입니다.
 > 두 앱은 나란히 설치됩니다(`com.hsh88888.rustpet.gemini` / `com.hsh88888.rustpet.claude`).
 
+## ✨ v4.1.3 — 가슴 LED 복구 · 카트는 서킷에서만 · 걷기 가감속
+
+**받기:** [Releases](https://github.com/HSH88888/Rust-llm-pet-gemini/releases) 의 APK (패키지 `com.hsh88888.rustpet.gemini`, versionName `4.1.3` / versionCode `413`).
+
+사용자가 **“가슴 LED 안 나온다, 코드 분석”** · **“claude 판과 왜 다른지 분석 — 로봇 움직임이 더 바보스러워”** 라고 했다.
+분석으로 찾은 세 가지를 한 번에 고쳤다.
+
+![가슴 LED 전/후](docs/gemini-v4.1.3-chest.png)
+
+같은 로봇·같은 러스트 엔진 스냅숏(헤드리스 크롬): 왼쪽은 v4.1.2 의 꺼진 가슴 창, 오른쪽은 v4.1.3 의 9×7 도트 LED.
+
+- **💡 가슴 도트 LED 가 다시 켜진다** — 원인은 인자 개수 한 개였다. `pet3d.js` 의 `bridge(name, arg)` 는
+  `arg` 가 없어도 `Android['ready'](undefined)` 처럼 **인자 1개**를 넘겼고, `Pet3DView.java` 의
+  `@JavascriptInterface void ready()` 는 매개변수가 **0개**라서 안드로이드 WebView 가 호출을 거부했다.
+  그 예외를 `try/catch` 가 삼켜 `ready()` 는 한 번도 불리지 않았고, 가슴 LED 프레임 표
+  (러스트 `chest_table_json()`, 120상태×8프레임)가 화면에 영영 오지 않았다. `screenTap()` 도 같은 이유로 죽어 있었다.
+  이제 `bridge` 는 인자가 없을 때 `Android[name]()`(0개)로 부르고, 안전장치로 Java 도
+  `onPageFinished`·`ready()`·첫 `push` 세 곳에서 `PetApp.chest()` 를 한 번만 보낸다(`sceneSent` 플래그).
+  덤으로 가슴 LED 창이 앞으로 나오면서(9mm) 웃는 입을 가리던 것도 고쳤다 — 입을 LED 앞(0.252)으로.
+- **🏎 카트는 자동차 서킷에서만** — `travel_speed` 가 목표가 14m 멀면 `(차 속도, true)` 를 돌려줘서
+  차 있는 로봇이 공원 잔디·인도·상가 길 한복판을 카트로 달렸다. 이제 **차를 타는 것은 오직 S자 서킷 위 주행**
+  (자동차 1:1 레이스 · 그랑프리 `Phase::Run`/`Done`)이고, 트랙 밖 이동(출발선 이동 `Phase::Call` 포함)은 전부 걷는다
+  (멀면 1.12~1.25배 빨리 걸을 뿐). 테스트 2개 추가: 트랙 밖 120틱 동안 `driving == false`,
+  그랑프리 내내 탄 로봇은 서킷 중심선 12m 안.
+- **🚶 걷는 로봇이 자연스럽게** — 0.5초 스냅숏 사이를 직선으로 이으니 틱마다 속도가 툭 바뀌고
+  서 있을 때도 가속 없이 튀어나가 기계적으로 보였다(claude 판은 `approach` 관성이 있었다).
+  걷는 로봇은 화면 쪽에서 **임계 감쇠 용수철 + 목표 속도 앞먹임**(ω=8.5rad/s)으로 한 번 더 다듬는다 —
+  실측 최대 속도 변화 0.0200 → 0.0061 m/프레임(3.3배 부드러움), 정상 보행에서의 느리지 않음은 그대로.
+  서킷 경주차의 60fps 진행도 보간(v4.1.2)은 한 프레임도 늦지 않게 그대로 통과(중간 1.74m · 최대 2.29m · 3m 초과 0).
+- **🌲 먼 로봇 통나무화 완화** — 30m 밖을 3조각 나무토막으로 그리던 `LOD_FAR` 를 **68m** 로 넓혔다.
+  기본 시점(70m)에서 화면에 보이는 로봇은 팔·고개·눈·바퀴가 다 움직인다(33마리 중 나무토막 32 → 8,
+  같은 조건 프레임 22.7ms → 5.4ms — 굽기 호출 변화로 더 싸졌다).
+- **🧪 검증** — `cargo test --release` **254 + 7 통과**, 자바 단위 테스트 통과.
+  시상식(실제 엔진 스냅숏)·롤러코스터 경사(오차 0.00°, 경사 ±56°)·레이싱 보간 모두 회귀 없음.
+
 ## ✨ v4.1.2 — 롤러코스터 경사·레이싱 45바퀴·60fps 보간·시상식
 
 **받기:** [Releases](https://github.com/HSH88888/Rust-llm-pet-gemini/releases) 의 APK (패키지 `com.hsh88888.rustpet.gemini`, versionName `4.1.2` / versionCode `412`).
