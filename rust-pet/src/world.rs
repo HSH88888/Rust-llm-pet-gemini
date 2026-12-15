@@ -3827,7 +3827,7 @@ impl World {
     }
 
     fn tune_car_inner(&mut self, i: usize, part: u8) -> String {
-        if i >= PET_COUNT {
+        if i >= ACTOR_COUNT {
             return "그 로봇은 없어요".to_string();
         }
         let w = self.pets[i].wallet;
