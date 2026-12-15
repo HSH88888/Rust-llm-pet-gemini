@@ -734,13 +734,21 @@
     var hw = B.arena.hw - 1.15, hd = B.arena.hd - 1.15;   // 차 반지름만큼 안쪽
     var n = st.cars.length;
     var i, j;
+    // 태운 로봇이 있나 — 없으면 차들이 제자리로 돌아가 **정차·정리**한다(브리프 요구).
+    var ridden = false;
+    if (app.pets) {
+      for (var rp = 0; rp < app.pets.length; rp++) {
+        if (app.pets[rp] && app.pets[rp].ride === 'bumper') { ridden = true; break; }
+      }
+    }
+    st.ridden = ridden;
     for (i = 0; i < n; i++) {
       var c = st.cars[i];
       // 조향 — 벽에 붙으면 살짝 돌려 나가게(실제 범퍼카처럼 계속 달린다)
       var steer = Math.sin(clock * 0.9 + i * 2.1) * 0.9;
       var sp = Math.hypot(c.vx, c.vz);
       if (sp > 0.2) {
-        var ang = Math.atan2(c.vx, c.vz) + steer * step;
+        var ang = Math.atan2(c.vx, c.vz) + steer * step * (ridden ? 1 : 0);
         c.vx = Math.sin(ang) * sp;
         c.vz = Math.cos(ang) * sp;
       }
@@ -752,9 +760,20 @@
       if (c.x < -hw) { c.x = -hw + (-hw - c.x); c.vx = Math.abs(c.vx) * 0.88; bumperSpark(st, B.arena.cx - hw, B.arena.cz + c.z, 0.55); }
       if (c.z > hd) { c.z = hd - (c.z - hd); c.vz = -Math.abs(c.vz) * 0.88; bumperSpark(st, B.arena.cx + c.x, B.arena.cz + hd, 0.55); }
       if (c.z < -hd) { c.z = -hd + (-hd - c.z); c.vz = Math.abs(c.vz) * 0.88; bumperSpark(st, B.arena.cx + c.x, B.arena.cz - hd, 0.55); }
-      // 최소 속도 — 서 있지 않게
+      // 최소 속도 — 서 있지 않게 (로봇이 없으면 천천히 제자리로 돌아간다)
       var v = Math.hypot(c.vx, c.vz);
-      if (v < 1.6) {
+      if (!ridden) {
+        var h0 = (B.home && B.home[i % B.home.length]) || [0, 0, 0];
+        var dxh = h0[0] - c.x, dzh = h0[1] - c.z;
+        var dh = Math.hypot(dxh, dzh);
+        if (dh > 0.5) {
+          c.vx += (dxh / dh * 1.1 - c.vx) * Math.min(1, step * 1.4);
+          c.vz += (dzh / dh * 1.1 - c.vz) * Math.min(1, step * 1.4);
+        } else {
+          c.vx *= Math.max(0, 1 - step * 2.4);
+          c.vz *= Math.max(0, 1 - step * 2.4);
+        }
+      } else if (v < 1.6) {
         var na = Math.atan2(c.vx, c.vz) + (i % 2 ? 0.12 : -0.12);
         c.vx = Math.sin(na) * 1.7;
         c.vz = Math.cos(na) * 1.7;
@@ -780,7 +799,7 @@
           var imp = (va - vb) * 0.94;    // 거의 완전 탄성
           a.vx -= nx * imp; a.vz -= nz * imp;
           b.vx += nx * imp; b.vz += nz * imp;
-          if (imp > 0.7) bumperSpark(st, B.arena.cx + (a.x + b.x) / 2, B.arena.cz + (a.z + b.z) / 2, 0.6);
+          if (imp > 0.7 && st.ridden) bumperSpark(st, B.arena.cx + (a.x + b.x) / 2, B.arena.cz + (a.z + b.z) / 2, 0.6);
         }
       }
     }
