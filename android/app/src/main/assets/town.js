@@ -356,7 +356,7 @@
 
   // ---------------------------------------------------------------- 마을 조립
   MV.buildTown = function () {
-    MV.buildHouseTemplates();     // 집 모양 템플릿 20종(houses.js · v4.1.6)
+    MV.buildHouseTemplates();     // 집 모양 템플릿 20종(houses.js · v4.2.0)
     buildPaths();
     MV.fountain();
 

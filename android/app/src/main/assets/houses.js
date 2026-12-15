@@ -1,4 +1,4 @@
-/* houses.js : 집 모양 템플릿 20종 — v4.1.6 (10종 → 20종)
+/* houses.js : 집 모양 템플릿 30종 — v4.2.0 (20종 → 30종)
  *
  * 기본 발자국 3.9 × 3.3m(몸체 3.6 × 3.0m · 벽 1.35m · 용마루 2.4m 안팎), 앞면은 +z.
  * 로봇은 집 단계(1..10)와 **따로** 성향에 맞는 모양을 고른다(`econ::HOUSE_STYLES` 와 1:1).
@@ -8,6 +8,8 @@
  *  5 통나무 산장 · 6 돔 하우스 · 7 모던 큐브 · 8 한옥 처마집 · 9 시계탑 저택
  * 10 초가집 · 11 벽돌 2층집 · 12 북유럽 빨간집 · 13 검은 박공집 · 14 파란 지붕집
  * 15 층층 다락집 · 16 아치 창집 · 17 돌담 집 · 18 발코니 탑집 · 19 베란다 별장 (v4.1.6)
+ * 20 등대 하우스 · 21 풍차 코티지 · 22 트리하우스 · 23 수상 방갈로 · 24 성 탑집
+ * 25 복층 모던 빌라 · 26 눈꽃 이글루 · 27 우물 마당집 · 28 난로 굴뚝집 · 29 별빛 천문대집 (v4.2.0)
  */
 (function () {
   'use strict';
@@ -691,8 +693,237 @@
     door(g, { color: 0x4a6a7a });
   }
 
+  // ---------------------------------------------------------------- 20 등대 하우스
+  function lighthouse(g, o) {
+    var white = MV.mat(0xfdfbf4, { rough: 0.8 });
+    var red = MV.mat(0xd9524a, { rough: 0.7 });
+    MV.cyl(g, 1.15, 1.3, 0.35, null, 0, 0.33, 0, { material: stoneMat(), seg: 18 });
+    // 줄무늬 탑 — 흰색·빨강 네 단
+    for (var k = 0; k < 4; k++) {
+      MV.cyl(g, 1.02 - k * 0.09, 1.1 - k * 0.09, 0.95, null, 0, 0.82 + k * 0.95, 0,
+        { material: k % 2 ? red : white, seg: 18 });
+    }
+    // 등실 · 난간 · 지붕
+    MV.cyl(g, 0.86, 0.86, 0.12, null, 0, 4.72, 0, { material: MV.mat(0x8f9a9c, { rough: 0.6 }), seg: 14 });
+    MV.cyl(g, 0.58, 0.58, 0.72, null, 0, 5.14, 0, { material: glassMat(), seg: 10 });
+    for (var r = 0; r < 10; r++) {
+      var a = r / 10 * Math.PI * 2;
+      MV.cyl(g, 0.03, 0.03, 0.42, 0xf4efe2, Math.cos(a) * 0.78, 4.98, Math.sin(a) * 0.78, { seg: 4 });
+    }
+    MV.cone(g, 0.78, 0.5, 0xd9524a, 0, 5.75, 0, { seg: 12, material: red });
+    MV.sph(g, 0.1, 0xf2c14e, 0, 6.05, 0, { wseg: 8, hseg: 6 });
+    // 창 · 문
+    win(g, 0, 2.4, 0.98, 0.34, 0.46, 0, false);
+    win(g, 0, 3.35, 0.9, 0.3, 0.42, 0, false);
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 21 풍차 코티지
+  function windmill(g, o) {
+    var stone = MV.mat(0xd9cbb0, { rough: 0.92 });
+    var wood = MV.mat(PAL.woodDark, { rough: 0.85 });
+    MV.cyl(g, 1.5, 1.72, 2.3, null, 0, 1.15, -0.15, { material: stone, seg: 16 });
+    MV.cone(g, 1.82, 1.35, 0x8a5a3a, 0, 2.95, -0.15, { seg: 16, material: MV.mat(0x8a5a3a, { rough: 0.9 }) });
+    MV.cyl(g, 0.16, 0.14, 0.5, null, 0, 3.7, -0.15, { material: wood, seg: 8 });
+    // 날개 4장 — 살짝 기울여 세워 둔다(움직이지 않는 풍차)
+    var hub = MV.group(g, 0, 2.2, 1.22, 0);
+    MV.cyl(hub, 0.16, 0.16, 0.3, null, 0, 0, 0, { material: wood, seg: 10, rx: Math.PI / 2 });
+    for (var b = 0; b < 4; b++) {
+      var bl = MV.group(hub, 0, 0, 0.1, b * Math.PI / 2);
+      MV.box(bl, 0.16, 1.5, 0.06, null, 0, 0.85, 0, { material: wood });
+      MV.box(bl, 0.5, 1.2, 0.04, null, 0.22, 0.95, 0, { material: MV.mat(0xf4ece0, { rough: 0.85 }), shadow: false });
+    }
+    win(g, 0.55, 1.5, 1.28, 0.36, 0.44, 0, true);
+    win(g, -0.6, 1.5, 1.26, 0.36, 0.44, 0, true);
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 22 트리하우스
+  function treehouse(g, o) {
+    var bark = MV.mat(0x8a6642, { rough: 0.95 });
+    var plank = MV.mat(0xb98f5e, { rough: 0.9 });
+    // 굵은 줄기 + 가지
+    MV.cyl(g, 0.42, 0.56, 3.2, null, 0, 1.6, -0.1, { material: bark, seg: 10 });
+    MV.cyl(g, 0.16, 0.22, 1.4, null, 0.72, 2.7, -0.1, { material: bark, seg: 7, rz: -0.6 });
+    MV.cyl(g, 0.14, 0.2, 1.2, null, -0.66, 2.6, -0.15, { material: bark, seg: 7, rz: 0.7 });
+    // 나무 위 오두막
+    MV.box(g, 2.6, 0.16, 2.2, null, 0, 2.55, 0, { material: plank });
+    MV.box(g, 2.2, 1.1, 1.8, null, 0, 3.18, 0, { material: MV.mat(PAL.wood, { rough: 0.9 }) });
+    var roof = MV.cone(g, 1.75, 0.95, 0x6f8f5a, 0, 4.2, 0, { seg: 4, material: MV.mat(0x6f8f5a, { rough: 0.9, flat: true }) });
+    if (roof) roof.rotation.y = Math.PI / 4;
+    // 잎 — 둥근 수관
+    MV.sph(g, 1.5, 0x5f9f57, 0, 3.9, -0.2, { wseg: 8, hseg: 6, sx: 1.15, sy: 0.7, sz: 1.05 });
+    MV.sph(g, 1.0, 0x6aa85e, 1.05, 3.3, 0.4, { wseg: 7, hseg: 5, sy: 0.75 });
+    // 사다리 · 난간
+    for (var r = 0; r < 5; r++) {
+      MV.box(g, 0.5, 0.06, 0.06, null, 0, 0.5 + r * 0.5, 1.35, { material: plank, shadow: false });
+    }
+    [-0.26, 0.26].forEach(function (x) {
+      MV.box(g, 0.06, 2.6, 0.06, null, x, 1.3, 1.35, { material: plank, shadow: false });
+    });
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 23 수상 방갈로
+  function waterBungalow(g, o) {
+    var plank = MV.mat(0xc9a06a, { rough: 0.9 });
+    var thatch = MV.mat(0xc9a24a, { rough: 0.95, flat: true });
+    // 물빛 바닥 · 말뚝 위 데크
+    MV.box(g, 3.4, 0.08, 3.0, null, 0, 0.2, 0, { material: MV.mat(0x63b6d4, { rough: 0.2, metal: 0.4, transparent: true }) });
+    MV.box(g, 2.9, 0.14, 2.5, null, 0, 0.34, -0.1, { material: plank });
+    for (var s = 0; s < 4; s++) {
+      MV.cyl(g, 0.09, 0.1, 0.9, 0x8a6a48, -1.3 + s * 0.86, 0.45, 1.2, { seg: 6, material: MV.mat(0x8a6a48, { rough: 0.9 }) });
+    }
+    // 오두막 몸체
+    MV.box(g, 2.2, 1.15, 2.0, null, 0, 1.0, -0.2, { material: MV.mat(PAL.wall, { rough: 0.88 }) });
+    var roof = MV.cone(g, 2.0, 1.0, null, 0, 2.05, -0.2, { material: thatch, seg: 4 });
+    if (roof) roof.rotation.y = Math.PI / 4;
+    // 창 · 난간 · 작은 배
+    win(g, 0.62, 1.15, 0.8, 0.42, 0.44, 0, true);
+    for (var k = 0; k < 5; k++) {
+      MV.box(g, 0.05, 0.42, 0.05, null, -1.35 + k * 0.68, 0.6, 1.16, { material: plank, shadow: false });
+    }
+    MV.box(g, 2.9, 0.05, 0.06, null, 0, 0.83, 1.16, { material: plank, shadow: false });
+    MV.box(g, 0.52, 0.18, 1.15, null, 1.28, 0.22, 1.32, { material: MV.mat(0xf2e6cc, { rough: 0.85 }), ry: 0.25 });
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 24 성 탑집
+  function castle(g, o) {
+    var stone = MV.mat(0xcfc6b4, { rough: 0.94 });
+    var stoneDark = MV.mat(0xb3aa98, { rough: 0.95 });
+    MV.cyl(g, 1.35, 1.55, 3.4, null, 0, 1.7, -0.1, { material: stone, seg: 14 });
+    // 총안 (성가퀴)
+    for (var m = 0; m < 10; m++) {
+      var a = m / 10 * Math.PI * 2;
+      MV.box(g, 0.34, 0.42, 0.26, null, Math.cos(a) * 1.32, 3.62, -0.1 + Math.sin(a) * 1.32,
+        { material: stoneDark, ry: -a, shadow: false });
+    }
+    MV.cyl(g, 1.4, 1.4, 0.16, null, 0, 3.42, -0.1, { material: stoneDark, seg: 14 });
+    // 깃발
+    MV.cyl(g, 0.05, 0.05, 1.3, 0x8a6642, 1.05, 4.2, -0.4, { seg: 5, material: MV.mat(0x8a6642, { rough: 0.9 }) });
+    MV.box(g, 0.72, 0.42, 0.03, null, 1.4, 4.66, -0.4, { material: MV.mat(0x3f6fb0, { rough: 0.75 }), shadow: false });
+    // 좁은 창 · 옆건물
+    win(g, 0, 2.4, 1.28, 0.26, 0.56, 0, false);
+    win(g, 0, 3.05, 1.24, 0.26, 0.4, 0, false);
+    MV.box(g, 1.5, 1.3, 1.5, null, 1.05, 0.8, 0.7, { material: MV.mat(PAL.stoneLight, { rough: 0.9 }), ry: 0.1 });
+    MV.box(g, 1.7, 0.18, 1.7, null, 1.05, 1.52, 0.7, { material: stoneDark, ry: 0.1 });
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 25 복층 모던 빌라
+  function duplex(g, o) {
+    var white = MV.mat(0xf7f5ee, { rough: 0.75 });
+    var grey = MV.mat(0x9aa0a6, { rough: 0.8 });
+    MV.box(g, 3.2, 1.4, 2.6, null, 0, 0.85, 0, { material: white });
+    MV.box(g, 2.6, 1.3, 2.0, null, 0.35, 2.2, -0.2, { material: MV.mat(0xe9e5da, { rough: 0.7 }) });
+    MV.box(g, 3.3, 0.12, 2.7, null, 0, 1.6, 0, { material: grey, shadow: false });
+    MV.box(g, 2.8, 0.14, 2.2, null, 0.35, 2.92, -0.2, { material: grey, shadow: false });
+    // 2층 통창 · 난간
+    MV.box(g, 1.5, 1.0, 0.06, null, 0.35, 2.25, 0.82, { material: glassMat(), shadow: false });
+    MV.box(g, 1.7, 0.06, 0.06, null, 0.35, 1.78, 0.9, { material: grey, shadow: false });
+    for (var k = 0; k < 6; k++) {
+      MV.box(g, 0.04, 0.34, 0.04, null, -0.4 + k * 0.3, 1.96, 0.9, { material: grey, shadow: false });
+    }
+    // 1층 창 · 계단
+    win(g, -0.95, 0.95, 1.32, 0.66, 0.6, 0, true);
+    MV.box(g, 1.0, 0.07, 0.4, null, 1.5, 0.2, 1.5, { material: grey });
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 26 눈꽃 이글루
+  function igloo(g, o) {
+    var snow = MV.mat(0xfbfdff, { rough: 0.85 });
+    var dome = new T.Mesh(new T.SphereGeometry(1.6, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), snow);
+    dome.position.set(0, 0.22, -0.1);
+    dome.scale.set(1, 0.78, 1);
+    dome.castShadow = true; dome.receiveShadow = true;
+    g.add(dome);
+    // 벽돌 이음매
+    for (var r = 0; r < 3; r++) {
+      var y = 0.42 + r * 0.38;
+      var rr = Math.sqrt(Math.max(0.02, 1 - (r * 0.28) * (r * 0.28))) * 1.55;
+      var ring = new T.Mesh(new T.TorusGeometry(rr, 0.035, 5, 24), MV.mat(0xdfe8ef, { rough: 0.9 }));
+      ring.rotation.x = Math.PI / 2; ring.position.set(0, y, -0.1);
+      g.add(ring);
+    }
+    // 입구 터널
+    MV.cyl(g, 0.62, 0.66, 1.0, null, 0, 0.55, 1.0, { material: snow, seg: 14, rx: Math.PI / 2 });
+    MV.cyl(g, 0.5, 0.5, 0.5, null, 0, 0.5, 1.5, { material: MV.mat(0xcfe0ea, { rough: 0.6 }), seg: 14, rx: Math.PI / 2 });
+    // 작은 창 · 깃발
+    MV.sph(g, 0.14, 0xffd166, 0.75, 0.85, 0.72, { wseg: 8, hseg: 6, material: MV.mat(0xffe9a0, { emissive: 0xffc94e, emissiveIntensity: 0.8, rough: 0.4 }) });
+    MV.cyl(g, 0.03, 0.03, 0.6, 0x8a6642, -0.5, 1.5, -0.4, { seg: 4 });
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 27 우물 마당집
+  function wellCottage(g, o) {
+    var wall = MV.mat(0xf2e6cc, { rough: 0.9 });
+    MV.box(g, HW * 2, 1.32, HD * 2, null, 0, 0.82, 0, { material: wall });
+    MV.box(g, HW * 2 + 0.5, 0.09, 1.9, null, 0, 1.52, 0.35, { material: MV.mat(ROOF[(o.seed || 0) % ROOF.length], { rough: 0.75 }), rx: 0.3 });
+    MV.box(g, HW * 2 + 0.5, 0.09, 1.9, null, 0, 1.52, -0.35, { material: MV.mat(ROOF[(o.seed || 0) % ROOF.length], { rough: 0.75 }), rx: -0.3 });
+    MV.box(g, 0.5, 0.5, 0.5, null, -0.9, 2.0, -0.4, { material: MV.mat(0xb9775c, { rough: 0.9 }) });
+    win(g, 0.85, 1.0, HD + 0.02, 0.5, 0.5, 0, true);
+    // 마당 우물 (v4.2.0 — 이 집만의 표식)
+    var w = MV.group(g, -1.15, 0, 1.5, 0.3);
+    MV.cyl(w, 0.42, 0.46, 0.5, null, 0, 0.25, 0, { material: stoneMat(), seg: 12 });
+    MV.cyl(w, 0.34, 0.34, 0.06, null, 0, 0.4, 0, { material: MV.mat(0x4a6a7a, { rough: 0.3, metal: 0.4 }), seg: 12 });
+    [-0.4, 0.4].forEach(function (x) {
+      MV.cyl(w, 0.04, 0.04, 0.7, 0x8a6a48, x, 0.6, 0, { seg: 5 });
+    });
+    MV.box(w, 0.95, 0.06, 0.7, null, 0, 0.96, 0, { material: MV.mat(0x8a5a3a, { rough: 0.85 }), rx: 0.12 });
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 28 난로 굴뚝집
+  function stoveHouse(g, o) {
+    var wall = MV.mat(0xd8c3a4, { rough: 0.9 });
+    MV.box(g, HW * 2, 1.5, HD * 2 - 0.3, null, 0, 0.9, -0.15, { material: wall });
+    MV.box(g, HW * 2 + 0.4, 0.16, HD * 2 + 0.1, null, 0, 1.72, -0.15, { material: MV.mat(0x8a5a3a, { rough: 0.85 }) });
+    MV.box(g, HW * 1.4, 0.7, HD * 1.2, null, 0, 2.15, -0.2, { material: MV.mat(0xe4d3b0, { rough: 0.9 }) });
+    // 높은 벽돌 굴뚝 + 연기
+    MV.box(g, 0.62, 2.6, 0.62, null, -1.0, 2.6, -0.7, { material: MV.mat(0xa8543f, { rough: 0.95 }) });
+    for (var k = 0; k < 4; k++) {
+      MV.box(g, 0.66, 0.06, 0.66, null, -1.0, 1.6 + k * 0.62, -0.7, { material: MV.mat(0x8f4636, { rough: 0.95 }), shadow: false });
+    }
+    MV.box(g, 0.76, 0.12, 0.76, null, -1.0, 3.94, -0.7, { material: MV.mat(0x6f5a4a, { rough: 0.9 }) });
+    [[0.0, 0.18], [0.28, 0.5], [-0.2, 0.82]].forEach(function (p, i) {
+      MV.sph(g, 0.2 + i * 0.06, null, -1.0 + p[0], 4.2 + p[1], -0.7,
+        { wseg: 7, hseg: 5, material: new T.MeshBasicMaterial({ color: 0xeef2f5, transparent: true, opacity: 0.5 }) });
+    });
+    // 장작더미 · 작은 창
+    for (var wd = 0; wd < 6; wd++) {
+      MV.cyl(g, 0.08, 0.08, 0.7, 0x8a6642, 1.15 + (wd % 3) * 0.2, 0.24 + Math.floor(wd / 3) * 0.18, 1.05,
+        { seg: 6, rz: Math.PI / 2, material: MV.mat(0x8a6642, { rough: 0.95 }) });
+    }
+    win(g, 0.6, 0.95, HD - 0.15, 0.5, 0.5, 0, true);
+    door(g, o);
+  }
+
+  // ---------------------------------------------------------------- 29 별빛 천문대집
+  function observatory(g, o) {
+    var wall = MV.mat(0xe8e2d4, { rough: 0.85 });
+    var domeMat = MV.mat(0x5f7f9a, { rough: 0.6, metal: 0.2 });
+    MV.cyl(g, 1.55, 1.7, 1.5, null, 0, 0.9, -0.1, { material: wall, seg: 20 });
+    MV.cyl(g, 1.62, 1.62, 0.14, null, 0, 1.68, -0.1, { material: MV.mat(0xb3aa98, { rough: 0.9 }), seg: 20 });
+    var dome = new T.Mesh(new T.SphereGeometry(1.55, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), domeMat);
+    dome.position.set(0, 1.72, -0.1);
+    dome.castShadow = true;
+    g.add(dome);
+    // 돔의 틈(관측구) + 망원경
+    MV.box(g, 0.5, 0.5, 1.2, null, 0, 2.55, 0.55, { material: MV.mat(0x2f3b46, { rough: 0.8 }), rx: 0.5, shadow: false });
+    MV.cyl(g, 0.13, 0.17, 1.5, 0x8d949b, 0, 2.75, 0.35, { seg: 10, rx: 0.9, material: MV.mat(0x8d949b, { metal: 0.6, rough: 0.35 }) });
+    // 별 장식 · 창 · 문
+    [[0.9, 0.2], [-1.0, 0.5], [0.2, -1.2]].forEach(function (p) {
+      MV.sph(g, 0.1, 0xfff1b8, p[0], 1.95, p[1], { wseg: 6, hseg: 5, material: MV.mat(0xfff1b8, { emissive: 0xffd166, emissiveIntensity: 0.9, rough: 0.4 }) });
+    });
+    win(g, 0, 0.95, 1.5, 0.44, 0.46, 0, true);
+    door(g, o);
+  }
+
   var BUILDERS = [hut, gable, attic, terrace, greenhouse, cabin, domeHouse, cube, hanok, tower,
-    thatch, brick, nordic, blackGable, blueRoof, stacked, arch, stoneHouse, balcony, villa];
+    thatch, brick, nordic, blackGable, blueRoof, stacked, arch, stoneHouse, balcony, villa,
+    lighthouse, windmill, treehouse, waterBungalow, castle, duplex, igloo, wellCottage, stoveHouse, observatory];
 
   // 템플릿 20개를 한 번만 지어 구워 둔다.
   MV.buildHouseTemplates = function () {
@@ -736,5 +967,7 @@
   MV.HOUSE_STYLE_NAMES = ['아담 오두막', '기와집', '다락방 2층집', '테라스 하우스', '유리 온실집',
     '통나무 산장', '돔 하우스', '모던 큐브', '한옥 처마집', '시계탑 저택',
     '초가집', '벽돌 2층집', '북유럽 빨간집', '검은 박공집', '파란 지붕집',
-    '층층 다락집', '아치 창집', '돌담 집', '발코니 탑집', '베란다 별장'];
+    '층층 다락집', '아치 창집', '돌담 집', '발코니 탑집', '베란다 별장',
+    '등대 하우스', '풍차 코티지', '트리하우스', '수상 방갈로', '성 탑집',
+    '복층 모던 빌라', '눈꽃 이글루', '우물 마당집', '난로 굴뚝집', '별빛 천문대집'];
 })();

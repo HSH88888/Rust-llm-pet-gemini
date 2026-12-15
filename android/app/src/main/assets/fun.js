@@ -1,24 +1,33 @@
-/* fun.js : 놀이공원 (약 3배 확대) — 정문 · 중앙 분수 광장 · 노점 거리 ·
- *          롤러코스터 · 대관람차 · 회전목마 · 바이킹 · 자이로드롭 · 범퍼카 장 */
+/* fun.js : 놀이공원 — v4.2.0 **4배 확장** · 정문 · 중앙 분수 광장 · 노점 거리 ·
+ *          롤러코스터(트랙 2배 + 하차 통로) · 대관람차 · 회전목마 · 바이킹 ·
+ *          자이로드롭 · 범퍼카 경기장(넓은 사각형 · 실제형 차량 · 주행 물리) */
 (function () {
   'use strict';
   var T = window.THREE;
   var MV = window.MV;
 
-  // 대지 북쪽 중앙~동쪽을 쓰는 큰 타원 부지 (예전 r17 원의 약 3배 면적)
-  var PARK = { cx: 22, cz: -54, a: 40, b: 22.5 };
-  var GATE_T = 120 * Math.PI / 180;
-  var PLAZA = { cx: 24, cz: -52, r: 10.0 };
-  var FERRIS = { cx: 47, cz: -64, r: 8.0, hub: 9.6, cabins: 12 };
-  var CAROUSEL = { cx: 42, cz: -42, r: 4.8 };
+  // 대지 북쪽 — v4.2.0 에서 **가로 2배 · 세로 2배**(면적 4배)로 넓혔다.
+  //  layout.rs 의 AMUSE_* 와 반드시 같은 값이어야 한다(정문 (2,−34.5) 는 그대로).
+  var PARK = { cx: 8, cz: -79, a: 80, b: 45 };
+  // 정문이 타원 위에 앉는 각도 — atan2(0.9889, −0.075) ≈ 94.3°
+  var GATE_T = 1.6459;
+  var PLAZA = { cx: 8, cz: -58, r: 11.0 };
+  var FERRIS = { cx: 58, cz: -92, r: 8.0, hub: 9.6, cabins: 12 };
+  var CAROUSEL = { cx: 46, cz: -50, r: 5.6 };
+  // 범퍼카 경기장 — 넓은 사각형, 입구는 동쪽(광장 쪽). layout.rs BUMPER_* 와 같은 값.
+  var BUMPER = { cx: -16, cz: -44, hw: 11.5, hd: 8.5 };
   var RIDES = MV.rides = window.MV.rides = {};
 
+  // 롤러코스터 레일 제어점 — (x, z, 높이). layout.rs COASTER_CTRL 과 같은 값.
+  //  v4.2.0 — 트랙 길이 124m → 247m(약 2배).
   var COASTER_CTRL = [
-    [-9, -47, 2.9], [0, -45.8, 3.0], [8, -48, 4.0], [13, -54, 13.5],
-    [13.4, -61, 5.0], [8, -67, 4.0], [1, -70.6, 11.5], [-6, -69, 5.0],
-    [-12, -63, 12.0], [-14, -56, 6.5], [-13, -50, 4.0], [-9, -53, 8.0],
-    [-4, -56, 3.2], [-6.4, -50.4, 3.0]
+    [-40.0, -60.0, 3.0], [-58.0, -64.0, 6.5], [-66.0, -84.0, 17.0],
+    [-58.0, -102.0, 7.0], [-38.0, -112.0, 21.0], [-14.0, -116.0, 8.0],
+    [6.0, -110.0, 18.0], [2.0, -94.0, 6.0], [-14.0, -88.0, 13.0],
+    [-32.0, -84.0, 5.5], [-38.0, -70.0, 9.0], [-30.0, -60.0, 4.0]
   ];
+  var STATION = { x: -40.0, z: -60.0 };
+  var EXIT = { x: -34.0, z: -55.0 };
 
   function ex(t) { return PARK.cx + Math.cos(t) * PARK.a; }
   function ez(t) { return PARK.cz + Math.sin(t) * PARK.b; }
@@ -76,31 +85,39 @@
     MV.root.add(inner);
 
     // 정문 대로 — 정문에서 중앙 분수 광장까지
-    MV.ribbon(MV.root, [[GATE.x - 0.4, GATE.z - 1.0], [10, -41.0], [17.5, -46.6], [PLAZA.cx, PLAZA.cz]], 2.9, 0.03, 0xf2e0bc, { rough: 0.95 });
-    MV.ribbon(MV.root, [[GATE.x - 0.4, GATE.z - 1.0], [10, -41.0], [17.5, -46.6], [PLAZA.cx, PLAZA.cz]], 2.45, 0.034, 0xf9efd4, { rough: 0.95 });
+    MV.ribbon(MV.root, [[GATE.x - 0.4, GATE.z + 0.6], [7.2, -38.0], [12.0, -42.0], [PLAZA.cx, PLAZA.cz]], 2.9, 0.03, 0xf2e0bc, { rough: 0.95 });
+    MV.ribbon(MV.root, [[GATE.x - 0.4, GATE.z + 0.6], [7.2, -38.0], [12.0, -42.0], [PLAZA.cx, PLAZA.cz]], 2.45, 0.034, 0xf9efd4, { rough: 0.95 });
     // 중앙 분수 광장 바닥
-    var pl = new T.Mesh(new T.CircleGeometry(PLAZA.r, 72), MV.mat(0xf9efd4, { rough: 0.94 }));
+    var pl = new T.Mesh(new T.CircleGeometry(PLAZA.r, 96), MV.mat(0xf9efd4, { rough: 0.94 }));
     pl.rotation.x = -Math.PI / 2;
     pl.position.set(PLAZA.cx, 0.031, PLAZA.cz);
     pl.receiveShadow = true;
     MV.root.add(pl);
-    var plRing = new T.Mesh(new T.TorusGeometry(PLAZA.r, 0.09, 5, 64), MV.mat(0xdfc79a, { rough: 0.92 }));
+    var plRing = new T.Mesh(new T.TorusGeometry(PLAZA.r, 0.11, 5, 88), MV.mat(0xdfc79a, { rough: 0.92 }));
     plRing.rotation.x = Math.PI / 2;
     plRing.position.set(PLAZA.cx, 0.04, PLAZA.cz);
     MV.root.add(plRing);
 
-    // 광장에서 각 놀이기구로 가는 길
-    MV.ribbon(MV.root, [[32.6, -50.6], [38, -50], [41, -46]], 1.5, 0.028, 0xf9efd4, { rough: 0.95 });
-    MV.ribbon(MV.root, [[30.6, -55.4], [36, -58], [42, -60.5]], 1.5, 0.028, 0xf9efd4, { rough: 0.95 });
-    MV.ribbon(MV.root, [[26.4, -61.6], [27.2, -65.4]], 1.5, 0.028, 0xf9efd4, { rough: 0.95 });
-    MV.ribbon(MV.root, [[19, -58.6], [14.6, -64.4]], 1.3, 0.028, 0xf9efd4, { rough: 0.95 });
-    MV.ribbon(MV.root, [[14.6, -50.2], [9, -51.4], [2, -50.4]], 1.3, 0.028, 0xf9efd4, { rough: 0.95 });
-    MV.ribbon(MV.root, [[16.2, -44.6], [10, -45], [3.4, -43.4]], 1.3, 0.028, 0xf9efd4, { rough: 0.95 });
+    // 광장에서 각 놀이기구로 가는 길 — layout.rs 의 road_lines 와 같은 선
+    var ways = [
+      [[8.0, -47.0], [-1.5, -44.0]],
+      [[8.0, -47.0], [-6.0, -57.0], [-20.0, -56.0], [-40.0, -55.0]],
+      [[8.0, -47.0], [22.0, -50.0], [36.0, -46.0], [46.0, -43.0]],
+      [[8.0, -69.0], [20.0, -76.0], [34.0, -82.0], [48.8, -86.0]],
+      [[8.0, -69.0], [12.0, -86.0], [16.8, -104.6]],
+      [[8.0, -69.0], [24.0, -88.0], [38.0, -96.0], [41.0, -105.4]],
+      [[8.0, -47.0], [26.0, -37.0], [46.0, -30.0]],
+      [[2.0, -34.5], [-1.5, -44.0]]
+    ];
+    ways.forEach(function (w) {
+      MV.ribbon(MV.root, w, 1.7, 0.028, 0xf9efd4, { rough: 0.95 });
+    });
   }
 
   function fence() {
     var postMat = MV.mat(0xf2e6cc, { rough: 0.85 });
-    var N = 88;
+    // 4배로 넓힌 둘레(약 400m) — 4.5m 간격으로 기둥을 세운다.
+    var N = 180;
     for (var i = 0; i < N; i++) {
       var t = i / N * Math.PI * 2;
       var da = Math.abs(((t - GATE_T) % (Math.PI * 2)));
@@ -133,7 +150,7 @@
     MV.box(g, 7.9, 1.5, 0.55, null, 0, 5.1, 0, { material: coral });
     MV.box(g, 8.3, 0.16, 0.72, null, 0, 5.94, 0, { material: MV.mat(0xffd166, { rough: 0.7 }) });
     MV.textPlane(g, [{ text: '놀이공원', size: 1.05, color: '#fffaf0' },
-      { text: '테마파크 · 여섯 가지 놀이기구', size: 0.4, color: '#ffe9c2', weight: 600 }],
+      { text: '테마파크 · 다섯 가지 놀이기구 · 항구 유람선', size: 0.4, color: '#ffe9c2', weight: 600 }],
       6.6, 0, 5.05, 0.3, { px: 150, pad: 0.2 });
     // 문 안쪽 입장 게이트 3칸
     [-1.5, 0, 1.5].forEach(function (x) {
@@ -145,8 +162,8 @@
       MV.sph(g, 0.14, [0xff9d8a, 0xffd166, 0x8fd6b4, 0x9fc2f2, 0xc7a9ef][i % 5], fx, 4.28, 0.34, { wseg: 6, hseg: 5 });
     }
 
-    // 매표소
-    var t = MV.group(MV.root, 8.6, 0, -37.6, -0.55);
+    // 매표소 — v4.2.0 자리 (12, −40)
+    var t = MV.group(MV.root, 12.0, 0, -40.0, -0.55);
     MV.box(t, 2.4, 2.1, 2.0, null, 0, 1.05, 0, { material: MV.mat(0xfff0d8, { rough: 0.85 }) });
     MV.box(t, 2.8, 0.22, 2.4, null, 0, 2.24, 0, { material: MV.mat(0x6fa8f0, { rough: 0.7 }) });
     MV.box(t, 1.7, 0.8, 0.08, null, 0, 1.45, 1.02, { material: MV.mat(0x9fd4e0, { metal: 0.5, rough: 0.15 }) });
@@ -207,7 +224,7 @@
       var fa = (f * 2.399) % (Math.PI * 2), fr = 4.0 + (f % 5) * 0.7;
       MV.sph(g, 0.14, cols[f % 5], Math.cos(fa) * fr, 0.08, Math.sin(fa) * fr, { rough: 0.85, wseg: 6, hseg: 4, shadow: false });
     }
-    rideSign(PLAZA.cx - 12.4, PLAZA.cz + 4.0, 0.9, '중앙 분수 광장', 4.2);
+    rideSign(PLAZA.cx + 14.0, PLAZA.cz + 3.0, -0.9, '중앙 분수 광장', 4.2);
   }
 
   // ---------------------------------------------------------------- 노점 거리
@@ -368,22 +385,22 @@
     var pts = COASTER_CTRL.map(function (p) { return new T.Vector3(p[0], p[2], p[1]); });
     var curve = new T.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
     RIDES.coaster = { curve: curve, cars: [] };
-    var rail = new T.Mesh(new T.TubeGeometry(curve, 420, 0.2, 5, true),
+    var rail = new T.Mesh(new T.TubeGeometry(curve, 700, 0.2, 5, true),
       MV.mat(0xe8edf0, { metal: 0.55, rough: 0.32 }));
     rail.castShadow = true;
     g.add(rail);
     var spinePts = [];
-    for (var q = 0; q < 80; q++) {
-      var pp = curve.getPointAt(q / 80);
+    for (var q = 0; q < 140; q++) {
+      var pp = curve.getPointAt(q / 140);
       spinePts.push(new T.Vector3(pp.x, pp.y - 0.36, pp.z));
     }
-    var spine = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(spinePts, true), 190, 0.14, 4, true),
+    var spine = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(spinePts, true), 320, 0.14, 4, true),
       MV.mat(0xd35a42, { metal: 0.35, rough: 0.5 }));
     spine.castShadow = true;
     g.add(spine);
     // 지지 기둥 — 트랙이 높은 곳마다 바닥까지
-    for (var i = 0; i < 72; i++) {
-      var t = i / 72;
+    for (var i = 0; i < 130; i++) {
+      var t = i / 130;
       var p = curve.getPointAt(t);
       if (p.y < 2.2) continue;
       beam(g, [p.x, 0, p.z], [p.x, p.y - 0.5, p.z], 0.09, 0xb2bcc4, { seg: 5, rough: 0.8, shadow: false });
@@ -392,14 +409,35 @@
         beam(g, [p.x, p.y * 0.5, p.z], [p.x + 1.1, p.y - 0.8, p.z], 0.05, 0xbfc7cc, { seg: 4, shadow: false });
       }
     }
-    // 역 (서남쪽 · 트랙이 동쪽으로 출발)
-    var st = MV.group(g, -9.2, 0, -46.4, 0.0);
+    // 역 (서남쪽) — 트랙 t=0 이 여기서 서고, 승강장은 트랙 옆 나란힌 데크
+    var stYaw = Math.atan2(-28, -4) + Math.PI / 2;   // 트랙 진행 방향에 나란힌다
+    var st = MV.group(g, STATION.x, 0, STATION.z, stYaw);
     MV.box(st, 4.6, 0.45, 3.2, null, 0, 0.22, 0, { material: MV.mat(0xcbbfa8, { rough: 0.9 }) });
-    MV.box(st, 4.9, 0.14, 3.5, null, 0, 2.5, 0, { material: MV.mat(0xff9d8a, { rough: 0.7 }) });
-    [[-2.1, -1.4], [2.1, -1.4], [-2.1, 1.4], [2.1, 1.4]].forEach(function (c) {
+    MV.box(st, 4.9, 0.14, 3.5, null, 0, 2.5, 1.2, { material: MV.mat(0xff9d8a, { rough: 0.7 }) });
+    [[-2.1, 1.4], [2.1, 1.4], [-2.1, 2.4], [2.1, 2.4]].forEach(function (c) {
       MV.cyl(st, 0.09, 0.09, 2.5, 0xe8dcc4, c[0], 1.25, c[1], { seg: 8 });
     });
-    MV.textPlane(st, ['롤러코스터'], 3.0, 0, 2.95, 1.8, { px: 110, color: '#fff6e8', pad: 0.24, bg: 'rgba(150,70,54,0.92)' });
+    MV.textPlane(st, ['롤러코스터'], 3.0, 0, 2.95, 2.6, { px: 110, color: '#fff6e8', pad: 0.24, bg: 'rgba(150,70,54,0.92)' });
+    // ---- 내려오는 길: 승강장 → 경사로 → 공원 보행로 (v4.2.0)
+    (function wayDown() {
+      var down = MV.group(MV.root, STATION.x, 0, STATION.z, 0);
+      var dx = EXIT.x - STATION.x, dz = EXIT.z - STATION.z;
+      var len = Math.hypot(dx, dz) || 1;
+      var ramp = MV.group(down, dx * 0.5, 0, dz * 0.5, Math.atan2(dx, dz));
+      // 계단 경사로 (0.45m 플랫폼 → 지면)
+      MV.box(ramp, 1.8, 0.12, len + 0.6, null, 0, 0.24, 0, { material: MV.mat(0xd9c8a4, { rough: 0.9 }), rx: -0.12 });
+      for (var s = 0; s < 6; s++) {
+        MV.box(ramp, 1.8, 0.08, 0.34, null, 0, 0.40 - s * 0.055, -len / 2 + 0.5 + s * (len / 7), { material: MV.mat(0xe4d3b0, { rough: 0.9 }), shadow: false });
+      }
+      // 용케 난간
+      [-0.95, 0.95].forEach(function (x) {
+        MV.box(ramp, 0.07, 0.07, len + 0.4, null, x, 0.92, 0, { material: MV.mat(0xe8dcc4, { rough: 0.8 }), rx: -0.12, shadow: false });
+      });
+      // 출구 안내 — '내려가는 길'
+      MV.box(down, 1.9, 0.5, 0.12, null, dx + 0.9, 1.55, dz + 0.4, { material: MV.mat(0x2f5d4a, { rough: 0.7 }), ry: Math.atan2(dx, dz) });
+      MV.textPlane(down, ['내려가는 길 · 출구'], 1.8, dx + 0.9, 1.55, dz + 0.47, { px: 96, color: '#f4fff8', pad: 0.2, bg: 'rgba(47,93,74,0.92)' });
+      MV.cyl(down, 0.06, 0.08, 1.5, 0x8a6642, dx + 0.9, 0.75, dz + 0.4, { seg: 6 });
+    })();
     // 열차 4칸
     for (var c2 = 0; c2 < 4; c2++) {
       var t2 = (0.015 + c2 * 0.012) % 1;
@@ -424,7 +462,7 @@
 
   // ---------------------------------------------------------------- 바이킹 (해적선)
   function viking() {
-    var g = MV.group(MV.root, 28, 0, -69, 0.12);
+    var g = MV.group(MV.root, 22, 0, -108, 0.12);
     var wood = MV.mat(0x9a6a45, { rough: 0.85 });
     var woodDark = MV.mat(0x6f4a30, { rough: 0.85 });
     var woodDeck = MV.mat(0xb07a4e, { rough: 0.82 });
@@ -492,12 +530,12 @@
     MV.box(hull, 0.05, 0.42, 2.95, null, 0.055, 2.8, 0, { material: accent, shadow: false });
     MV.box(hull, 0.05, 0.55, 0.95, null, 0.02, 5.35, 0.55, { material: MV.mat(0x2b2b33, { rough: 0.7 }), shadow: false });
     MV.sph(hull, 0.07, 0xffd166, 0.02, 5.6, 0, { wseg: 6, hseg: 5 });
-    rideSign(19.6, -62.4, 0.9, '바이킹', 3.0);
+    rideSign(13.4, -99.4, 0.9, '바이킹', 3.0);
   }
 
   // ---------------------------------------------------------------- 자이로드롭
   function dropTower() {
-    var g = MV.group(MV.root, 12, 0, -70, 0.2);
+    var g = MV.group(MV.root, 44, 0, -108, 0.2);
     var steel = MV.mat(0xe8ecef, { metal: 0.55, rough: 0.38 });
     var accent = MV.mat(0xe05a4a, { rough: 0.65 });
     var H = 24.0;
@@ -535,71 +573,153 @@
       MV.sph(car, 0.15, [0xffd166, 0xfff3d8, 0x9fc2f2][i % 3], px, 0.68, pz, { wseg: 6, hseg: 5, shadow: false });
       beam(g, [px * 0.45, 0.55, pz * 0.45], [px * 0.95, 0.35, pz * 0.95], 0.05, 0xdfe4e8, { seg: 4, shadow: false });
     }
-    rideSign(6.0, -63.4, 0.8, '자이로드롭', 3.2);
+    rideSign(37.6, -101.6, 0.8, '자이로드롭', 3.2);
   }
 
   // ---------------------------------------------------------------- 범퍼카 장
+  // ---------------------------------------------------------------- 범퍼카 경기장
+  //  v4.2.0 — 사용자가 사진으로 표시한 넓은 초록 공터로 옮기고 **23 × 17m 사각 경기장**으로
+  //  키웠다. 차는 실제 범퍼카처럼 두꺼운 고무 범퍼 링·둥근 차체·헤드라이트·운전석·천장
+  //  전선까지 닿는 집전봉을 갖췄고, 주행 물리는 pet3d.js 가 굴린다(벽 반사·차끼리 탄성 충돌).
+  var BUMPER_CARS = 8;
+  var CEIL_Y = 4.2;                     // 천장 전선 철망 높이
+
+  function bumperCar(parent, color) {
+    var car = new T.Group();
+    parent.add(car);
+    var rubber = MV.mat(0x23262b, { rough: 0.88 });
+    var body = MV.mat(color, { rough: 0.42, metal: 0.12 });
+    var pale = MV.mat(0xfff3d8, { rough: 0.55 });
+    // 두꺼운 검은 고무 범퍼 링 (차를 한 바퀴 두른다)
+    var ring = new T.Mesh(new T.TorusGeometry(0.92, 0.17, 8, 26), rubber);
+    ring.rotation.x = Math.PI / 2;
+    ring.scale.set(1.0, 1.12, 1.0);
+    ring.position.y = 0.36;
+    ring.castShadow = true;
+    car.add(ring);
+    var ring2 = new T.Mesh(new T.TorusGeometry(0.92, 0.1, 6, 24), MV.mat(0x3a3f47, { rough: 0.8 }));
+    ring2.rotation.x = Math.PI / 2;
+    ring2.scale.set(1.0, 1.12, 1.0);
+    ring2.position.y = 0.6;
+    car.add(ring2);
+    // 둥근 차체 — 아래판·몸통·앞코
+    MV.rbox(car, 1.5, 0.26, 1.62, 0.22, null, 0, 0.24, 0, { material: body });
+    MV.rbox(car, 1.32, 0.46, 1.5, 0.28, null, 0, 0.52, -0.02, { material: body });
+    MV.sph(car, 0.62, color, 0, 0.44, 0.55, { wseg: 12, hseg: 8, sx: 1.05, sy: 0.62, sz: 0.7, material: body });
+    // 앞 헤드라이트 2개 + 그릴
+    [-0.34, 0.34].forEach(function (x) {
+      MV.cyl(car, 0.11, 0.11, 0.08, null, x, 0.5, 0.86, { seg: 10, rx: Math.PI / 2, material: MV.mat(0xfff4c4, { emissive: 0xffe9a0, emissiveIntensity: 0.7, rough: 0.3 }) });
+    });
+    MV.box(car, 0.62, 0.14, 0.05, null, 0, 0.32, 0.88, { material: MV.mat(0x3a3f47, { rough: 0.6 }), shadow: false });
+    // 운전석 — 시트·등받이·핸들
+    MV.rbox(car, 0.62, 0.14, 0.56, 0.06, null, 0, 0.72, -0.28, { material: pale });
+    MV.rbox(car, 0.62, 0.5, 0.14, 0.06, null, 0, 0.96, -0.58, { material: pale });
+    var wheel = new T.Mesh(new T.TorusGeometry(0.2, 0.035, 6, 16), MV.mat(0x2b2b33, { rough: 0.7 }));
+    wheel.rotation.x = 1.15;
+    wheel.position.set(0, 0.92, 0.16);
+    car.add(wheel);
+    MV.cyl(car, 0.03, 0.03, 0.3, 0x2b2b33, 0, 0.78, 0.22, { seg: 6, rx: 0.5, material: MV.mat(0x2b2b33, { rough: 0.7 }), shadow: false });
+    // 뒤쪽에서 천장 전선까지 닿는 집전봉(폴대)
+    MV.cyl(car, 0.05, 0.06, CEIL_Y - 0.75, 0x9aa3ab, 0, 0.75 + (CEIL_Y - 0.75) / 2, -0.78, { seg: 6, material: MV.mat(0x9aa3ab, { metal: 0.6, rough: 0.4 }) });
+    MV.box(car, 0.3, 0.09, 0.12, null, 0, CEIL_Y - 0.04, -0.78, { material: MV.mat(0xd0d6dc, { metal: 0.7, rough: 0.3 }), shadow: false });
+    // 바퀴 4개 (범퍼 링 아래로 살짝)
+    [[-0.62, -0.55], [0.62, -0.55], [-0.62, 0.55], [0.62, 0.55]].forEach(function (w) {
+      MV.cyl(car, 0.17, 0.17, 0.12, null, w[0], 0.17, w[1], { seg: 10, rz: Math.PI / 2, material: MV.mat(0x2a2a32, { rough: 0.85 }) });
+    });
+    return car;
+  }
+
   function bumperCars() {
-    var g = MV.group(MV.root, -1.0, 0, -41.6, -0.06);
-    var W = 10.4, D = 7.4;                    // 장 크기
-    var hw = W / 2, hd = D / 2;
+    var g = MV.group(MV.root, BUMPER.cx, 0, BUMPER.cz, 0);
+    var W = BUMPER.hw * 2, D = BUMPER.hd * 2;
+    var hw = BUMPER.hw, hd = BUMPER.hd;
     var wallMat = MV.mat(0xf4efe2, { rough: 0.85 });
     var steel = MV.mat(0xcfd6dc, { metal: 0.45, rough: 0.5 });
-    // 바닥 (체크 무늬)
-    MV.box(g, W, 0.1, D, null, 0, 0.05, 0, { material: MV.mat(0x5a616b, { rough: 0.9 }), shadow: false });
-    for (var cx = 0; cx < 7; cx++) for (var cz = 0; cz < 5; cz++) {
-      if ((cx + cz) % 2) continue;
-      MV.box(g, 1.4, 0.012, 1.34, null, -hw + 0.75 + cx * 1.45, 0.108, -hd + 0.7 + cz * 1.5,
-        { material: MV.mat(0x6d7681, { rough: 0.85 }), shadow: false });
+    var red = MV.mat(0xe05a4a, { rough: 0.65 });
+    // 금속 바닥판 — 넓은 철판에 판금 이음매
+    MV.box(g, W, 0.1, D, null, 0, 0.05, 0, { material: MV.mat(0x596069, { rough: 0.72, metal: 0.35 }), shadow: false });
+    MV.box(g, W - 0.6, 0.02, D - 0.6, null, 0, 0.11, 0, { material: MV.mat(0x6c747e, { rough: 0.55, metal: 0.45 }), shadow: false });
+    for (var px = -hw + 2.3; px < hw - 1; px += 2.3) {
+      MV.box(g, 0.05, 0.02, D - 0.8, null, px, 0.125, 0, { material: MV.mat(0x4c535b, { rough: 0.7 }), shadow: false });
     }
-    // 낮은 외벽
-    [[0, -hd, W + 0.2, 0.34], [0, hd, W + 0.2, 0.34], [-hw, 0, 0.34, D + 0.2], [hw, 0, 0.34, D + 0.2]].forEach(function (w) {
-      MV.box(g, w[2], 0.75, w[3], null, w[0], 0.42, w[1], { material: wallMat });
-      MV.box(g, w[2] + 0.1, 0.12, w[3] + 0.1, null, w[0], 0.86, w[1], { material: MV.mat(0xe05a4a, { rough: 0.7 }) });
-    });
-    // 기둥 · 지붕 틀 (위에서 차가 보이도록 막지 않는다)
-    [[-hw + 0.2, -hd + 0.2], [hw - 0.2, -hd + 0.2], [-hw + 0.2, hd - 0.2], [hw - 0.2, hd - 0.2], [0, -hd + 0.2], [0, hd - 0.2]].forEach(function (c) {
-      MV.box(g, 0.2, 3.8, 0.2, null, c[0], 1.9, c[1], { material: steel });
-    });
-    [[0, -hd + 0.2, W, 0.14], [0, hd - 0.2, W, 0.14], [-hw + 0.2, 0, 0.14, D - 0.4], [hw - 0.2, 0, 0.14, D - 0.4]].forEach(function (b) {
-      MV.box(g, b[2], 0.14, b[3], null, b[0], 3.8, b[1], { material: steel });
-    });
-    for (var gx = -1; gx <= 1; gx++) {
-      MV.box(g, 0.07, 0.07, D - 0.4, null, gx * 2.6, 3.78, 0, { material: MV.mat(0xd6dde2, { metal: 0.4, rough: 0.5 }), shadow: false });
+    // 안전 펜스 — 4면(동쪽은 가운데가 출입구). 위에 빨간 범퍼 띠
+    function fenceRun(cx, cz, len, alongZ) {
+      var w = alongZ ? 0.3 : len, d = alongZ ? len : 0.3;
+      MV.box(g, w, 1.0, d, null, cx, 0.5, cz, { material: wallMat });
+      MV.box(g, w + (alongZ ? 0.14 : 0), 0.16, d + (alongZ ? 0 : 0.14), null, cx, 1.05, cz, { material: red });
+      MV.box(g, w + (alongZ ? 0.2 : 0), 0.3, d + (alongZ ? 0 : 0.2), null, cx, 0.16, cz, { material: MV.mat(0x8f9a9c, { rough: 0.8 }) });
+      var n = Math.max(1, Math.round(len / 2.6));
+      for (var k = 0; k <= n; k++) {
+        var t = -len / 2 + (k * len / n);
+        MV.box(g, alongZ ? 0.14 : 0.08, 1.15, alongZ ? 0.08 : 0.14, null,
+          cx + (alongZ ? 0 : t), 0.58, cz + (alongZ ? t : 0), { material: steel, shadow: false });
+      }
     }
-    // 출입구(남쪽) 차양
-    for (var st = 0; st < 6; st++) {
-      MV.box(g, 1.55, 0.07, 1.4, null, -hw + 0.85 + st * 1.58, 3.5, hd + 0.9,
+    fenceRun(0, -hd, W + 0.3, false);
+    fenceRun(0, hd, W + 0.3, false);
+    fenceRun(-hw, 0, D + 0.3, true);
+    var gate = 3.6;                       // 동쪽 출입구 폭
+    fenceRun(hw, -(D + gate) / 4, (D - gate) / 2, true);
+    fenceRun(hw, (D + gate) / 4, (D - gate) / 2, true);
+    // 기둥 — 천장 철망을 받친다
+    var posts = [[-hw + 0.4, -hd + 0.4], [hw - 0.4, -hd + 0.4], [-hw + 0.4, hd - 0.4], [hw - 0.4, hd - 0.4],
+      [0, -hd + 0.4], [0, hd - 0.4], [-hw + 0.4, 0], [hw - 0.4, 0]];
+    posts.forEach(function (c) {
+      MV.box(g, 0.22, CEIL_Y, 0.22, null, c[0], CEIL_Y / 2, c[1], { material: steel });
+      MV.box(g, 0.42, 0.1, 0.42, null, c[0], 0.16, c[1], { material: MV.mat(0x9aa3ab, { rough: 0.8 }), shadow: false });
+    });
+    // 천장 전선 철망 — 테두리 빔 + 촘촘한 철사
+    [[0, -hd + 0.4, W - 0.8, 0.16], [0, hd - 0.4, W - 0.8, 0.16],
+      [-hw + 0.4, 0, 0.16, D - 0.8], [hw - 0.4, 0, 0.16, D - 0.8]].forEach(function (b) {
+      MV.box(g, b[2], 0.2, b[3], null, b[0], CEIL_Y, b[1], { material: steel });
+    });
+    var wireMat = MV.mat(0xc9c1b2, { metal: 0.5, rough: 0.45 });
+    for (var wx = -hw + 1.4; wx < hw - 0.8; wx += 1.9) {
+      MV.box(g, 0.05, 0.05, D - 1.0, null, wx, CEIL_Y - 0.12, 0, { material: wireMat, shadow: false });
+    }
+    for (var wz = -hd + 1.4; wz < hd - 0.8; wz += 1.9) {
+      MV.box(g, W - 1.0, 0.05, 0.05, null, 0, CEIL_Y - 0.16, wz, { material: wireMat, shadow: false });
+    }
+    // 출입구 아치 · 간판 · 차양 (동쪽)
+    [-gate / 2 - 0.5, gate / 2 + 0.5].forEach(function (z) {
+      MV.box(g, 0.22, 3.4, 0.22, null, hw - 0.3, 1.7, z, { material: steel });
+    });
+    MV.box(g, 0.3, 0.7, gate + 1.6, null, hw - 0.3, 3.5, 0, { material: MV.mat(0x2f3b3a, { rough: 0.7 }) });
+    MV.textPlane(g, ['범퍼카'], 3.0, hw - 0.16, 3.5, 0, { px: 130, color: '#fff8e8', pad: 0.24, ry: Math.PI / 2 });
+    MV.textPlane(g, ['범퍼카'], 3.0, hw - 0.44, 3.5, 0, { px: 130, color: '#fff8e8', pad: 0.24, ry: -Math.PI / 2 });
+    for (var st = 0; st < 4; st++) {
+      MV.box(g, 1.3, 0.07, 1.5, null, hw + 0.9, 3.1, -1.8 + st * 1.2,
         { material: MV.mat(st % 2 ? 0xf4fff8 : 0x6fc4a0, { rough: 0.8 }), shadow: false });
     }
-    // 깃발 줄 · 간판
-    for (var fb = 0; fb < 12; fb++) {
-      MV.sph(g, 0.11, [0xff9d8a, 0xffd166, 0x9fc2f2, 0xc7a9ef][fb % 4], -4.7 + fb * 0.86, 3.96, -hd + 0.2,
+    // 깃발 줄
+    for (var fb = 0; fb < 16; fb++) {
+      MV.sph(g, 0.11, [0xff9d8a, 0xffd166, 0x9fc2f2, 0xc7a9ef][fb % 4], -hw + 0.8 + fb * 1.4, CEIL_Y + 0.24, -hd + 0.4,
         { wseg: 6, hseg: 5, shadow: false });
     }
-    MV.box(g, W - 0.4, 0.5, 0.14, null, 0, 3.42, hd + 0.02, { material: MV.mat(0x2f3b3a, { rough: 0.7 }) });
-    MV.textPlane(g, ['범퍼카'], 4.2, 0, 3.42, hd + 0.12, { px: 130, color: '#fff8e8', pad: 0.24 });
-    MV.textPlane(g, ['범퍼카'], 4.2, 0, 3.42, hd - 0.08, { px: 130, color: '#fff8e8', pad: 0.24, ry: Math.PI });
-    // 범퍼카 6대
-    var carCols = [0xf4826a, 0x6fa8f0, 0xffd166, 0x8fd6b4, 0xc7a9ef, 0xff9d8a];
-    RIDES.bumper = { g: g, cars: [], home: [[-3.0, -1.6, 0.4], [-1.0, 0.4, -0.8], [1.2, -1.2, 2.4], [3.0, 1.0, 1.1], [-1.2, 2.0, -1.9], [1.6, 2.2, 0.6]] };
-    RIDES.bumper.home.forEach(function (c, i) {
-      var car = MV.group(g, c[0], 0, c[1], c[2]);
-      RIDES.bumper.cars.push(car);
-      MV.rbox(car, 1.9, 0.4, 1.2, 0.32, null, 0, 0.36, 0, { material: MV.mat(carCols[i], { rough: 0.45 }) });
-      MV.rbox(car, 1.95, 0.15, 1.25, 0.28, null, 0, 0.58, 0, { material: MV.mat(0xfff3d8, { rough: 0.5 }) });
-      MV.sph(car, 0.4, carCols[i], -0.05, 0.7, 0, { wseg: 10, hseg: 6, sy: 0.7 });
-      MV.sph(car, 0.12, 0x2b2b33, 0.68, 0.5, 0.3, { wseg: 6, hseg: 5, shadow: false });
-      [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]].forEach(function (w) {
-        MV.cyl(car, 0.17, 0.17, 0.13, 0x2a2a32, w[0], 0.17, w[1], { seg: 8, rx: Math.PI / 2, material: MV.mat(0x2a2a32, { rough: 0.85 }) });
-      });
-    });
-    rideSign(5.4, -41.6, 1.45, '범퍼카', 2.8);
+    // 안내 표지판 (경기장 밖 · 출입구 앞)
+    rideSign(BUMPER.cx + hw + 5.4, BUMPER.cz - 3.6, -1.35, '범퍼카', 3.0);
+
+    // 범퍼카 8대 — 경기장 안에 흩어 놓는다(주행은 pet3d.js).
+    var carCols = [0xf4826a, 0x6fa8f0, 0xffd166, 0x8fd6b4, 0xc7a9ef, 0xff9d8a, 0xe0616a, 0x8fd6e6];
+    var home = [[-6.5, -3.4, 0.4], [-2.2, 2.6, 2.1], [2.0, -2.4, 4.0], [6.2, 2.8, 1.2],
+      [-4.0, 4.2, 5.0], [4.6, -4.6, 3.1], [0.2, 0.2, 0.9], [-8.0, 1.2, 2.6]];
+    var cars = [];
+    for (var i = 0; i < BUMPER_CARS; i++) {
+      var car = bumperCar(g, carCols[i % carCols.length]);
+      car.position.set(home[i % home.length][0], 0, home[i % home.length][1]);
+      car.rotation.y = home[i % home.length][2];
+      car.userData.bumper = i;
+      cars.push(car);
+    }
+    RIDES.bumper = {
+      g: g, cars: cars, home: home, arena: { cx: BUMPER.cx, cz: BUMPER.cz, hw: hw, hd: hd },
+      ceilY: CEIL_Y, sparks: null, state: null
+    };
   }
 
   // ---------------------------------------------------------------- 장미 정원 (동쪽)
   function roseGarden() {
-    var cx = 53.0, cz = -50.0, R = 5.6;
+    var cx = 64.0, cz = -58.0, R = 6.4;
     var lawn = new T.Mesh(new T.CircleGeometry(R, 48), MV.mat(0x8cc96e, { rough: 0.98 }));
     lawn.rotation.x = -Math.PI / 2;
     lawn.position.set(cx, 0.028, cz);
@@ -666,7 +786,7 @@
 
   // ---------------------------------------------------------------- 유아 물놀이 마당 (남동쪽 광장)
   function splashPad() {
-    var cx = 34.0, cz = -38.6;
+    var cx = 26.0, cz = -42.0;
     var pad = new T.Mesh(new T.CircleGeometry(3.7, 40), MV.mat(0x9fe0e8, { rough: 0.55 }));
     pad.rotation.x = -Math.PI / 2;
     pad.position.set(cx, 0.036, cz);
@@ -696,31 +816,42 @@
     MV.bench(cx - 4.9, cz - 1.4, Math.PI / 2);
     MV.bench(cx + 5.0, cz + 3.2, -Math.PI / 2);
     MV.lamp(cx + 4.4, cz - 2.6, 2.4);
-    rideSign(cx - 5.4, cz + 3.0, Math.PI / 2 + 0.2, '유아 물놀이', 2.8);
+    rideSign(cx - 6.4, cz + 3.4, Math.PI / 2 + 0.2, '유아 물놀이', 2.8);
   }
 
   // ---------------------------------------------------------------- 마무리 (나무·가로등·풍선)
   function decoration() {
-    // 울타리 안쪽 나무
-    for (var i = 0; i < 26; i++) {
-      var t = i / 26 * Math.PI * 2;
+    // 울타리 안쪽 나무 — 4배로 넓힌 둘레를 따라(정문·경기장·기구 자리는 비운다)
+    var clear = [
+      [FERRIS.cx, FERRIS.cz, FERRIS.r + 4.5], [CAROUSEL.cx, CAROUSEL.cz, CAROUSEL.r + 3.4],
+      [22, -108, 12.5], [44, -108, 6.0], [PLAZA.cx, PLAZA.cz, PLAZA.r + 2.5],
+      [64, -58, 8.5], [26, -42, 5.5], [-16, -44, 15.5]
+    ];
+    for (var i = 0; i < 60; i++) {
+      var t = i / 60 * Math.PI * 2;
       var da = Math.abs(((t - GATE_T) % (Math.PI * 2)));
       if (da > Math.PI) da = Math.PI * 2 - da;
-      if (da < 0.22) continue;
-      var x = PARK.cx + Math.cos(t) * (PARK.a - 3.4);
-      var z = PARK.cz + Math.sin(t) * (PARK.b - 3.0);
-      if (Math.abs(x - FERRIS.cx) < 9 && Math.abs(z - FERRIS.cz) < 8) continue;
-      if (Math.abs(x - 28) < 11 && Math.abs(z + 69) < 6) continue;
-      if (Math.abs(x - 12) < 5 && Math.abs(z + 70) < 5) continue;
-      // 코스터 앞길(−1,−43 → 출발역 앞)을 가로지르지 않게
-      if (MV.distToSeg(x, z, -1.0, -43.0, -11.2, -44.6) < 2.2) continue;
+      if (da < 0.14) continue;
+      var x = PARK.cx + Math.cos(t) * (PARK.a - 4.6);
+      var z = PARK.cz + Math.sin(t) * (PARK.b - 3.8);
+      var skip = false;
+      for (var c = 0; c < clear.length; c++) {
+        var q = clear[c];
+        if (Math.hypot(x - q[0], z - q[1]) < q[2]) { skip = true; break; }
+      }
+      if (skip) continue;
+      // 코스터 레일 아래·옆은 비운다
+      for (var r = 0; r < COASTER_CTRL.length; r++) {
+        var cp = COASTER_CTRL[r];
+        if (Math.hypot(x - cp[0], z - cp[1]) < 4.2) { skip = true; break; }
+      }
+      if (skip) continue;
       MV.tree(x, z, 1.2 + (i % 3) * 0.1);
     }
-    // 광장 주변 가로등 · 대로변
-    [[-1.6, -40.6], [6.0, -44.4], [12.4, -49.0]].forEach(function (p) { MV.lamp(p[0], p[1], 2.6); });
-    [[21.0, -46.0], [27.4, -46.6], [30.6, -56.4]].forEach(function (p) { MV.lamp(p[0], p[1], 2.6); });
+    // 광장 주변 가로등
+    [[8.0, -45.6], [20.0, -49.0], [-2.0, -57.0], [8.0, -71.0]].forEach(function (p) { MV.lamp(p[0], p[1], 2.6); });
     // 풍선 다발
-    [[4.6, -37.6], [34.0, -47.0], [18.4, -53.6]].forEach(function (p) {
+    [[4.6, -37.6], [30.0, -47.0], [16.0, -66.0]].forEach(function (p) {
       var g = MV.group(MV.root, p[0], 0, p[1], 0);
       MV.cyl(g, 0.03, 0.03, 2.1, 0xe8dcc4, 0, 1.05, 0, { seg: 5 });
       var cols = [0xff9db5, 0xffd166, 0x9fc2f2, 0x8fd6b4, 0xc7a9ef];
@@ -741,20 +872,19 @@
       MV.box(g, 0.9, 1.6, 0.06, null, 1.4, 1.0, 0.55, { material: MV.mat(0x9fd4e0, { metal: 0.4, rough: 0.2 }) });
       MV.flatten(g);
     })();
-    // 중앙 대로변 벤치·화분
-    [[8.5, -46.5], [15.5, -47.5]].forEach(function (p, k) {
+    // 광장 둘레 벤치·화분
+    [[16.0, -44.0], [18.5, -55.0]].forEach(function (p, k) {
       MV.bench(p[0], p[1], -0.7);
       MV.cyl(MV.root, 0.26, 0.2, 0.4, 0xb98a62, p[0] + 0.9, 0.2, p[1] + 0.6, { seg: 12, rough: 0.9 });
       MV.flowers(MV.root, p[0] + 0.9, p[1] + 0.6, 0.26, 6, [0xff9db5, 0xffd166, 0xfff3e2], k + 3);
     });
-
-    // 동쪽·남동쪽 빈 광장에 그늘 벤치와 화단
-    [[44.5, -36.6, 0.4], [55.0, -43.5, -1.2], [48.4, -56.4, 2.0], [33.6, -35.2, 0.2]].forEach(function (b, i) {
+    // 빈 광장 그늘 벤치와 화원
+    [[30.0, -70.0, 0.4], [66.0, -44.0, -1.2], [52.0, -74.0, 2.0], [0.0, -74.0, 0.2]].forEach(function (b, i) {
       MV.bench(b[0], b[1], b[2]);
       MV.tree(b[0] + 1.4, b[1] - 1.1, 1.25 + (i % 2) * 0.1);
     });
     var roses = [0xff9db5, 0xffd166, 0xfff8f0, 0xc79bf0, 0xff8f6b];
-    [[47.0, -34.6], [56.5, -45.5], [52.5, -57.0]].forEach(function (c, i) {
+    [[36.0, -62.0], [58.0, -66.0], [30.0, -90.0]].forEach(function (c, i) {
       for (var k = 0; k < 6; k++) {
         var a = k / 6 * Math.PI * 2;
         MV.sph(MV.root, 0.19, roses[(i + k) % 5], c[0] + Math.cos(a) * 0.75, 0.08, c[1] + Math.sin(a) * 0.75,

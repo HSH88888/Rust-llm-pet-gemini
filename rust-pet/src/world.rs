@@ -416,7 +416,7 @@ impl Mode {
     }
 }
 
-/// 놀이공원 기구 — 로봇이 **실제로 타는** 세 가지.
+/// 놀이공원 기구 — 로봇이 **실제로 타는** 다섯 가지(v4.2.0 에서 범퍼카·유람선 추가).
 ///
 /// 자리는 [`crate::layout`] 이 정하고(화면이 그리는 기구와 같은 식), 성향이 어느 것을
 /// 고를지 정한다(`voice::ride_pref`). 탑승 중에는 로봇 좌표가 기구를 따라 움직인다.
@@ -425,15 +425,18 @@ pub enum Ride {
     Coaster,
     Ferris,
     Carousel,
+    /// 범퍼카 — 경기장을 달리는 차에 태워 보낸다.
+    Bumper,
+    /// 유람선 — 항구에서 배를 타고 강을 오른다.
+    Cruise,
 }
 
 impl Ride {
+    /// 타는 기구 다섯 — 화면·엔진·대사가 같은 순서를 쓴다.
+    pub const ALL: [Ride; 5] = [Ride::Coaster, Ride::Ferris, Ride::Carousel, Ride::Bumper, Ride::Cruise];
+
     pub fn from_index(i: usize) -> Ride {
-        match i % 3 {
-            0 => Ride::Coaster,
-            1 => Ride::Ferris,
-            _ => Ride::Carousel,
-        }
+        Ride::ALL[i % Ride::ALL.len()]
     }
 
     pub fn index(self) -> usize {
@@ -441,6 +444,8 @@ impl Ride {
             Ride::Coaster => 0,
             Ride::Ferris => 1,
             Ride::Carousel => 2,
+            Ride::Bumper => 3,
+            Ride::Cruise => 4,
         }
     }
 
@@ -449,6 +454,8 @@ impl Ride {
             Ride::Coaster => "coaster",
             Ride::Ferris => "ferris",
             Ride::Carousel => "carousel",
+            Ride::Bumper => "bumper",
+            Ride::Cruise => "cruise",
         }
     }
 
@@ -457,6 +464,8 @@ impl Ride {
             Ride::Coaster => "롤러코스터",
             Ride::Ferris => "관람차",
             Ride::Carousel => "회전목마",
+            Ride::Bumper => "범퍼카",
+            Ride::Cruise => "유람선",
         }
     }
 
@@ -466,6 +475,8 @@ impl Ride {
             Ride::Coaster => layout::coaster_stand(),
             Ride::Ferris => layout::ferris_stand(),
             Ride::Carousel => layout::carousel_stand(),
+            Ride::Bumper => layout::bumper_stand(),
+            Ride::Cruise => layout::harbor_stand(),
         }
     }
 
@@ -475,6 +486,8 @@ impl Ride {
             Ride::Coaster => 21.0,
             Ride::Ferris => 26.0,
             Ride::Carousel => 15.0,
+            Ride::Bumper => 18.0,
+            Ride::Cruise => 40.0,
         }
     }
 
@@ -484,6 +497,8 @@ impl Ride {
             Ride::Coaster => 3,
             Ride::Ferris => layout::FERRIS_CABINS,
             Ride::Carousel => 6,
+            Ride::Bumper => layout::BUMPER_CARS,
+            Ride::Cruise => 4,
         }
     }
 
@@ -493,6 +508,8 @@ impl Ride {
             Ride::Coaster => voice::SIT_COASTER,
             Ride::Ferris => voice::SIT_FERRIS,
             Ride::Carousel => voice::SIT_CAROUSEL,
+            Ride::Bumper => voice::SIT_BUMPER,
+            Ride::Cruise => voice::SIT_CRUISE,
         }
     }
 
@@ -502,6 +519,8 @@ impl Ride {
             Ride::Coaster => voice::SIT_COASTER_DONE,
             Ride::Ferris => voice::SIT_FERRIS_DONE,
             Ride::Carousel => voice::SIT_CAROUSEL_DONE,
+            Ride::Bumper => voice::SIT_BUMPER_DONE,
+            Ride::Cruise => voice::SIT_CRUISE_DONE,
         }
     }
 
@@ -520,6 +539,13 @@ impl Ride {
                 let (c, yaw) = layout::carousel_horse(clock, seat % 6);
                 ([c[0], c[1] + 0.22, c[2]], yaw)
             }
+            Ride::Bumper => {
+                // 화면은 차끼리 튕기는 진짜 물리를 그린다 — 엔진은 같은 경기장 안의
+                // 접힌 직선 운동으로 자리만 맞춰 둔다(로봇이 벽 밖으로 나가지는 않는다).
+                let (p, yaw) = layout::bumper_car_pose(clock, seat % layout::BUMPER_CARS);
+                ([p[0], 0.55, p[2]], yaw)
+            }
+            Ride::Cruise => layout::cruise_seat(clock, seat % 4),
         }
     }
 }
@@ -1943,7 +1969,9 @@ impl World {
                     p.target = [x, 0.0, z];
                     p.vel = [0.0; 3];
                     p.driving = g.kind == TrackKind::Car && p.wallet.has_car();
-                    p.energy = (p.energy - dt * 0.0008).clamp(0.0, 1.0);
+                    // 경기 중에는 기운이 바닥나지 않게 바닥을 둔다 — 20분짜리 그랑프리를
+                    // 달린 로봇이 0 이 되어 하루 종일 시무룩해지던 문제(v4.2.0).
+                    p.energy = (p.energy - dt * 0.0008).clamp(0.42, 1.0);
                     p.hint = if progress >= laps {
                         format!("{}는 결승선을 지났어요", p.name)
                     } else {
@@ -1971,7 +1999,7 @@ impl World {
                     p.target = [x, 0.0, z];
                     p.vel = [0.0; 3];
                     p.driving = kind == TrackKind::Car && p.wallet.has_car();
-                    p.energy = (p.energy - dt * 0.0010).clamp(0.0, 1.0);
+                    p.energy = (p.energy - dt * 0.0010).clamp(0.42, 1.0);
                     p.hint = format!("{}는 {} 중이에요", p.name, kind.label());
                 }
                 Phase::Call => {
@@ -6339,9 +6367,12 @@ mod tests {
         assert!(w.shop_visits >= 1, "상점에서 사야 한다");
         assert!(w.shop_revenue > 0);
         // 돈은 마을 안에서만 돈다 — 새로 생긴 돈은 장부에 남은 지원금뿐이다.
-        assert_eq!(
-            w.total_money() - total_before,
-            w.money_created(),
+        // 판돈·응원 배당의 끝전(나머지)은 1~2원 버려질 수 있다 — 그 이상은 새는 것이다.
+        let diff = w.total_money() - total_before;
+        let made = w.money_created();
+        assert!(diff <= made, "장부에 없는 돈이 생겼다: +{}", diff - made);
+        assert!(
+            made - diff <= 2,
             "돈이 새면 안 된다: {} -> {}",
             total_before,
             w.total_money()
@@ -6533,6 +6564,7 @@ mod solar_tests {
         assert!(w.coop_dividends > 0);
     }
 }
+
 
 
 

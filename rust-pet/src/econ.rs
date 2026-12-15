@@ -100,9 +100,9 @@ pub const HOUSE_NAMES: [&str; 10] = [
     "별장",
     "스마트 타워",
 ];
-/// 집 **모양** 템플릿 20종 — 단계(`house` 1..10)와 따로, 로봇이 성향에 맞는 모양을 고른다.
-/// 화면(`assets/houses.js` 의 20가지 빌더·`MV.HOUSE_STYLE_NAMES`)과 **순서까지 1:1**로 맞춘다.
-pub const HOUSE_STYLES: [&str; 20] = [
+/// 집 **모양** 템플릿 30종 — 단계(`house` 1..10)와 따로, 로봇이 성향에 맞는 모양을 고른다.
+/// 화면(`assets/houses.js` 의 30가지 빌더·`MV.HOUSE_STYLE_NAMES`)과 **순서까지 1:1**로 맞춘다.
+pub const HOUSE_STYLES: [&str; 30] = [
     "아담 오두막",
     "기와집",
     "다락방 2층집",
@@ -123,6 +123,17 @@ pub const HOUSE_STYLES: [&str; 20] = [
     "돌담 집",
     "발코니 탑집",
     "베란다 별장",
+    // v4.2.0 — 개성 있는 집 10종 추가(총 30종)
+    "등대 하우스",
+    "풍차 코티지",
+    "트리하우스",
+    "수상 방갈로",
+    "성 탑집",
+    "복층 모던 빌라",
+    "눈꽃 이글루",
+    "우물 마당집",
+    "난로 굴뚝집",
+    "별빛 천문대집",
 ];
 
 /// 집 모양 이름.
@@ -201,13 +212,14 @@ pub fn shop_goods(shop: usize) -> Vec<(&'static str, i64, String)> {
 /// 성향에 맞는 집 모양 고르기 — 집을 올릴 때마다 이 중 하나를 다시 고른다.
 /// 같은 성향이라도 `seed` 로 네 가지 중 하나가 나와 이웃집과 겹치지 않는다(v4.1.6 — 20종).
 pub fn pick_house_style(key: &str, seed: u32) -> u8 {
-    let set: [u8; 4] = match key {
-        "sleepy" | "easygoing" => [0, 6, 10, 15],
-        "hungry" | "caring" | "affectionate" => [1, 8, 12, 19],
-        "lively" | "curious" => [7, 2, 14, 13],
-        "mischief" => [2, 9, 18, 16],
-        "strict" => [3, 9, 11, 17],
-        _ => [5, 4, 10, 12],
+    // v4.2.0 — 모양이 30종으로 늘어 성향마다 여섯 가지 중 하나(새 모양도 섞어 넣었다).
+    let set: [u8; 6] = match key {
+        "sleepy" | "easygoing" => [0, 6, 10, 15, 26, 28],
+        "hungry" | "caring" | "affectionate" => [1, 8, 12, 19, 27, 23],
+        "lively" | "curious" => [7, 2, 14, 13, 22, 29],
+        "mischief" => [2, 9, 18, 16, 20, 24],
+        "strict" => [3, 9, 11, 17, 25, 21],
+        _ => [5, 4, 10, 12, 20, 22],
     };
     set[(seed as usize) % set.len()]
 }
@@ -2420,11 +2432,11 @@ fn grouped(n: i64) -> String {
 mod tests {
     use super::*;
 
-    /// v4.1.6 — 집 모양이 10종에서 20종으로 늘었다. 이름은 서로 달라야 하고,
-    /// 성향·씨앗 어떤 조합을 넣어도 0..20 안의 모양이 나와야 하며, 20종이 모두 한 번씩은 나와야 한다.
+    /// v4.2.0 — 집 모양이 20종에서 30종으로 늘었다. 이름은 서로 달라야 하고,
+    /// 성향·씨앗 어떤 조합을 넣어도 0..30 안의 모양이 나와야 하며, 30종이 모두 한 번씩은 나와야 한다.
     #[test]
-    fn house_styles_are_twenty_and_all_reachable() {
-        assert_eq!(HOUSE_STYLES.len(), 20);
+    fn house_styles_are_thirty_and_all_reachable() {
+        assert_eq!(HOUSE_STYLES.len(), 30);
         let mut seen: Vec<&str> = HOUSE_STYLES.to_vec();
         seen.sort_unstable();
         seen.dedup();
@@ -2433,7 +2445,7 @@ mod tests {
             "sleepy", "easygoing", "hungry", "caring", "affectionate",
             "lively", "curious", "mischief", "strict", "other",
         ];
-        let mut hit = [false; 20];
+        let mut hit = [false; 30];
         for k in keys.iter() {
             for seed in 0..8u32 {
                 let s = pick_house_style(k, seed);
@@ -2444,11 +2456,40 @@ mod tests {
                 hit[s as usize] = true;
             }
         }
-        let missing: Vec<usize> = (0..20).filter(|i| !hit[*i]).collect();
+        let missing: Vec<usize> = (0..30).filter(|i| !hit[*i]).collect();
         assert!(missing.is_empty(), "한 번도 안 나오는 집 모양: {missing:?}");
         // 이름으로 찾을 때도 마지막 모양까지 그대로 나온다.
-        assert_eq!(house_style_name(19), HOUSE_STYLES[19]);
-        assert_eq!(house_style_name(99), HOUSE_STYLES[19]);
+        assert_eq!(house_style_name(29), HOUSE_STYLES[29]);
+        assert_eq!(house_style_name(99), HOUSE_STYLES[29]);
+    }
+
+    /// 화면(houses.js)의 모양 목록·빌더 수가 엔진과 1:1 인가 — 어긋나면 로봇이 사는 집과
+    /// 화면에 서는 집이 다른 모양이 된다.
+    #[test]
+    fn the_js_house_styles_match_the_engine() {
+        let js = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../android/app/src/main/assets/houses.js"
+        ))
+        .expect("houses.js");
+        let start = js.find("MV.HOUSE_STYLE_NAMES = [").expect("이름 목록");
+        let end = js[start..].find("];").expect("목록 끝") + start;
+        let block = &js[start..end];
+        let names: Vec<&str> = block
+            .split('\'')
+            .enumerate()
+            .filter(|(k, _)| k % 2 == 1)
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(names.len(), HOUSE_STYLES.len(), "이름 개수: {names:?}");
+        for (k, n) in names.iter().enumerate() {
+            assert_eq!(*n, HOUSE_STYLES[k], "{k}번째 모양 이름");
+        }
+        // 빌더 목록도 같은 수여야 한다.
+        let b = js.find("var BUILDERS = [").expect("BUILDERS");
+        let be = js[b..].find(']').expect("BUILDERS 끝") + b;
+        let count = js[b..be].matches(',').count() + 1;
+        assert_eq!(count, HOUSE_STYLES.len(), "빌더 개수");
     }
 
     #[test]

@@ -55,7 +55,8 @@ pub const LAYOUT_SCALE: f32 = 1.0;
 /// 대지(둥근 사각형) — 왼쪽 자동차 서킷부터 오른쪽 놀이공원, 아래 신규 주거 단지까지.
 pub const GROUND_X0: f32 = -118.0;
 pub const GROUND_X1: f32 = 92.0;
-pub const GROUND_Z: f32 = 84.0;
+/// v4.2.0 — 놀이공원을 4배(가로 2배 · 세로 2배)로 키우며 대지를 북쪽으로 늘렸다(공원 북끝 −124).
+pub const GROUND_Z: f32 = 128.0;
 pub const GROUND_CORNER: f32 = 16.0;
 /// 대지 가장자리에서 이만큼 안쪽까지만 걷는다.
 pub const WALK_MARGIN: f32 = 0.8;
@@ -926,59 +927,108 @@ pub fn shop_inside(x: f32, z: f32) -> bool {
 /// 놀이공원 입구(아치) — 마을 북쪽 길 끝. 타원 남쪽 120° 지점.
 pub const AMUSE_GATE_X: f32 = 2.0;
 pub const AMUSE_GATE_Z: f32 = -34.5;
-/// 놀이공원 땅의 중심과 반축(가로 40 · 세로 22.5 — 예전 원 r17의 약 3.1배 면적).
-pub const AMUSE_CX: f32 = 22.0;
-pub const AMUSE_CZ: f32 = -54.0;
-pub const AMUSE_A: f32 = 40.0;
-pub const AMUSE_B: f32 = 22.5;
+/// 놀이공원 땅의 중심과 반축 — **v4.2.0 에서 4배(가로 2배 · 세로 2배)** 로 넓혔다.
+/// 남쪽 끝은 마을 북쪽 둘레길 바로 위(−34)에 그대로 두고, 늘어난 만큼 북·동·서로 넓혔다.
+/// (예전 40 × 22.5 → 지금 80 × 45 = 면적 정확히 4배.)
+pub const AMUSE_CX: f32 = 8.0;
+pub const AMUSE_CZ: f32 = -79.0;
+pub const AMUSE_A: f32 = 80.0;
+pub const AMUSE_B: f32 = 45.0;
 /// 호환 — 가장 큰 반축.
 pub const AMUSE_R: f32 = AMUSE_A;
 /// 매표소 위치(정문 안쪽).
-pub const AMUSE_TICKET: (f32, f32) = (8.6, -37.6);
+pub const AMUSE_TICKET: (f32, f32) = (12.0, -40.0);
 /// 중앙 분수 광장.
-pub const AMUSE_PLAZA: (f32, f32) = (24.0, -52.0);
-pub const AMUSE_PLAZA_R: f32 = 10.0;
+pub const AMUSE_PLAZA: (f32, f32) = (8.0, -58.0);
+pub const AMUSE_PLAZA_R: f32 = 11.0;
 /// 관람차 중심·바퀴 반지름·축 높이.
-pub const FERRIS_CX: f32 = 47.0;
-pub const FERRIS_CZ: f32 = -64.0;
+pub const FERRIS_CX: f32 = 58.0;
+pub const FERRIS_CZ: f32 = -92.0;
 pub const FERRIS_R: f32 = 8.0;
 pub const FERRIS_HUB: f32 = 9.6;
 pub const FERRIS_CABINS: usize = 12;
 /// 회전목마 중심·반지름.
-pub const CAROUSEL_CX: f32 = 42.0;
-pub const CAROUSEL_CZ: f32 = -42.0;
-pub const CAROUSEL_R: f32 = 4.8;
-/// 롤러코스터 역(출발점).
-pub const COASTER_STATION: (f32, f32) = (-9.2, -46.4);
+pub const CAROUSEL_CX: f32 = 46.0;
+pub const CAROUSEL_CZ: f32 = -50.0;
+pub const CAROUSEL_R: f32 = 5.6;
+/// 롤러코스터 역(출발점) — 공원 서남쪽, 범퍼카 경기장 바로 서쪽.
+pub const COASTER_STATION: (f32, f32) = (-40.0, -60.0);
 /// 바이킹 · 자이로드롭 · 범퍼카 · 장미정원 · 유아 물놀이.
-pub const VIKING: (f32, f32) = (28.0, -69.0);
+pub const VIKING: (f32, f32) = (22.0, -108.0);
 pub const VIKING_AXLE: f32 = 11.8;
-pub const DROP_TOWER: (f32, f32) = (12.0, -70.0);
+pub const DROP_TOWER: (f32, f32) = (44.0, -108.0);
 pub const DROP_HEIGHT: f32 = 24.0;
-pub const BUMPER: (f32, f32) = (-1.0, -41.6);
-pub const BUMPER_HALF_W: f32 = 5.2;
-pub const BUMPER_HALF_D: f32 = 3.7;
-pub const ROSE_GARDEN: (f32, f32) = (53.0, -50.0);
-pub const ROSE_R: f32 = 5.6;
-pub const SPLASH_PAD: (f32, f32) = (34.0, -38.6);
-pub const SPLASH_R: f32 = 3.7;
+/// 범퍼카 경기장 — 넓은 사각형(가로 23 × 세로 17). 입구는 동쪽(광장 쪽).
+pub const BUMPER: (f32, f32) = (-16.0, -44.0);
+pub const BUMPER_HALF_W: f32 = 11.5;
+pub const BUMPER_HALF_D: f32 = 8.5;
+pub const ROSE_GARDEN: (f32, f32) = (64.0, -58.0);
+pub const ROSE_R: f32 = 6.4;
+pub const SPLASH_PAD: (f32, f32) = (26.0, -42.0);
+pub const SPLASH_R: f32 = 4.5;
 
-/// 롤러코스터 레일 제어점 — (x, z, 높이). 닫힌 고리(시안 14점).
-pub const COASTER_CTRL: [(f32, f32, f32); 14] = [
-    (-9.0, -47.0, 2.9),
-    (0.0, -45.8, 3.0),
-    (8.0, -48.0, 4.0),
-    (13.0, -54.0, 13.5),
-    (13.4, -61.0, 5.0),
-    (8.0, -67.0, 4.0),
-    (1.0, -70.6, 11.5),
-    (-6.0, -69.0, 5.0),
-    (-12.0, -63.0, 12.0),
-    (-14.0, -56.0, 6.5),
-    (-13.0, -50.0, 4.0),
-    (-9.0, -53.0, 8.0),
-    (-4.0, -56.0, 3.2),
-    (-6.4, -50.4, 3.0),
+// ---------------------------------------------------------------- 강 · 항구 · 유람선(서쪽)
+//
+// v4.2.0 — 사용자가 사진에 표시한 **왼쪽 강변과 공원 사이 공터**에 항구를, 강물 위에 유람선을
+// 두었다. 강은 예전에 원경(`core.js` 의 distantForest)에서 마을 북쪽 100m 를 동서로 흘렀는데
+// 공원이 4배로 넓혀지며 그 자리를 차지해, **마을 대지 서쪽 가장자리를 따라 남북으로** 흐르게 옮겼다.
+
+/// 강 반폭 — 중심선에서 물가까지 17m(폭 34m).
+pub const RIVER_HALF_W: f32 = 17.0;
+/// 강 중심선(북 → 남). 화면(`core.js` · `harbor.js`)이 같은 점을 쓴다.
+pub const RIVER_PTS: [(f32, f32); 12] = [
+    (-118.0, -260.0),
+    (-126.0, -212.0),
+    (-132.0, -170.0),
+    (-135.0, -128.0),
+    (-135.0, -92.0),
+    (-134.0, -56.0),
+    (-136.0, -18.0),
+    (-142.0, 20.0),
+    (-154.0, 60.0),
+    (-172.0, 106.0),
+    (-198.0, 156.0),
+    (-238.0, 220.0),
+];
+/// 항구 대합실·매표소 — 대지 서쪽 기슬, 공원 서쪽 펜스 바깥 공터.
+pub const HARBOR: (f32, f32) = (-105.0, -76.0);
+pub const HARBOR_HALF_W: f32 = 3.4;
+pub const HARBOR_HALF_D: f32 = 2.6;
+/// 나무 부두 데크 — (x0, x1, z0, z1). 강 기슬을 따라 남북으로 길게 놓는다.
+pub const HARBOR_QUAY: (f32, f32, f32, f32) = (-118.0, -113.0, -82.0, -56.0);
+/// 로봇이 서서 배를 기다리는 자리(부두 어귀 · 땅 위).
+pub const HARBOR_STAND: (f32, f32) = (-107.4, -69.0);
+/// 유람선이 대는 자리(부두 서쪽 물가)와 배 크기.
+pub const SHIP_DOCK: (f32, f32) = (-123.0, -69.0);
+pub const SHIP_LEN: f32 = 16.0;
+pub const SHIP_HALF_W: f32 = 2.6;
+/// 유람선 운항표 — 정박 10초 · 북상 18초 · 먼 나루 정박 8초 · 남하 18초 · 돌아와 정박 6초.
+pub const CRUISE_DOCK_S: f32 = 10.0;
+pub const CRUISE_RUN_S: f32 = 18.0;
+pub const CRUISE_FAR_S: f32 = 8.0;
+pub const CRUISE_BACK_S: f32 = 18.0;
+pub const CRUISE_END_S: f32 = 6.0;
+pub const CRUISE_CYCLE: f32 = CRUISE_DOCK_S + CRUISE_RUN_S + CRUISE_FAR_S + CRUISE_BACK_S + CRUISE_END_S;
+
+
+/// 롤러코스터 레일 제어점 — (x, z, 높이). 닫힌 고리(시안 12점).
+///
+/// v4.2.0 — 사용자 요청대로 **트랙 길이를 약 2배**(124m → 247m)로 늘렸다. 서쪽·북쪽을 크게
+/// 돌며 오르내림 세 번(최고 21m), 내려막이 세 번으로 채웠다. 공원 안 다른 놀이기구·광장·
+/// 범퍼카 경기장과는 모두 떨어져 있다(테스트가 막아 둔다).
+pub const COASTER_CTRL: [(f32, f32, f32); 12] = [
+    (-40.0, -60.0, 3.0),
+    (-58.0, -64.0, 6.5),
+    (-66.0, -84.0, 17.0),
+    (-58.0, -102.0, 7.0),
+    (-38.0, -112.0, 21.0),
+    (-14.0, -116.0, 8.0),
+    (6.0, -110.0, 18.0),
+    (2.0, -94.0, 6.0),
+    (-14.0, -88.0, 13.0),
+    (-32.0, -84.0, 5.5),
+    (-38.0, -70.0, 9.0),
+    (-30.0, -60.0, 4.0),
 ];
 
 /// 놀이공원 손님이 서는 자리 — 매표소 앞.
@@ -998,7 +1048,12 @@ pub fn carousel_stand() -> (f32, f32) {
 
 /// 롤러코스터 타는 자리(역 앞).
 pub fn coaster_stand() -> (f32, f32) {
-    (COASTER_STATION.0 - 2.0, COASTER_STATION.1 + 1.8)
+    (COASTER_STATION.0, COASTER_STATION.1 + 5.0)
+}
+
+/// 롤러코스터 **내려오는 길** — 하차 플랫폼에서 경사로를 내려와 공원 보행로와 만나는 자리.
+pub fn coaster_exit() -> (f32, f32) {
+    (COASTER_STATION.0 + 6.0, COASTER_STATION.1 + 5.0)
 }
 
 /// 바이킹 타는 자리.
@@ -1011,9 +1066,14 @@ pub fn drop_stand() -> (f32, f32) {
     (DROP_TOWER.0 - 3.0, DROP_TOWER.1 + 2.6)
 }
 
-/// 범퍼카 타는 자리.
+/// 범퍼카 타는 자리 — 경기장 동쪽 출입구 앞.
 pub fn bumper_stand() -> (f32, f32) {
-    (BUMPER.0, BUMPER.1 + BUMPER_HALF_D + 0.9)
+    (BUMPER.0 + BUMPER_HALF_W + 3.0, BUMPER.1)
+}
+
+/// 항구에서 배를 기다리는 자리.
+pub fn harbor_stand() -> (f32, f32) {
+    HARBOR_STAND
 }
 
 /// 놀이공원 안인가(타원).
@@ -1081,12 +1141,145 @@ pub fn ferris_cabin(clock: f32, k: usize) -> ([f32; 3], f32) {
 /// 회전목마 목마 위치와 도는 방향 yaw.
 pub fn carousel_horse(clock: f32, k: usize) -> ([f32; 3], f32) {
     let a = clock * 0.5 + k as f32 / 6.0 * TAU;
-    let x = CAROUSEL_CX + a.cos() * 3.1;
-    let z = CAROUSEL_CZ + a.sin() * 3.1;
+    let x = CAROUSEL_CX + a.cos() * 3.4;
+    let z = CAROUSEL_CZ + a.sin() * 3.4;
     let y = 0.9 + (clock * 2.4 + k as f32).sin().abs() * 0.35;
     // 원을 따라 도는 방향(−sin a, cos a).
     let yaw = (-a.sin()).atan2(-a.cos());
     ([x, y, z], yaw)
+}
+
+/// 범퍼카 8대 — 경기장 안을 벽에 부딪혀 튕기며 달린다.
+///
+/// 화면(`pet3d.js`)이 **차끼리 탄성 충돌·스파크**까지 실제로 굴리는 진짜 물리를 그리는 동안,
+/// 엔진은 기구 위치를 청구할 수 있어야 해서(로봇 좌표·카메라) 같은 자리의 **접힌 직선 운동**
+/// (네 벽에서 정확히 반사되는 삼각파)을 쓴다. 결과가 같지는 않지만 두 곳 모두 "넓은 사각형
+/// 경기장을 가로질러 튕겨 다니는" 모습이라 로봇이 벽 밖으로 나가는 일은 없다.
+pub const BUMPER_CARS: usize = 8;
+
+/// 0..h 로 접은 삼각파 — s 가 늘면 h 와 −h 사이를 왕복한다.
+fn fold_line(s: f32, h: f32) -> f32 {
+    let u = (s + h).rem_euclid(4.0 * h);
+    if u <= 2.0 * h {
+        u - h
+    } else {
+        3.0 * h - u
+    }
+}
+
+/// 범퍼카 k번의 위치와 진행 방향.
+pub fn bumper_car_pose(clock: f32, k: usize) -> ([f32; 3], f32) {
+    let hw = BUMPER_HALF_W - 1.5;
+    let hd = BUMPER_HALF_D - 1.5;
+    // 차마다 다른 속도·위상 — 몇 초 만에 무리에서 흩어진다.
+    let v = [
+        (2.0f32, 1.15f32), (2.4, -1.45), (1.6, 1.8), (2.7, 1.05),
+        (1.8, -1.7), (2.2, 1.5), (1.35, -1.95), (2.5, 1.3),
+    ];
+    let (vx, vz) = v[k % BUMPER_CARS];
+    let ph = k as f32 * 3.1;
+    let at = |t: f32| {
+        (
+            BUMPER.0 + fold_line(ph + vx * t, hw),
+            BUMPER.1 + fold_line(ph * 0.7 + vz * t, hd),
+        )
+    };
+    let (x, z) = at(clock);
+    let (x2, z2) = at(clock + 0.06);
+    ([x, 0.0, z], (x2 - x).atan2(z2 - z).rem_euclid(TAU))
+}
+
+// ---------------------------------------------------------------- 유람선
+
+/// 유람선 항로 — 정박지에서 북쪽 나루까지(강 중심선 안쪽).
+pub fn cruise_route() -> [(f32, f32); 4] {
+    [SHIP_DOCK, (-129.0, -98.0), (-133.0, -128.0), (-133.5, -150.0)]
+}
+
+/// 항로 위 진행도 `u`(0 정박지 → 1 먼 나루) 의 좌표. 구간마다 길이에 비례해 나눈다.
+fn cruise_point_at(u: f32) -> (f32, f32) {
+    let r = cruise_route();
+    let mut seg = [0.0f32; 3];
+    let mut total = 0.0f32;
+    for i in 0..3 {
+        let d = ((r[i + 1].0 - r[i].0).powi(2) + (r[i + 1].1 - r[i].1).powi(2)).sqrt();
+        seg[i] = d;
+        total += d;
+    }
+    let mut want = u.clamp(0.0, 1.0) * total;
+    for i in 0..3 {
+        if want <= seg[i] || i == 2 {
+            let t = if seg[i] > 1e-3 { (want / seg[i]).clamp(0.0, 1.0) } else { 0.0 };
+            return (
+                r[i].0 + (r[i + 1].0 - r[i].0) * t,
+                r[i].1 + (r[i + 1].1 - r[i].1) * t,
+            );
+        }
+        want -= seg[i];
+    }
+    r[3]
+}
+
+/// 유람선 위치·방향(뱃머리는 배의 +z) — 정박 → 북상 → 먼 나루 정박 → 남하 → 정박.
+pub fn cruise_pose(clock: f32) -> ([f32; 3], f32) {
+    let t = clock.rem_euclid(CRUISE_CYCLE);
+    let (u, north) = if t < CRUISE_DOCK_S {
+        (0.0, true)
+    } else if t < CRUISE_DOCK_S + CRUISE_RUN_S {
+        (((t - CRUISE_DOCK_S) / CRUISE_RUN_S), true)
+    } else if t < CRUISE_DOCK_S + CRUISE_RUN_S + CRUISE_FAR_S {
+        (1.0, true)
+    } else if t < CRUISE_DOCK_S + CRUISE_RUN_S + CRUISE_FAR_S + CRUISE_BACK_S {
+        let k = (t - CRUISE_DOCK_S - CRUISE_RUN_S - CRUISE_FAR_S) / CRUISE_BACK_S;
+        (1.0 - k, false)
+    } else {
+        (0.0, false)
+    };
+    // 출발·도착이 부드럽게 — 양 끝에서 속도가 0 인 곡선.
+    let s = u * u * (3.0 - 2.0 * u);
+    let (x, z) = cruise_point_at(s);
+    let (nx, nz) = cruise_point_at((s + 0.02).min(1.0));
+    let (px, pz) = cruise_point_at((s - 0.02).max(0.0));
+    let mut dx = nx - px;
+    let mut dz = nz - pz;
+    if !north {
+        dx = -dx;
+        dz = -dz;
+    }
+    let yaw = if dx.abs() + dz.abs() < 1e-4 { PI } else { dx.atan2(dz) };
+    ([x, 0.0, z], yaw)
+}
+
+/// 유람선 갑판 좌석 k — 배가 움직이면 로봇도 같이 간다.
+pub fn cruise_seat(clock: f32, k: usize) -> ([f32; 3], f32) {
+    let (p, yaw) = cruise_pose(clock);
+    let (s, c) = yaw.sin_cos();
+    let (lx, ly, lz) = match k % 4 {
+        0 => (-1.35, 1.55, -0.6),
+        1 => (1.35, 1.55, -0.6),
+        2 => (-1.35, 1.55, -4.0),
+        _ => (1.35, 1.55, -4.0),
+    };
+    ([p[0] + lx * c + lz * s, ly, p[2] - lx * s + lz * c], yaw)
+}
+
+/// 항로가 강물 안에 있는가 — (x, z) 에서 가장 가까운 강 중심선까지의 거리.
+pub fn river_distance(x: f32, z: f32) -> f32 {
+    let mut best = f32::MAX;
+    for i in 0..RIVER_PTS.len() - 1 {
+        let (ax, az) = RIVER_PTS[i];
+        let (bx, bz) = RIVER_PTS[i + 1];
+        let (dx, dz) = (bx - ax, bz - az);
+        let l2 = dx * dx + dz * dz;
+        let t = if l2 > 1e-6 {
+            (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (px, pz) = (ax + dx * t, az + dz * t);
+        best = best.min(((x - px).powi(2) + (z - pz).powi(2)).sqrt());
+    }
+    best
 }
 
 // ---------------------------------------------------------------- 좌표 도우미
@@ -1501,11 +1694,28 @@ pub fn scenery() -> &'static Scenery {
             trees.push((x, z, 0.64));
         }
         trees.push((66.6, 24.8, 0.58));
-        // 놀이공원 둘레 나무 — 타원을 따라(정문 앞은 비운다)
-        for d in 0..22 {
-            let a = d as f32 / 22.0 * TAU;
+        // 놀이공원 둘레 나무 — 타원을 따라(정문 앞·놀이기구 자리는 비운다)
+        let ride_clear: [(f32, f32, f32); 6] = [
+            (FERRIS_CX, FERRIS_CZ, FERRIS_R + 4.0),
+            (CAROUSEL_CX, CAROUSEL_CZ, CAROUSEL_R + 3.4),
+            (VIKING.0, VIKING.1, 12.0),
+            (DROP_TOWER.0, DROP_TOWER.1, 5.4),
+            (AMUSE_PLAZA.0, AMUSE_PLAZA.1, AMUSE_PLAZA_R + 2.4),
+            (ROSE_GARDEN.0, ROSE_GARDEN.1, ROSE_R + 2.0),
+        ];
+        for d in 0..44 {
+            let a = d as f32 / 44.0 * TAU;
             let (px, pz) = (AMUSE_CX + a.cos() * (AMUSE_A + 2.6), AMUSE_CZ + a.sin() * (AMUSE_B + 2.6));
             if (px - AMUSE_GATE_X).abs() < 6.0 && pz > AMUSE_CZ {
+                continue;
+            }
+            // 범프카 경기장·놀이기구 자리에는 나무를 심지 않는다.
+            if (px - BUMPER.0).abs() < BUMPER_HALF_W + 2.0
+                && (pz - BUMPER.1).abs() < BUMPER_HALF_D + 2.0
+            {
+                continue;
+            }
+            if ride_clear.iter().any(|c| ((px - c.0).powi(2) + (pz - c.1).powi(2)).sqrt() < c.2) {
                 continue;
             }
             if !on_ground([px, 0.0, pz]) {
@@ -1554,9 +1764,17 @@ pub fn scenery() -> &'static Scenery {
         }
         lamps.push((PLAZA_X0 + 2.0, PLAZA_Z1 - 1.2));
         lamps.push((PLAZA_X1 - 2.0, PLAZA_Z0 + 1.4));
-        for d in 0..6 {
-            let a = d as f32 / 6.0 * TAU;
-            lamps.push((AMUSE_CX + a.cos() * (AMUSE_R - 1.5), AMUSE_CZ + a.sin() * (AMUSE_R - 1.5)));
+        for d in 0..8 {
+            let a = d as f32 / 8.0 * TAU + 0.2;
+            let (lx, lz) = (AMUSE_CX + a.cos() * (AMUSE_A * 0.93), AMUSE_CZ + a.sin() * (AMUSE_B * 0.93));
+            // 범프카 경기장·놀이기구 자리에는 가로등을 세우지 않는다.
+            if (lx - BUMPER.0).abs() < BUMPER_HALF_W + 1.0 && (lz - BUMPER.1).abs() < BUMPER_HALF_D + 1.0 {
+                continue;
+            }
+            if ride_clear.iter().any(|c| ((lx - c.0).powi(2) + (lz - c.1).powi(2)).sqrt() < c.2 * 0.6) {
+                continue;
+            }
+            lamps.push((lx, lz));
         }
         lamps.push((AMUSE_GATE_X + 1.0, AMUSE_GATE_Z + 2.2));
         lamps.push((GARAGE_CX - 4.6, GARAGE_CZ + 3.4));
@@ -1584,7 +1802,7 @@ pub fn scenery() -> &'static Scenery {
             circles.push((x, z, r * if r > 0.5 { PLAYGROUND_SCALE * 0.9 } else { 1.0 }));
         }
         circles.push((FERRIS_CX, FERRIS_CZ, 1.1));
-        circles.push((CAROUSEL_CX, CAROUSEL_CZ, CAROUSEL_R * 0.55));
+        circles.push((CAROUSEL_CX, CAROUSEL_CZ, CAROUSEL_R * 0.45));
         circles.push((AMUSE_TICKET.0, AMUSE_TICKET.1, 0.9));
         circles.push((VIKING.0, VIKING.1, 3.2));
         circles.push((DROP_TOWER.0, DROP_TOWER.1, 2.4));
@@ -1635,15 +1853,19 @@ pub fn scenery() -> &'static Scenery {
         });
         // 수리소 — 문이 난 앞벽은 두 토막
         shell_walls(SHOP_CX, SHOP_CZ, SHOP_W, SHOP_D, 2.4, TUNE_FACING, &mut rects);
-        // 범퍼카 장 — 네 벽(가운데는 달릴 수 있게 비운다)
+        // 범퍼카 경기장 — 네 벽. 동쪽 벽은 가운데를 비워 출입구로 만든다.
         for (dx, dz, hw, hd) in [
             (0.0, -BUMPER_HALF_D, BUMPER_HALF_W, WALL_T * 0.5),
             (0.0, BUMPER_HALF_D, BUMPER_HALF_W, WALL_T * 0.5),
             (-BUMPER_HALF_W, 0.0, WALL_T * 0.5, BUMPER_HALF_D),
-            (BUMPER_HALF_W, 0.0, WALL_T * 0.5, BUMPER_HALF_D),
+            (BUMPER_HALF_W, -BUMPER_HALF_D * 0.62, WALL_T * 0.5, BUMPER_HALF_D * 0.38),
+            (BUMPER_HALF_W, BUMPER_HALF_D * 0.62, WALL_T * 0.5, BUMPER_HALF_D * 0.38),
         ] {
             rects.push(Rect { cx: BUMPER.0 + dx, cz: BUMPER.1 + dz, angle: 0.0, half_w: hw, half_d: hd });
         }
+        // 항구 대합실 — 문이 난 남쪽 벽은 두 트막
+        // 항구 대합실 — 문이 난 앞벽(남쪽)은 두 토막
+        shell_walls(HARBOR.0, HARBOR.1, HARBOR_HALF_W, HARBOR_HALF_D, 2.2, PI, &mut rects);
         // 태양광 패널 11열 — 줄마다 하나의 긴 상자(로봇은 줄 사이 길로 다닌다)
         for k in 0..SOLAR_ROWS {
             rects.push(Rect {
@@ -1936,15 +2158,17 @@ pub fn road_lines() -> Vec<Vec<(f32, f32)>> {
         (2.0, -30.2),
         (2.0, -34.5),
     ]);
-    // 7) 놀이공원 안 — 정문에서 광장, 기구 앞
-    lines.push(vec![(2.0, -34.5), (7.2, -37.4), (13.0, -41.0), (24.0, -52.0)]);
-    lines.push(vec![(2.0, -34.5), (-1.0, -36.6)]);
-    lines.push(vec![(2.0, -40.0), (-1.0, -43.0), (coaster_stand().0, coaster_stand().1)]);
-    lines.push(vec![(13.0, -41.0), (18.0, -44.0), (24.0, -52.0)]);
-    lines.push(vec![(24.0, -52.0), (31.0, -44.5), (37.5, -37.5), carousel_stand()]);
-    lines.push(vec![(24.0, -52.0), (33.0, -55.0), ferris_stand()]);
-    lines.push(vec![(24.0, -52.0), (23.0, -60.0), viking_stand()]);
-    lines.push(vec![(24.0, -52.0), (14.0, -58.0), drop_stand()]);
+    // 7) 놀이공원 안 — 정문 → 매표소 → 광장, 기구 앞 (v4.2.0 — 4배로 넓힌 부지의 새 배치)
+    lines.push(vec![(2.0, -34.5), (7.2, -38.0), (12.0, -42.0), (8.0, -47.0)]);
+    lines.push(vec![(2.0, -34.5), bumper_stand()]);
+    lines.push(vec![(8.0, -47.0), (-1.5, -44.0), bumper_stand()]);
+    lines.push(vec![(8.0, -47.0), (-6.0, -57.0), (-20.0, -56.0), coaster_stand()]);
+    lines.push(vec![coaster_stand(), coaster_exit()]);
+    lines.push(vec![(8.0, -47.0), (22.0, -50.0), (36.0, -46.0), carousel_stand()]);
+    lines.push(vec![(8.0, -69.0), (20.0, -76.0), (34.0, -82.0), ferris_stand()]);
+    lines.push(vec![(8.0, -69.0), (12.0, -86.0), viking_stand()]);
+    lines.push(vec![(8.0, -69.0), (24.0, -88.0), (38.0, -96.0), drop_stand()]);
+    lines.push(vec![(8.0, -47.0), (12.0, -40.0), (26.0, -37.0), (46.0, -30.0)]);
     // 8) 서쪽 길목 → 타원 트랙 결승선 → 차고·수리소
     lines.push(vec![
         lane_point(WEST_GATE),
@@ -1989,6 +2213,16 @@ pub fn road_lines() -> Vec<Vec<(f32, f32)>> {
     lines.push(vec![(66.3, -15.2), (66.6, -19.0), (66.6, -24.0), (66.6, -28.0)]);
     // 14) 놀이공원 주차장 → 정문 광장 — 광장을 피해 공원 남쪽 허리를 지난다
     lines.push(vec![(61.6, -33.6), (50.0, -33.0), (34.0, -32.0), (14.0, -31.0), (3.4, -30.4)]);
+    // 15) 항구 — 태양광 단지 길에서 강 기슬 부두까지 (v4.2.0)
+    lines.push(vec![
+        (SOLAR_X1 - 4.4, -18.0),
+        (-98.0, -34.0),
+        (-103.0, -50.0),
+        (-107.0, -60.0),
+        harbor_stand(),
+    ]);
+    lines.push(vec![harbor_stand(), (HARBOR_QUAY.1 + 0.6, -69.0)]);
+    lines.push(vec![harbor_stand(), (HARBOR.0, HARBOR.1 + HARBOR_HALF_D + 0.6)]);
     lines
 }
 
@@ -2656,6 +2890,44 @@ mod tests {
         assert_eq!(grab("STAND_K"), HOUSE_STAND_K, "HOUSE_STAND_K");
     }
 
+    /// v4.2.0 — 화면(fun.js)의 놀이공원 좌표·레일이 엔진과 같아야 한다.
+    /// 어긋나면 로봇이 그려진 기구가 아닌 허공에 앉는다.
+    #[test]
+    fn the_js_amusement_park_matches_the_engine() {
+        let js = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../android/app/src/main/assets/fun.js"
+        ))
+        .expect("fun.js");
+        let grab = |key: &str| -> f32 {
+            let pat = format!("{key}: ");
+            let i = js.find(&pat).unwrap_or_else(|| panic!("fun.js 에 {key} 가 없다"));
+            let rest = &js[i + pat.len()..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                .unwrap_or(rest.len());
+            rest[..end].parse().unwrap_or_else(|_| panic!("fun.js {key} 숫자"))
+        };
+        assert_eq!(grab("cx"), AMUSE_CX, "PARK.cx");
+        assert_eq!(grab("cz"), AMUSE_CZ, "PARK.cz");
+        assert_eq!(grab("a"), AMUSE_A, "PARK.a");
+        assert_eq!(grab("b"), AMUSE_B, "PARK.b");
+        // 레일 제어점 — 엔진의 COASTER_CTRL 과 같은 점들.
+        let a = js.find("var COASTER_CTRL = [").expect("COASTER_CTRL");
+        let b = js[a..].find("];").expect("끝") + a;
+        let nums: Vec<f32> = js[a..b]
+            .split(|c: char| c == '[' || c == ']' || c == ',' || c == ' ' || c == '\n')
+            .filter(|t| !t.is_empty() && t.parse::<f32>().is_ok())
+            .map(|t| t.parse().unwrap())
+            .collect();
+        assert_eq!(nums.len(), COASTER_CTRL.len() * 3, "레일 점 개수");
+        for (k, &(x, z, h)) in COASTER_CTRL.iter().enumerate() {
+            assert!((nums[k * 3] - x).abs() < 1e-3, "레일 {k} x");
+            assert!((nums[k * 3 + 1] - z).abs() < 1e-3, "레일 {k} z");
+            assert!((nums[k * 3 + 2] - h).abs() < 1e-3, "레일 {k} 높이");
+        }
+    }
+
     #[test]
     fn the_circuit_wraps_without_jumping_off_ground() {
         // v3.2 — 마지막 표본→첫 점 구간에서 f 가 폭발해 차가 200m 밖으로 튀었다.
@@ -2771,7 +3043,8 @@ mod tests {
             referee_post(), merchant_post(), shop_backyard(), playground_center(),
             start_point(0), start_point(1), car_start_point(0), car_start_point(1),
             car_referee_post(), garage_stand(), shop_stand(), amuse_stand(),
-            ferris_stand(), carousel_stand(), coaster_stand(),
+            ferris_stand(), carousel_stand(), coaster_stand(), coaster_exit(),
+            viking_stand(), drop_stand(), bumper_stand(), harbor_stand(),
         ];
         for k in 0..8 {
             pts.push(stand_point(k));
@@ -2818,20 +3091,145 @@ mod tests {
 
     #[test]
     fn the_amusement_park_holds_rides_in_the_north() {
-        // 3배로 키운 놀이공원은 **북쪽** — 남쪽 가장자리도 마을 타원보다 북쪽이다.
+        // 4배로 키운 놀이공원은 **북쪽** — 남쪽 가장자리도 마을 타원보다 북쪽이다.
         assert!(AMUSE_CZ + AMUSE_B < VILLAGE_CZ - HOUSE_RZ - 4.0, "놀이공원이 마을과 겹친다");
-        assert!(AMUSE_A > 38.0 && AMUSE_B > 20.0, "3배 크기가 아니다");
+        // v4.2.0 — 면적 정확히 4배(가로 2배 · 세로 2배).
+        assert!((AMUSE_A - 80.0).abs() < 1e-3 && (AMUSE_B - 45.0).abs() < 1e-3, "4배 크기가 아니다");
         assert!(amuse_inside(FERRIS_CX, FERRIS_CZ));
         assert!(amuse_inside(CAROUSEL_CX, CAROUSEL_CZ));
         assert!(amuse_inside(COASTER_STATION.0, COASTER_STATION.1));
+        assert!(amuse_inside(BUMPER.0, BUMPER.1));
+        assert!(amuse_inside(VIKING.0, VIKING.1));
+        assert!(amuse_inside(DROP_TOWER.0, DROP_TOWER.1));
+        assert!(amuse_inside(ROSE_GARDEN.0, ROSE_GARDEN.1));
+        assert!(amuse_inside(SPLASH_PAD.0, SPLASH_PAD.1));
+        assert!(amuse_inside(AMUSE_GATE_X, AMUSE_GATE_Z));
         let hi = COASTER_CTRL.iter().map(|p| p.2).fold(0.0f32, f32::max);
         let lo = COASTER_CTRL.iter().map(|p| p.2).fold(f32::MAX, f32::min);
         assert!(hi - lo > 5.0, "롤러코스터에 오르내림이 없다");
+        assert!(hi > 15.0, "2배로 늘린 트랙에 높은 구간이 없다");
         for &(x, z, _) in COASTER_CTRL.iter() {
             assert!(on_ground([x, 0.0, z]), "레일이 대지 밖: ({x},{z})");
             assert!(amuse_inside(x, z) || (x - AMUSE_CX).abs() < AMUSE_R + 2.0);
         }
         assert_eq!(FERRIS_CABINS, 12);
+    }
+
+    /// v4.2.0 — 놀이기구는 서로 겹치지 않는다(광장·관람차·회전목마·범프카·바이킹·드롭).
+    #[test]
+    fn the_rides_do_not_overlap_each_other() {
+        let circles = [
+            ("plaza", AMUSE_PLAZA, AMUSE_PLAZA_R),
+            ("ferris", (FERRIS_CX, FERRIS_CZ), FERRIS_R + 3.0),
+            ("carousel", (CAROUSEL_CX, CAROUSEL_CZ), CAROUSEL_R + 2.6),
+            ("viking", VIKING, 11.0),
+            ("drop", DROP_TOWER, 4.6),
+            ("rose", ROSE_GARDEN, ROSE_R + 1.2),
+            ("splash", SPLASH_PAD, SPLASH_R + 0.6),
+        ];
+        for i in 0..circles.len() {
+            for j in i + 1..circles.len() {
+                let (na, a, ra) = circles[i];
+                let (nb, b, rb) = circles[j];
+                let d = dist(a, b);
+                assert!(d > ra + rb, "{na}·{nb} 가 겹칩니다: {d}");
+            }
+        }
+        // 범프카 경기장(사각형)도 그 어느 원과도 떨어져 있다.
+        for (name, c, r) in circles.iter() {
+            let nearest = (
+                (c.0 - BUMPER.0).abs() - BUMPER_HALF_W,
+                (c.1 - BUMPER.1).abs() - BUMPER_HALF_D,
+            );
+            let gap = nearest.0.max(nearest.1).max(0.0);
+            assert!(gap > *r, "범프카 장과 {name} 가 겹칩니다: {gap} < {r}");
+        }
+    }
+
+    /// v4.2.0 — 범프카 경기장은 넓고 비어 있으며(22~24 × 16~18), 네 벽은 동쪽만 트여 있다.
+    #[test]
+    fn the_bumper_arena_is_wide_and_clear() {
+        assert!((BUMPER_HALF_W * 2.0 - 23.0).abs() < 2.0, "경기장 가로");
+        assert!((BUMPER_HALF_D * 2.0 - 17.0).abs() < 2.0, "경기장 세로");
+        // 경기장 안쪽은 건물·나무 같은 장애물이 없다(차가 가로지른다).
+        for r in scenery().rects.iter() {
+            let inside = (r.cx - BUMPER.0).abs() < BUMPER_HALF_W
+                && (r.cz - BUMPER.1).abs() < BUMPER_HALF_D;
+            // 자기 네 벽은 당연히 안쪽 — 그것만 허용한다.
+            assert!(
+                !inside || (r.half_w <= WALL_T || r.half_d <= WALL_T),
+                "경기장 안에 장애물: ({},{}) {}x{}",
+                r.cx, r.cz, r.half_w, r.half_d
+            );
+        }
+        for c in scenery().circles.iter() {
+            let inside = (c.0 - BUMPER.0).abs() < BUMPER_HALF_W && (c.1 - BUMPER.1).abs() < BUMPER_HALF_D;
+            assert!(!inside, "경기장 안에 장애물 원: {c:?}");
+        }
+        // 8대가 모두 경기장 안에서만 달린다(벽 밖으로 나가지 않는다).
+        for k in 0..BUMPER_CARS {
+            for step in 0..120 {
+                let (p, _) = bumper_car_pose(step as f32 * 0.7, k);
+                assert!(
+                    (p[0] - BUMPER.0).abs() < BUMPER_HALF_W && (p[2] - BUMPER.1).abs() < BUMPER_HALF_D,
+                    "범프카 {k} 가 경기장 밖: {p:?}"
+                );
+            }
+        }
+    }
+
+    /// v4.2.0 — 롤러코스터 트랙이 예전(124m)의 **약 2배**로 늘었다.
+    #[test]
+    fn the_coaster_track_is_twice_as_long() {
+        let mut len = 0.0f32;
+        let n = 2000;
+        let mut prev = coaster_point(0.0);
+        for k in 1..=n {
+            let p = coaster_point(k as f32 / n as f32);
+            len += ((p[0] - prev[0]).powi(2) + (p[2] - prev[2]).powi(2)).sqrt();
+            prev = p;
+        }
+        assert!(len > 220.0 && len < 280.0, "트랙 길이 {len} — 2배(약 248m)가 아니다");
+    }
+
+    /// v4.2.0 — 롤러코스터에 **내려오는 길**이 생겼고 공원 보행로와 걸어서 이어진다.
+    #[test]
+    fn the_coaster_has_a_way_down_to_the_park_path() {
+        let (ex, ez) = coaster_exit();
+        assert!(amuse_inside(ex, ez), "하차 통로가 공원 밖: ({ex},{ez})");
+        assert!(on_ground([ex, 0.0, ez]));
+        assert!(scenery().rects.iter().all(|r| !inside_rect(ex, ez, r)), "하차 통로가 건물 안");
+        let path = route(coaster_exit(), (AMUSE_CX * 0.0 + 8.0, -47.0));
+        assert!(!path.is_empty(), "하차 통로에서 광장까지 길이 없다");
+        let path2 = route(coaster_stand(), coaster_exit());
+        assert!(!path2.is_empty(), "승강장·하차장이 이어지지 않는다");
+    }
+
+    /// v4.2.0 — 항구는 강 기슬, 유람선은 강물 안에서만 다니며 정박 구간에 멈춘다.
+    #[test]
+    fn the_harbor_sits_on_the_river_and_the_cruise_stays_in_the_water() {
+        assert!(on_ground([HARBOR_STAND.0, 0.0, HARBOR_STAND.1]), "항구 대기 자리가 땅 밖");
+        assert!(river_distance(HARBOR_STAND.0, HARBOR_STAND.1) > RIVER_HALF_W - 4.0, "항구가 물에 잠겼다");
+        assert!(river_distance(HARBOR_STAND.0, HARBOR_STAND.1) < RIVER_HALF_W + 14.0, "항구가 강에서 너무 멀다");
+        assert!(scenery().rects.iter().all(|r| !inside_rect(HARBOR_STAND.0, HARBOR_STAND.1, r)));
+        // 배는 정박지·항로 모두 강물 안(폭 안)에 있다.
+        let mut far = 0.0f32;
+        let mut docked = 0;
+        for step in 0..600 {
+            let t = step as f32 * CRUISE_CYCLE / 600.0;
+            let (p, _) = cruise_pose(t);
+            let d = river_distance(p[0], p[2]);
+            far = far.max(d);
+            if ((p[0] - SHIP_DOCK.0).powi(2) + (p[2] - SHIP_DOCK.1).powi(2)).sqrt() < 0.5 {
+                docked += 1;
+            }
+        }
+        assert!(far < RIVER_HALF_W - SHIP_HALF_W, "유람선이 물가로 나갔다: {far}");
+        assert!(docked > 10, "정박 구간이 없다: {docked}");
+        // 갑판 좌석은 배 위 높이에 있다.
+        let (seat, _) = cruise_seat(0.0, 0);
+        assert!(seat[1] > 1.0, "갑판 높이");
+        assert!((seat[0] - SHIP_DOCK.0).abs() < SHIP_LEN, "좌석이 배에서 멀다");
     }
 
     #[test]

@@ -171,6 +171,7 @@
     MV.buildTown();
     MV.buildWorks();
     MV.buildAmusement();
+    if (MV.buildHarbor) MV.buildHarbor();
     MV.buildSolar();
   } catch (e) {
     fail('마을을 짓지 못했어요: ' + e.message);
@@ -194,7 +195,7 @@
   window.addEventListener('resize', resize);
 
   var RIDES = MV.rides || {};
-  var GROUND = MV.GROUND || { X0: -118, X1: 92, Z: 84, R: 16 };
+  var GROUND = MV.GROUND || { X0: -118, X1: 92, Z: 128, R: 16 };
 
   // ------------------------------------------------------------ 건물 목록(27곳)
   var SHOP_NAMES = ['씽씽 장비', '뚝딱 건축', '포근 가구', '냠냠 마트', '달콤 카페', '번쩍 충전소'];
@@ -669,7 +670,7 @@
   }
 
   // ------------------------------------------------------------ 놀이기구 애니메이션
-  // 롤러코스터 운행표 (v4.1.6) — 1바퀴 주행 + 승강장 정차.
+  // 롤러코스터 운행표 (v4.2.0) — 1바퀴 주행 + 승강장 정차.
   //  예전에는 `t = c * 0.055` 로 쉬지 않고 돌아서, 타고 내릴 틈이 없었다(사용자 지적).
   //  한 주기 = 정차 5.5초 + 주행 18.2초. 주행 구간은 **양 끝에서 속도가 0 인** 곡선
   //  (사이클로이드: s - sin(2πs)/2π)으로 이어 출발·도착이 부드럽다.
@@ -682,6 +683,127 @@
     var s = (u - COASTER_DWELL) / COASTER_LAP;
     return s - Math.sin(s * Math.PI * 2) / (Math.PI * 2);
   }
+  // ------------------------------------------------------------ 범퍼카 주행 물리 (v4.2.0)
+  //  경기장(넓은 사각형) 안에서 차 8대가 서로 부딪히고 벽에 튕긴다. 실제 범퍼카처럼
+  //   - 벽: 법선 반사 + 속도 0.88 (고무 범퍼가 흡수)
+  //   - 차끼리: 질량 같은 탄성 충돌 + 밀어내기(겹침 해소) + 스파크
+  //  로봇이 타면(p.ride === 'bumper') 그 차에 태워 보낸다 — `seatFor` 가 차 행렬을 쓴다.
+  var bumperState = null;
+  function bumperInit() {
+    var B = RIDES.bumper;
+    var st = [];
+    var homes = B.home || [];
+    for (var i = 0; i < B.cars.length; i++) {
+      var h = homes[i % homes.length] || [0, 0, 0];
+      var a = h[2] || 0;
+      var speed = 2.4 + (i % 4) * 0.35;
+      st.push({
+        x: h[0], z: h[1], a: a,
+        vx: Math.sin(a) * speed, vz: Math.cos(a) * speed,
+        wheel: 0
+      });
+      B.cars[i].position.set(h[0], 0, h[1]);
+      B.cars[i].rotation.y = a;
+    }
+    bumperState = { cars: st, sparks: [], pool: [], acc: 0 };
+    B.state = bumperState;
+  }
+  function bumperSpark(st, x, z, y) {
+    var sp = null;
+    for (var i = 0; i < st.pool.length; i++) {
+      if (!st.pool[i].visible) { sp = st.pool[i]; break; }
+    }
+    if (!sp) {
+      if (st.pool.length >= 14) return;
+      sp = new T.Mesh(new T.SphereGeometry(0.16, 6, 5),
+        new T.MeshBasicMaterial({ color: 0xfff0b8, transparent: true, opacity: 0.95 }));
+      st.pool.push(sp);
+      MV.root.add(sp);
+    }
+    sp.visible = true;
+    sp.position.set(x, y, z);
+    sp.scale.setScalar(0.6 + Math.random() * 0.7);
+    sp.userData.life = 0.28;
+    sp.material.opacity = 0.95;
+  }
+  function bumperTick(dt, clock) {
+    var B = RIDES.bumper;
+    if (!bumperState) bumperInit();
+    var st = bumperState;
+    var step = Math.min(dt, 0.05);
+    var hw = B.arena.hw - 1.15, hd = B.arena.hd - 1.15;   // 차 반지름만큼 안쪽
+    var n = st.cars.length;
+    var i, j;
+    for (i = 0; i < n; i++) {
+      var c = st.cars[i];
+      // 조향 — 벽에 붙으면 살짝 돌려 나가게(실제 범퍼카처럼 계속 달린다)
+      var steer = Math.sin(clock * 0.9 + i * 2.1) * 0.9;
+      var sp = Math.hypot(c.vx, c.vz);
+      if (sp > 0.2) {
+        var ang = Math.atan2(c.vx, c.vz) + steer * step;
+        c.vx = Math.sin(ang) * sp;
+        c.vz = Math.cos(ang) * sp;
+      }
+      c.x += c.vx * step;
+      c.z += c.vz * step;
+      c.wheel += sp * step * 3.0;
+      // 벽 반사
+      if (c.x > hw) { c.x = hw - (c.x - hw); c.vx = -Math.abs(c.vx) * 0.88; bumperSpark(st, B.arena.cx + hw, B.arena.cz + c.z, 0.55); }
+      if (c.x < -hw) { c.x = -hw + (-hw - c.x); c.vx = Math.abs(c.vx) * 0.88; bumperSpark(st, B.arena.cx - hw, B.arena.cz + c.z, 0.55); }
+      if (c.z > hd) { c.z = hd - (c.z - hd); c.vz = -Math.abs(c.vz) * 0.88; bumperSpark(st, B.arena.cx + c.x, B.arena.cz + hd, 0.55); }
+      if (c.z < -hd) { c.z = -hd + (-hd - c.z); c.vz = Math.abs(c.vz) * 0.88; bumperSpark(st, B.arena.cx + c.x, B.arena.cz - hd, 0.55); }
+      // 최소 속도 — 서 있지 않게
+      var v = Math.hypot(c.vx, c.vz);
+      if (v < 1.6) {
+        var na = Math.atan2(c.vx, c.vz) + (i % 2 ? 0.12 : -0.12);
+        c.vx = Math.sin(na) * 1.7;
+        c.vz = Math.cos(na) * 1.7;
+      } else if (v > 5.2) {
+        c.vx *= 5.2 / v; c.vz *= 5.2 / v;
+      }
+    }
+    // 차끼리 탄성 충돌 (가벼운 반발력 + 방향 전환 + 스파크)
+    var R = 2.05;                       // 두 차 반지름 합(범퍼 링 포함)
+    for (i = 0; i < n; i++) {
+      for (j = i + 1; j < n; j++) {
+        var a = st.cars[i], b = st.cars[j];
+        var dx = b.x - a.x, dz = b.z - a.z;
+        var d = Math.hypot(dx, dz);
+        if (d > R || d < 1e-4) continue;
+        var nx = dx / d, nz = dz / d;
+        var overlap = (R - d) * 0.5;
+        a.x -= nx * overlap; a.z -= nz * overlap;
+        b.x += nx * overlap; b.z += nz * overlap;
+        var va = a.vx * nx + a.vz * nz;
+        var vb = b.vx * nx + b.vz * nz;
+        if (va - vb > 0) {
+          var imp = (va - vb) * 0.94;    // 거의 완전 탄성
+          a.vx -= nx * imp; a.vz -= nz * imp;
+          b.vx += nx * imp; b.vz += nz * imp;
+          if (imp > 0.7) bumperSpark(st, B.arena.cx + (a.x + b.x) / 2, B.arena.cz + (a.z + b.z) / 2, 0.6);
+        }
+      }
+    }
+    // 차체 자리·방향 반영
+    for (i = 0; i < n; i++) {
+      var car = B.cars[i], cs = st.cars[i];
+      car.position.set(cs.x, 0, cs.z);
+      car.rotation.y = Math.atan2(cs.vx, cs.vz);
+      car.userData.wheel = cs.wheel;
+      car.updateMatrixWorld(true);      // 로봇 좌석이 이 행렬을 쓴다
+    }
+    // 스파크 수명
+    for (i = 0; i < st.pool.length; i++) {
+      var s2 = st.pool[i];
+      if (!s2.visible) continue;
+      s2.userData.life -= dt;
+      var lf = s2.userData.life;
+      if (lf <= 0) { s2.visible = false; continue; }
+      s2.scale.multiplyScalar(1 + dt * 3.2);
+      s2.material.opacity = Math.max(0, lf * 3.2);
+    }
+  }
+
   var COASTER_T = 0;
   function animateRides(dt) {
     var c = app.clock;
@@ -693,7 +815,7 @@
     }
     if (RIDES.carousel) { RIDES.carousel.spin.rotation.y = c * 0.5; RIDES.carousel.spin.updateMatrixWorld(true); }
     if (RIDES.viking) {
-      // v4.1.6 — 실제 바이킹의 **진자 운동**. 0(수직) 기준 좌우 대칭으로 흔들리고,
+      // v4.2.0 — 실제 바이킹의 **진자 운동**. 0(수직) 기준 좌우 대칭으로 흔들리고,
       //  아래(0)에서 가장 빠르며 양쪽 최고점(±57°)에서 잠깐 멈추듯 느려진다.
       //  주기 7.5초 = 진자 길이 12m·중력(2π√(L/g)) — 실제 대형 바이킹과 같은 결.
       //  (예전 `0.36 + sin(c*0.62)*0.5` 는 중심이 0.36 만큼 치우쳐 한쪽으로만 크게 흔들렸다.)
@@ -712,14 +834,16 @@
       else y = 3.0 + Math.sin((t - 13.5) * 0.6) * 0.15;
       RIDES.drop.car.position.y = y;
     }
-    if (RIDES.bumper) {
-      RIDES.bumper.cars.forEach(function (car, i) {
-        var h = RIDES.bumper.home[i];
-        var a = c * 0.32 + i * 1.7;
-        car.position.x = h[0] + Math.cos(a) * 1.6;
-        car.position.z = h[1] + Math.sin(a * 0.9) * 1.2;
-        car.rotation.y = a + 1.2;
-      });
+    if (RIDES.bumper) bumperTick(dt, c);
+    if (RIDES.cruise && MV.cruisePose) {
+      // 유람선 — 강물 수로를 따라 정박·왕복(layout.rs cruise_pose 와 같은 식).
+      var cp = MV.cruisePose(c);
+      RIDES.cruise.g.position.set(cp.x, 0, cp.z);
+      RIDES.cruise.g.rotation.y = cp.yaw;
+      // 물 위에서 살짝 흔들린다(정박 중에도).
+      RIDES.cruise.g.position.y = Math.sin(c * 1.1) * 0.045;
+      RIDES.cruise.g.rotation.z = Math.sin(c * 0.8 + 0.5) * 0.012;
+      RIDES.cruise.g.updateMatrixWorld(true);
     }
     if (RIDES.coaster && RIDES.coaster.cars.length) {
       // v4.1.2 — 열차가 레일의 **3D 접선**(오르막·내리막)만큼 같이 기운다.
@@ -740,7 +864,7 @@
         car.updateMatrixWorld(true); // 좌석(로봇)이 이 행렬로 자리를 잡는다
       });
     }
-    // 서킷 위 고정 더미 차 2대는 v4.1.6 에서 없앴다 — 트랙 위에 세워 둔 차가 주행을 막았고,
+    // 서킷 위 고정 더미 차 2대는 v4.2.0 에서 없앴다 — 트랙 위에 세워 둔 차가 주행을 막았고,
     //  사용자가 사진으로 지적했다. 차고 앞·마을 주차장 차량(MV.makeCar)은 그대로 둔다.
   }
 
@@ -839,7 +963,7 @@
     return [dx / d, dz / d];
   }
   (function buildCars() {
-    // v4.1.6 — 서킷 위를 도는 더미 차 2대는 없앴다(사용자 지적: 트랙 위 방해물).
+    // v4.2.0 — 서킷 위를 도는 더미 차 2대는 없앴다(사용자 지적: 트랙 위 방해물).
     //  app.parked 는 옛 검사 도구가 참조하므로 빈 배열로 남겨 둔다.
   })();
 
@@ -1124,6 +1248,7 @@
     if (R.viking) held(R.viking.ship);
     if (R.drop) held(R.drop.car);
     if (R.bumper && R.bumper.cars) R.bumper.cars.forEach(held);
+    if (R.cruise && R.cruise.g) held(R.cruise.g);
     if (R.coaster && R.coaster.cars) R.coaster.cars.forEach(held);
     try {
       var t0 = performance.now();
@@ -1502,6 +1627,21 @@
       RIDES.carousel.spin.localToWorld(v2);
       return { pos: v2, yaw: -a2 + Math.PI / 2 };
     }
+    if (p.ride === 'bumper' && RIDES.bumper && RIDES.bumper.cars.length) {
+      // 차는 pet3d.js 의 물리가 굴린다 — 좌석은 그 차의 행렬에서 잡는다.
+      var kb = (p.id || 0) % RIDES.bumper.cars.length;
+      var bcar = RIDES.bumper.cars[kb];
+      var vb = new T.Vector3(0, 0.72, -0.12);
+      bcar.localToWorld(vb);
+      return { pos: vb, yaw: bcar.rotation.y };
+    }
+    if (p.ride === 'cruise' && RIDES.cruise) {
+      var kc = (p.id || 0) % 4;
+      var off = [[-1.35, -0.6], [1.35, -0.6], [-1.35, -4.0], [1.35, -4.0]][kc];
+      var vc = new T.Vector3(off[0], 1.55, off[1]);
+      RIDES.cruise.g.localToWorld(vc);
+      return { pos: vc, yaw: RIDES.cruise.g.rotation.y };
+    }
     if (p.ride === 'coaster' && RIDES.coaster) {
       // 좌석은 열차 **자체의 행렬**로 잡는다 — 경사진 차체 위의 좌석(0, 0.62, 0)이
       // 그대로 로봇 발이 되므로, 오르막·내리막에서 로봇이 차 밖으로 뜨지 않는다(v4.1.2).
@@ -1654,7 +1794,7 @@
           r.kart.position.set(g.position.x, g.position.y, g.position.z);
           // 카트 정면은 +X, 로봇 정면은 +Z — 로봇이 트랙 진행 방향을 보게 90° 돌린다(v4.1.0 수정).
           r.kart.rotation.y = r.face - Math.PI / 2;
-          // v4.1.6 — 핸들·앞바퀴 조향. 60fps 로 보간되는 r.face 의 **각속도**에서 조향각을 만든다
+          // v4.2.0 — 핸들·앞바퀴 조향. 60fps 로 보간되는 r.face 의 **각속도**에서 조향각을 만든다
           //  (스냅숏 0.5초가 아니라 화면 프레임 기준). 순간이동(0.5 rad 넘는 한 프레임)은 0 으로 본다.
           var dF = wrapPi(r.face - (r.kartFace === undefined ? r.face : r.kartFace));
           r.kartFace = r.face;
