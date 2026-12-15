@@ -266,7 +266,9 @@
     ready: false,
     listening: false,
     glanceUntil: 0,
-    parked: []
+    parked: [],
+    /** 헤드리스 검사용 — true 면 화면 루프가 계산·그리기를 건너뛴다(앱에서는 늘 false). */
+    paused: false
   };
 
   /// 이 거리(m) 밖의 로봇은 대체 메시 하나로 그린다(v4.1.0).
@@ -290,7 +292,14 @@
       var eyeOff = 0.94;
       if (p && p.ride) eyeOff = 1.55;
       camera.position.set(r.group.position.x, r.group.position.y + eyeOff, r.group.position.z);
-      var yaw = (p ? p.yaw : 0) + app.eyeLookYaw;
+      // v4.1.5 — 엔진 스냅숏(0.5초)의 p.yaw 를 그대로 읽으면 1인칭 시선이 2fps 로 계단처럼 끊겼다.
+      //  화면 쪽에서 60fps 로 보간되는 **로봇 몸통 방향**(r.face = robot.js 가 group.rotation.y 로 쓰는 값)을
+      //  그대로 쓴다. r.face 는 걸음 방향(가감속)·경주차 곡선·놀이기구 좌석·대화 상대를 모두 따라가므로
+      //  걷기·주행·탑승에서 시선이 몸과 같은 방향을 본다.
+      //  규약 확인: 로봇 몸통 정면 = (sin(π-face), -cos(π-face)) = 카메라 시선 규약 (sin yaw, -cos yaw)
+      //  → yaw = π - r.face. (robot.js·pet3d.js 가 함께 쓰는 `face = π - yaw` 규약의 역변환)
+      var baseYaw = (typeof r.face === 'number') ? (Math.PI - r.face) : (p ? p.yaw : 0);
+      var yaw = baseYaw + app.eyeLookYaw;
       var pitch = app.eyePitch;
       var look = new T.Vector3(
         camera.position.x + Math.sin(yaw) * Math.cos(pitch) * 6,
@@ -1819,26 +1828,31 @@
 
   // ------------------------------------------------------------ 루프
   var last = performance.now();
+  /** 한 프레임의 계산 — 그리기는 빼 두었다(헤드리스 검사가 같은 계산만 60fps 로 돌려 본다). */
+  function stepFrame(dt, now) {
+    app.vnow = now;
+    app.clock += dt;
+    animateRides(dt);
+    animatePets(dt, now);
+    animateCeremony(dt);
+    animateTalks();
+    spawnEmotionEffects(dt);
+    updateEffects(dt);
+    // 호수 물결 — 텍스처를 아주 천천히 흘려 수면이 반짝이게 한다(그리기 호출은 그대로).
+    if (MV.lakeTex) {
+      MV.lakeTex.offset.x = (app.clock * 0.006) % 1;
+      MV.lakeTex.offset.y = (app.clock * 0.0035) % 1;
+    }
+    updateCamera(dt);
+    updateSunShadow();
+    if (now - app.lastOverlay > 90) { app.lastOverlay = now; postOverlay(); }
+  }
   function frame(now) {
     var dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
     last = now;
-    app.vnow = now;
-    app.clock += dt;
+    if (app.paused) { requestAnimationFrame(frame); return; }
     try {
-      animateRides(dt);
-      animatePets(dt, now);
-      animateCeremony(dt);
-      animateTalks();
-      spawnEmotionEffects(dt);
-      updateEffects(dt);
-      // 호수 물결 — 텍스처를 아주 천천히 흘려 수면이 반짝이게 한다(그리기 호출은 그대로).
-      if (MV.lakeTex) {
-        MV.lakeTex.offset.x = (app.clock * 0.006) % 1;
-        MV.lakeTex.offset.y = (app.clock * 0.0035) % 1;
-      }
-      updateCamera(dt);
-      updateSunShadow();
-      if (now - app.lastOverlay > 90) { app.lastOverlay = now; postOverlay(); }
+      stepFrame(dt, now);
       renderer.render(scene, camera);
     } catch (e) {
       if (!app.errOnce) { app.errOnce = true; fail('그리기 오류: ' + e.message); }
@@ -1955,6 +1969,32 @@
 
   window.__debug = {
     buildings: BUILDINGS,
+    /** 헤드리스 검사용 — 화면 루프를 멈추고 시간을 직접 밀어 계산만 돌린다(앱 동작에는 안 쓴다). */
+    pause: function (on) { app.paused = !!on; return app.paused; },
+    /** 렌더 없이 n 프레임을 돌며 카메라 시선(yaw)과 로봇 몸 방향(face)을 잰다.
+     *  n=0 이면 시각만 맞춰 둔다(다음 push 의 표본 시각). */
+    frames: function (n, nowMs, dtMs) {
+      var out = [];
+      var V3 = camera.position.constructor;
+      var dt = (dtMs || 1000 / 60) / 1000;
+      app.vnow = nowMs;
+      for (var k = 0; k < (n | 0); k++) {
+        var t = nowMs + k * dt * 1000;
+        stepFrame(dt, t);
+        var d = new V3();
+        camera.getWorldDirection(d);
+        var r0 = app.robots[app.eye >= 0 ? app.eye : app.selected];
+        out.push({
+          t: +t.toFixed(2),
+          x: +camera.position.x.toFixed(4),
+          y: +camera.position.y.toFixed(4),
+          z: +camera.position.z.toFixed(4),
+          yaw: +Math.atan2(d.x, -d.z).toFixed(6),
+          face: r0 ? +r0.face.toFixed(6) : null
+        });
+      }
+      return out;
+    },
     /** 가슴 LED 프레임 표가 화면에 도착했는가(검사용). */
     chestTable: function () {
       var t = window.__CHEST__;

@@ -12,9 +12,9 @@ android {
         minSdk = 26
         targetSdk = 36
         // CI 가 -PbuildNumber=<실행 번호> 를 넘기면 빌드마다 버전 코드가 올라가 덮어 설치된다.
-        // 버전 — v4.1.4 (레이싱 6~10 m/s·12~18바퀴 · 트랙 안·겹침 없음 · 차량 튜닝 · 한 손가락 지도 이동)
-        versionCode = 414
-        versionName = "4.1.4"
+        // 버전 — v4.1.5 (1인칭 60fps 시선 보간 · 실행 시 전체화면 꺼짐·⛶ 로만 전환)
+        versionCode = 415
+        versionName = "4.1.5"
         // 순수 러스트 두뇌는 arm64-v8a JNI .so 로 들어간다.
         ndk {
             abiFilters += listOf("arm64-v8a")

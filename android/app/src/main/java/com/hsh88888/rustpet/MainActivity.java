@@ -52,7 +52,10 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private SpeechRecognizer recognizer;
     private boolean listening = false;
     private long lastPartialAt = 0L;
-    private boolean immersive = true;
+    // v4.1.5 — 앱을 열면 언제나 기본 화면(시스템 바 보임)으로 시작한다.
+    //   예전엔 기본값이 true 라 켜자마자 시스템 바가 사라졌고, ⛶ 를 눌러 꺼도 onObserver 가
+    //   늘 applyImmersive(true) 를 불러 되돌아왔다(버튼이 먹히지 않았다). 전체 화면은 오직 ⛶ 로만.
+    private boolean immersive = false;
     /** 장면 읽기 실패를 이미 알렸는가 — 0.5초마다 같은 안내가 쌓이지 않게. */
     private boolean worldParseWarned = false;
 
@@ -82,7 +85,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(buildUi());
-        applyImmersive(true);
+        // v4.1.5 — 시작은 기본 화면(시스템 바 보임). 전체 화면은 ⛶ 버튼으로만 켠다.
+        applyImmersive(false);
         applyInsets();
 
         if (!NativePet.load()) {
@@ -346,7 +350,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
 
     @Override
     public void onObserver(boolean on) {
-        applyImmersive(true);
+        // ⛶(전체 화면) 버튼의 상태를 그대로 따른다 — 켜면 숨기고, 끄면 시스템 바를 돌려놓는다.
+        applyImmersive(on);
     }
 
     @Override

@@ -4,6 +4,33 @@
 > 3D 마을을 **Three.js(WebView)** 로 되돌리고, 뇌를 **Rust-llm-brain v0.3.0** 으로 갈아 끼운 저장소입니다.
 > 두 앱은 나란히 설치됩니다(`com.hsh88888.rustpet.gemini` / `com.hsh88888.rustpet.claude`).
 
+## ✨ v4.1.5 — 1인칭 60fps 시선 · 실행하면 기본 화면(전체 화면은 ⛶ 로만)
+
+**받기:** [Releases](https://github.com/HSH88888/Rust-llm-pet-gemini/releases) 의 APK (패키지 `com.hsh88888.rustpet.gemini`, versionName `4.1.5` / versionCode `415`).
+
+사용자가 **“1인칭으로 하면 화면이 2프레임마다 끊기는데 60프레임으로”** · **“처음 실행할 때 전체 화면이 안 되어야 하고, ⛶ 누르면 전체 화면”** 이라고 했다. 둘 다 고쳤다.
+
+- **👁 1인칭 시선이 60fps 로 이어진다** — `updateCamera` 가 0.5초마다 오는 엔진 스냅숏의 `p.yaw` 를 그대로 읽어서,
+  시선이 **0.5초에 한 번(2fps)** 튀고 그 사이 29프레임은 얼어 있었다. 이제 화면 쪽에서 60fps 로 보간되는
+  **로봇 몸통 방향**(`r.face` — `robot.js` 가 `group.rotation.y` 로 쓰는 값)을 쓴다. 규약은 `yaw = π - face`
+  (로봇 정면 `(sin(π-face), -cos(π-face))` = 카메라 시선 `(sin yaw, -cos yaw)`). 걸음 방향(가감속)·경주차 곡선·
+  놀이기구 좌석·대화 상대를 모두 따라가므로 **걷기·주행·탑승에서 시선이 몸과 같은 방향**을 본다.
+- **⛶ 전체 화면은 버튼으로만** — `MainActivity` 의 `immersive` 기본값이 `true` 이고 `onCreate` 가 `applyImmersive(true)`,
+  `onObserver` 는 인자를 무시하고 늘 `applyImmersive(true)` 를 불러서 **켜자마자 시스템 바가 사라지고 ⛶ 로 풀리지도 않았다**.
+  시작은 `immersive = false` · `applyImmersive(false)`, `onObserver(on)` 는 `applyImmersive(on)` — 앱을 다시 열면 언제나 기본 화면.
+  (HUD 쪽 `setFullscreen` 은 원래대로 두 바를 숨기고 `⛶` 를 띄운다.)
+- **🧪 검증** — `cargo test --release` **258 + 7 통과**, 자바 단위 테스트 **54 통과**. 1인칭 시선은 렌더 없이 같은 계산
+  (`stepFrame`)을 16.67ms 간격으로 30프레임/스냅숏 돌려 실측했다(같은 입력 · 같은 하네스로 v4.1.4 와 비교):
+
+  | 장면 | v4.1.4 시선 | v4.1.5 시선 |
+  |---|---|---|
+  | 걷기 (2.8 m/s 원호) | 97% 프레임 정지 · 0.5초당 1회 · 최대 **10.03°**/프레임 | 2% 정지 · 0.5초당 **29회** · 최대 **0.78°** |
+  | 제자리 회전 (1.2 rad/s) | 97% 정지 · 최대 **25.78°** | 0% · 0.5초당 **30회** · 최대 **0.86°** |
+  | 경주차 (10 m/s · 서킷) | 98% 정지 · 최대 **14.06°** · 진행방향 오차 최대 12.4° | 최대 **0.54°** · 진행방향 오차 중앙값 0.03° · 최대 4.4° |
+  | 롤러코스터 | 97% 정지 · 최대 **17.40°** · 오차 최대 17.7° | 0% · 최대 **0.59°** · 오차 최대 4.8° |
+
+  네 장면 모두 `camera` 시선과 몸통 방향의 차이는 **0.000°** — 시선이 곧 몸이 보는 쪽이다.
+
 ## ✨ v4.1.4 — 레이싱 6~10 m/s · 12~18바퀴 · 트랙 안·겹침 없음 · 차량 튜닝 · 한 손가락 지도 이동
 
 **받기:** [Releases](https://github.com/HSH88888/Rust-llm-pet-gemini/releases) 의 APK (패키지 `com.hsh88888.rustpet.gemini`, versionName `4.1.4` / versionCode `414`).
