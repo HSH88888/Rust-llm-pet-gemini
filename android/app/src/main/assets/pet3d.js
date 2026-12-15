@@ -1694,9 +1694,9 @@
         // 두 손가락을 비틀면 마을이 그 방향으로 돌아간다.
         var da = wrapPi(a - touch.ang);
         if (Math.abs(da) > 0.004 && Math.abs(da) < 0.6) app.cam.az += da;
-        // 두 손가락을 위아래로 끌면 내려다보는 각도(고도)가 바뀌다.
+        // 두 손가락을 위아래로 끌면 내려다보는 각도(고도)가 바뀐다 — 손끝 100px 에 23°.
         if (Math.abs(my - touch.my) > 0.5) {
-          app.cam.el = clamp(app.cam.el + (my - touch.my) * 0.006, 0.12, 1.45);
+          app.cam.el = clamp(app.cam.el + (my - touch.my) * 0.004, 0.12, 1.45);
         }
       }
       touch.dist = d; touch.ang = a; touch.mx = mx; touch.my = my;
