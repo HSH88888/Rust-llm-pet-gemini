@@ -181,15 +181,17 @@
           { material: MV.mat(i % 2 ? 0x2f2f36 : 0xfdfbf2, { rough: 0.8 }), ry: -Math.atan2(f.uz, f.ux), shadow: false });
       }
     })();
-    // 출발 · 결승 게이트
+    // 출발 · 결승 게이트 — 트랙 위를 가로지르는 시설이라 `trackTrim` 으로 표시한다(검사 제외).
+    //  다리 간격은 반폭+1.3m 로 넓혀 주행선(여유 1.2m) 밖에 세운다(v4.1.6).
     (function gantry() {
       var f = frameAt(cps, finI);
       var g = MV.group(MV.root, f.p[0], 0, f.p[1], 0);
+      g.userData.trackTrim = true;
       [-1, 1].forEach(function (s) {
-        MV.box(g, 0.42, 5.8, 0.42, null, 0, 2.9, s * (CIRCUIT_HW + 0.9), { material: MV.mat(0xe8e2d4, { rough: 0.8 }) });
-        MV.box(g, 0.8, 0.3, 0.8, null, 0, 0.15, s * (CIRCUIT_HW + 0.9), { material: MV.mat(0xb9b0a0, { rough: 0.9 }) });
+        MV.box(g, 0.42, 5.8, 0.42, null, 0, 2.9, s * (CIRCUIT_HW + 1.35), { material: MV.mat(0xe8e2d4, { rough: 0.8 }) });
+        MV.box(g, 0.8, 0.3, 0.8, null, 0, 0.15, s * (CIRCUIT_HW + 1.35), { material: MV.mat(0xb9b0a0, { rough: 0.9 }) });
       });
-      MV.box(g, 0.85, 1.7, (CIRCUIT_HW + 1.3) * 2, null, 0, 5.3, 0, { material: MV.mat(0x2f3b3a, { rough: 0.7 }) });
+      MV.box(g, 0.85, 1.7, (CIRCUIT_HW + 1.75) * 2, null, 0, 5.3, 0, { material: MV.mat(0x2f3b3a, { rough: 0.7 }) });
       MV.textPlane(g, ['START · FINISH'], 7.4, 0.44, 5.3, 0, { px: 150, color: '#fff8e8', pad: 0.28, ry: Math.PI / 2 });
       MV.textPlane(g, ['START · FINISH'], 7.4, -0.44, 5.3, 0, { px: 150, color: '#fff8e8', pad: 0.28, ry: -Math.PI / 2 });
       MV.box(g, 0.5, 0.5, 0.5, null, 0, 6.4, 0, { material: MV.mat(0x2f3b3a, { rough: 0.7 }) });
@@ -208,13 +210,15 @@
     var pitLines = pitPath.slice(6, pitPath.length - 6);
     MV.ribbon(MV.root, openOffset(pitLines, 2.85), 0.08, 0.057, 0xf7f4ea, { rough: 0.8 });
     MV.ribbon(MV.root, openOffset(pitLines, -2.85), 0.08, 0.057, 0xf7f4ea, { rough: 0.8 });
-    // 피트 월 (피트 레인과 트랙 사이 낮은 벽)
+    // 피트 월 (피트 레인과 트랙 사이 낮은 벽) — 트랙 시설로 표시
+    var pitWall = MV.group(MV.root, 0, 0, 0, 0);
+    pitWall.userData.trackTrim = true;
     for (var pw = 0; pw < 12; pw++) {
-      MV.box(MV.root, 3.2, 0.95, 0.3, null, -62.0 + pw * 3.2, 0.48, 42.7,
+      MV.box(pitWall, 3.2, 0.95, 0.3, null, -62.0 + pw * 3.2, 0.48, 42.7,
         { material: MV.mat(pw % 2 ? 0xf4efe2 : 0xe4ddcc, { rough: 0.9 }) });
     }
-    MV.textPlane(MV.root, ['PIT LANE'], 4.6, -57.0, 1.42, 42.93, { px: 130, color: '#fff6e6', pad: 0.26, bg: 'rgba(60,68,78,0.92)' });
-    MV.textPlane(MV.root, ['PIT LANE'], 4.6, -57.0, 1.42, 42.46, { px: 130, color: '#fff6e6', pad: 0.26, bg: 'rgba(60,68,78,0.92)', ry: Math.PI });
+    MV.textPlane(pitWall, ['PIT LANE'], 4.6, -57.0, 1.42, 42.93, { px: 130, color: '#fff6e6', pad: 0.26, bg: 'rgba(60,68,78,0.92)' });
+    MV.textPlane(pitWall, ['PIT LANE'], 4.6, -57.0, 1.42, 42.46, { px: 130, color: '#fff6e6', pad: 0.26, bg: 'rgba(60,68,78,0.92)', ry: Math.PI });
     // 피트 박스 4칸 (팀 차고 — 캐노피 · 뒷벽)
     for (var ps = 0; ps < 4; ps++) {
       var sx = -40.4 + ps * 5.7;
@@ -232,8 +236,8 @@
         MV.cyl(pg, 0.34, 0.34, 0.22, t2 % 2 ? 0x33333b : 0xdcd8cc, 2.0, 0.11 + t2 * 0.03, -1.15, { seg: 10, rough: 0.9 });
       }
     }
-    // 타이어 스택 · 마샬
-    [[-20.5, 44.4], [-24.5, 46.2], [-64.0, 45.0], [-68.5, 43.0]].forEach(function (p) {
+    // 타이어 스택 · 마샬 — 트랙 밖(북쪽 스트레이트 바깥)으로 물렸다(v4.1.6)
+    [[-44.0, 52.2], [-40.0, 52.2], [-36.0, 52.2], [-32.0, 52.4]].forEach(function (p) {
       for (var i2 = 0; i2 < 3; i2++) {
         MV.cyl(MV.root, 0.42, 0.42, 0.26, i2 % 2 ? 0x3a3a42 : 0xee6a54, p[0] + (i2 % 2) * 0.5, 0.13, p[1] + Math.floor(i2 / 2) * 0.5, { seg: 12, rx: Math.PI / 2, rough: 0.9 });
       }
@@ -241,8 +245,8 @@
 
     // 관중석 — 남쪽 스트레이트 안쪽(마을 쪽을 바라봄)
     grandstand(16, 67.0, 24, 4, 0);
-    // 서쪽 헤어핀 — 타이어 월 · 마샬 깃발
-    [[-104.5, 56.0], [-107.0, 62.0], [-106.0, 69.0], [-99.0, 77.0], [-91.0, 79.0]].forEach(function (p) {
+    // 서쪽 헤어핀 — 타이어 월 · 마샬 깃발 (타이어는 헤어핀 바깥으로)
+    [[-110.0, 56.0], [-112.0, 62.0], [-111.0, 69.0], [-104.0, 77.0], [-96.0, 79.0]].forEach(function (p) {
       for (var i2 = 0; i2 < 3; i2++) {
         MV.cyl(MV.root, 0.42, 0.42, 0.26, i2 % 2 ? 0x3a3a42 : 0xee6a54, p[0] + (i2 % 2) * 0.5, 0.13, p[1] + Math.floor(i2 / 2) * 0.5, { seg: 12, rx: Math.PI / 2, rough: 0.9 });
       }
@@ -254,14 +258,15 @@
       MV.box(mg, 0.9, 0.55, 0.04, null, 0.75, 2.1, 0, { material: MV.mat([0xffd166, 0xe05a4a, 0x6fa8f0, 0x8fd6b4][i2], { rough: 0.8 }), shadow: false });
     });
 
-    // 서킷 안쪽 숲
-    [[-8, 61, 1.9], [36, 60, 1.8], [50, 61, 1.7], [-24, 62, 1.7], [64, 56, 1.6]].forEach(function (p) {
+    // 서킷 안쪽 나무 — v4.1.6: 서킷 위에 걸치던 5그루는 **동쪽 산림욕장**으로 옮겼다.
+    // 서킷 인필드 나무는 관중석 뒤·연못 옆 트랙 밖 빈 자리로.
+    [[31, 64, 1.7], [52, 64, 1.6]].forEach(function (p) {
       MV.tree(p[0], p[1], p[2]);
     });
     // ---- 서킷 인필드 채우기 (팀 텐트 · 연못 · 건초 · 마샬 초소)
     (function infield() {
-      // 팀 텐트 2동
-      [[18, 58, 0.2], [30, 66, -0.25]].forEach(function (t, k) {
+      // 팀 텐트 2동 — v4.1.6: 트랙 위에 걸치던 자리에서 인필드 안쪽으로 물렸다.
+      [[34, 65, 0.2], [55, 63, -0.25]].forEach(function (t, k) {
         var g = MV.group(MV.root, t[0], 0, t[1], t[2]);
         var col = [0xe05a4a, 0x3f74c8][k];
         MV.box(g, 4.0, 0.06, 2.6, null, 0, 0.04, 0, { material: MV.mat(0xb9b3a4, { rough: 0.95 }), shadow: false });
@@ -292,8 +297,8 @@
         reeds.push({ x: 44 + Math.cos(a) * 4.5, y: 0.32, z: 64 + Math.sin(a) * 2.6, ry: a, sx: 1, sy: 1, sz: 1 });
       }
       MV.inst(MV.root, MV.coneGeo(0.05, 0.62, 3), MV.mat(0x6aa85a, { rough: 0.9 }), reeds, { shadow: false });
-      // 건초 더미 · 타이어
-      [[24, 54], [26.5, 55.4], [52, 58]].forEach(function (p, i) {
+      // 건초 더미 · 타이어 — 트랙 밖으로
+      [[58, 64], [60, 62.6], [30, 63]].forEach(function (p, i) {
         MV.cyl(MV.root, 0.55, 0.55, 1.1, null, p[0], 0.55, p[1], { seg: 10, rx: Math.PI / 2, material: MV.mat(0xd9c07a, { rough: 0.95 }), ry: i });
       });
       [[12, 66], [13.4, 66.8]].forEach(function (p) {
@@ -301,9 +306,9 @@
           MV.cyl(MV.root, 0.35, 0.35, 0.24, null, p[0], 0.12 + k * 0.26, p[1], { seg: 10, material: MV.mat(0x2e2e36, { rough: 0.9 }) });
         }
       });
-      // 마샬 초소
+      // 마샬 초소 — 서킷 위에 서 있던 것을 트랙 밖(동쪽 빈 자리)으로 옮겼다(v4.1.6).
       (function hut() {
-        var g = MV.group(MV.root, 66, 0, 66, -0.5);
+        var g = MV.group(MV.root, 70, 0, 56, -0.5);
         MV.box(g, 1.8, 1.9, 1.8, null, 0, 0.95, 0, { material: MV.mat(0xe8e2d0, { rough: 0.9 }) });
         MV.box(g, 2.0, 0.14, 2.0, null, 0, 1.98, 0, { material: MV.mat(0xd35a42, { rough: 0.8 }) });
         MV.box(g, 1.5, 0.5, 0.06, null, 0, 1.3, 0.92, { material: MV.mat(0x9fd4e0, { metal: 0.4, rough: 0.2 }) });
@@ -355,11 +360,14 @@
   //  v4.1.0 — 차체·바퀴를 키우고(길이 1.9m · 바퀴 r0.26) 운전석을 원점에 두어,
   //  로봇(발자국 0.86×0.66m)이 좌석 안에 자연스럽게 선다. **정면은 +X**
   //  (pet3d.js 가 화면에서 `rotation.y = face - π/2` 로 90° 돌려 쓴다).
+  //  v4.1.6 — 핸들 원판(`steer.rim`)과 앞바퀴 2개(`axle`)를 차체 굽기에서 **떼어 내**
+  //  조향각만큼 돌린다. 굽기(flatten) 뒤에 붙이므로 구운 차체에 섞이지 않는다.
   MV.makeKart = function (parent, color) {
     var g = new T.Group();
     var body = MV.mat(color || 0xe0603c, { metal: 0.3, rough: 0.45 });
     var dark = MV.mat(0x2a2c33, { metal: 0.55, rough: 0.4 });
     var chrome = MV.mat(0xd8dde2, { metal: 0.8, rough: 0.25 });
+    var tire = MV.mat(0x22232a, { rough: 0.85 });
     // 바닥판 · 운전석 통
     MV.rbox(g, 1.9, 0.16, 1.2, 0.10, null, 0, 0.22, 0, { material: body });
     MV.rbox(g, 1.06, 0.26, 0.80, 0.08, null, -0.02, 0.30, 0, { material: dark });
@@ -377,15 +385,14 @@
     [-0.62, 0.62].forEach(function (z) {
       MV.rbox(g, 0.86, 0.20, 0.20, 0.06, null, -0.02, 0.34, z, { material: body });
     });
-    // 바퀴 4 — r0.26, 앞뒤로 벌려 키운 차체를 받친다
-    [[0.66, 0.60], [0.66, -0.60], [-0.66, 0.62], [-0.66, -0.62]].forEach(function (w) {
-      MV.cyl(g, 0.26, 0.26, 0.18, null, w[0], 0.26, w[1], {
-        material: MV.mat(0x22232a, { rough: 0.85 }), seg: 14, rx: Math.PI / 2
+    // 뒷바퀴 2 — 차체와 함께 굽는다(앞바퀴는 아래에서 조향 그룹으로 따로 단다)
+    [-0.66].forEach(function (wx) {
+      [0.62, -0.62].forEach(function (wz) {
+        MV.cyl(g, 0.26, 0.26, 0.18, null, wx, 0.26, wz, { material: tire, seg: 14, rx: Math.PI / 2 });
+        MV.cyl(g, 0.11, 0.11, 0.20, null, wx, 0.26, wz, { material: chrome, seg: 10, rx: Math.PI / 2 });
       });
-      MV.cyl(g, 0.11, 0.11, 0.20, null, w[0], 0.26, w[1], { material: chrome, seg: 10, rx: Math.PI / 2 });
     });
-    // 핸들 · 계기판 — 로봇 가슴 앞(+X)
-    MV.cyl(g, 0.16, 0.16, 0.03, 0x2a2c33, 0.44, 0.62, 0, { seg: 12, rx: 1.0, material: dark });
+    // 계기판 — 로봇 가슴 앞(+X)
     MV.box(g, 0.04, 0.20, 0.04, null, 0.50, 0.50, 0, { material: chrome, shadow: false });
     MV.box(g, 0.05, 0.13, 0.5, null, 0.60, 0.42, 0, { material: MV.mat(0x1c1e24, { rough: 0.5 }), shadow: false });
     // 롤 바
@@ -399,6 +406,38 @@
     MV.box(g, 0.03, 0.10, 0.30, null, -1.02, 0.42, 0,
       { material: MV.mat(0xe0574a, { emissive: 0x7a1a12, emissiveIntensity: 0.5, rough: 0.4 }), shadow: false });
     MV.flatten(g);
+
+    // ---- 조향 그룹 (핸들 · 앞바퀴) — 구운 차체 뒤에 붙여 화면에서 돌린다
+    var axle = new T.Group();                       // 앞바퀴 조향축 묶음
+    g.add(axle);
+    var fronts = [];
+    [0.60, -0.60].forEach(function (wz) {
+      var hub = new T.Group();
+      hub.position.set(0.66, 0.26, wz);
+      axle.add(hub);
+      MV.cyl(hub, 0.26, 0.26, 0.18, null, 0, 0, 0, { material: tire, seg: 14, rx: Math.PI / 2 });
+      MV.cyl(hub, 0.11, 0.11, 0.20, null, 0, 0, 0, { material: chrome, seg: 10, rx: Math.PI / 2 });
+      fronts.push(hub);
+    });
+    var steer = new T.Group();                      // 기둥 머리에 눕혀 단 핸들
+    steer.position.set(0.40, 0.70, 0);
+    steer.rotation.x = -2.27;                       // 운전자 쪽으로 40° 눕힌 각(정지) — 원판이 로봇을 본다
+    g.add(steer);
+    var rim = new T.Group();                        // 이 그룹이 로컬 Z(핸들 축)로 돈다
+    steer.add(rim);
+    // 테두리(토러스) · 살 3개 · 가운데 볼트 — 작은 화면에서도 핸들로 읽히게
+    var ring = new T.Mesh(new T.TorusGeometry(0.15, 0.026, 6, 20), MV.mat(0x5a6068, { metal: 0.25, rough: 0.55 }));
+    ring.castShadow = false;
+    rim.add(ring);
+    for (var sp = 0; sp < 3; sp++) {
+      MV.box(rim, 0.28, 0.028, 0.022, null, 0, 0, 0, { material: MV.mat(0xcfd3d0, { metal: 0.35, rough: 0.45 }), rz: sp * Math.PI / 3, shadow: false });
+    }
+    MV.cyl(rim, 0.048, 0.048, 0.045, 0xffcf5a, 0, 0, 0, { seg: 10, rx: Math.PI / 2, material: MV.mat(0xffcf5a, { metal: 0.3, rough: 0.4 }) });
+    g.userData.axle = axle;
+    g.userData.frontWheels = fronts;
+    g.userData.steer = steer;
+    g.userData.rim = rim;
+    g.userData.wheelBase = 1.44;                    // 앞·뒤 바퀴 축 간격(m)
     (parent || MV.root).add(g);
     return g;
   };
@@ -1004,6 +1043,223 @@
     [[-84.6, -17.0], [-84.6, 17.4], [-61.4, 17.6]].forEach(function (p) { MV.tree(p[0], p[1], 1.3); });
   }
 
+  // ---------------------------------------------------------------- 동쪽 산림욕장 (v4.1.6)
+  // 서킷 오른쪽(동쪽) 대지 밖 넓은 공터 — 사용자가 사진에 노란 동그라미로 표시한 자리.
+  //  · 순환 산책로 · 나무 데크 전망대 · 원두막 쉼터 · 벤치 · 이정표 · '산림욕장' 안내판
+  //  · 나무 20종(수형·색감·수피가 다름)과 꽃 5종을 심는다.
+  //  바닥·나무·표지판은 모두 정적이라 전역 굽기(MV.bakeStatic)가 몇 메시로 합친다.
+  var PARK = { x0: 96, x1: 166, z0: 14, z1: 86 };
+
+  function dist2poly(px, pz, path) {
+    var best = 1e9;
+    for (var i = 0; i + 1 < path.length; i++) {
+      var a = path[i], b = path[i + 1];
+      var dx = b[0] - a[0], dz = b[1] - a[1];
+      var L2 = dx * dx + dz * dz || 1e-9;
+      var t = ((px - a[0]) * dx + (pz - a[1]) * dz) / L2;
+      t = t < 0 ? 0 : (t > 1 ? 1 : t);
+      var d = Math.hypot(px - (a[0] + dx * t), pz - (a[1] + dz * t));
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  function parkDeck(cx, cz, w, d) {
+    // 나무 데크 — 기둥·마루·난간. 앞면은 -z(숲 쪽)
+    var g = MV.group(MV.root, cx, 0, cz, 0);
+    var deck = MV.mat(0xc79a63, { rough: 0.88 });
+    var deck2 = MV.mat(0xb58753, { rough: 0.9 });
+    var post = MV.mat(0x8f6a42, { rough: 0.92 });
+    MV.box(g, w, 0.3, d, null, 0, 0.15, 0, { material: MV.mat(0x9a8464, { rough: 0.95 }) });
+    for (var i = 0; i < Math.round(w / 0.62); i++) {
+      MV.box(g, 0.56, 0.08, d, null, -w / 2 + 0.31 + i * 0.62, 0.34, 0, { material: i % 2 ? deck : deck2, shadow: false });
+    }
+    // 난간 — 뒤·양옆
+    [[0, -d / 2 + 0.06, w, 0.06], [-w / 2 + 0.06, 0, 0.06, d], [w / 2 - 0.06, 0, 0.06, d]].forEach(function (r) {
+      MV.box(g, r[2], 0.08, r[3], null, r[0], 0.98, r[1], { material: deck });
+      MV.box(g, r[2], 0.06, r[3], null, r[0], 0.68, r[1], { material: deck2, shadow: false });
+    });
+    for (var k = 0; k <= 4; k++) {
+      MV.box(g, 0.1, 0.72, 0.1, null, -w / 2 + 0.06 + k * (w - 0.12) / 4, 0.64, -d / 2 + 0.06, { material: post });
+    }
+    // 계단 (왼쪽)
+    for (var s = 0; s < 3; s++) {
+      MV.box(g, 1.6, 0.1, 0.32, null, -w / 2 - 0.9 - s * 0.3, 0.3 - s * 0.1, d / 2 - 0.6, { material: deck2, shadow: false });
+    }
+    return g;
+  }
+
+  function parkShelter(cx, cz) {
+    // 원두막 쉼터 — 6각 기둥 + 초가 지붕 + 걸상
+    var g = MV.group(MV.root, cx, 0, cz, 0.3);
+    var wood = MV.mat(0x9a7048, { rough: 0.9 });
+    var thatch = MV.mat(0xd9b96a, { rough: 0.95 });
+    var thatch2 = MV.mat(0xc2a253, { rough: 0.95 });
+    MV.cyl(g, 2.5, 2.7, 0.22, null, 0, 0.11, 0, { seg: 6, material: MV.mat(0xd8cbb0, { rough: 0.92 }) });
+    for (var i = 0; i < 6; i++) {
+      var a = i * Math.PI / 3 + Math.PI / 6;
+      MV.cyl(g, 0.1, 0.12, 2.2, null, Math.cos(a) * 2.1, 1.1, Math.sin(a) * 2.1, { seg: 7, material: wood });
+    }
+    MV.cone(g, 3.0, 1.5, null, 0, 2.9, 0, { seg: 6, material: thatch });
+    MV.cone(g, 2.2, 1.1, null, 0, 3.5, 0, { seg: 6, ry: 0.52, material: thatch2 });
+    MV.sph(g, 0.14, 0xd9b96a, 0, 4.1, 0, { wseg: 6, hseg: 5, material: MV.mat(0xc98a4a, { rough: 0.8 }) });
+    for (var b = 0; b < 3; b++) {
+      var ab = b * Math.PI * 2 / 3;
+      var bx = Math.cos(ab) * 1.35, bz = Math.sin(ab) * 1.35;
+      MV.box(g, 1.5, 0.1, 0.42, null, bx, 0.46, bz, { material: MV.mat(0xc08a55, { rough: 0.88 }), ry: -ab });
+      MV.box(g, 1.5, 0.36, 0.09, null, bx, 0.68, bz - 0.16, { material: MV.mat(0xa97745, { rough: 0.9 }), ry: -ab });
+    }
+    return g;
+  }
+
+  function parkSign(cx, cz, ry) {
+    // '산림욕장' 안내 표지판 — 기둥 2개 · 나무 판 · 글자
+    var g = MV.group(MV.root, cx, 0, cz, ry);
+    var wood = MV.mat(0x8a6642, { rough: 0.9 });
+    [-1.5, 1.5].forEach(function (x) { MV.cyl(g, 0.11, 0.13, 2.5, null, x, 1.25, 0, { seg: 7, material: wood }); });
+    MV.box(g, 3.6, 1.15, 0.14, null, 0, 2.0, 0, { material: MV.mat(0x5f7a4a, { rough: 0.85 }) });
+    MV.box(g, 3.7, 0.12, 0.2, null, 0, 2.62, 0, { material: MV.mat(0xf4efe2, { rough: 0.8 }), shadow: false });
+    MV.textPlane(g, ['산림욕장'], 2.6, 0, 2.16, 0.09, { px: 150, color: '#fff8e8', pad: 0.24 });
+    MV.textPlane(g, ['치유의 숲 · 산책로 2.4km'], 2.9, 0, 1.76, 0.09, { px: 96, color: '#eaf4dd', pad: 0.2 });
+    return g;
+  }
+
+  function parkArrow(cx, cz, ry, label) {
+    // 이정표 — 기둥 하나에 나무 팻말
+    var g = MV.group(MV.root, cx, 0, cz, ry);
+    MV.cyl(g, 0.09, 0.11, 2.2, 0x8a6642, 0, 1.1, 0, { seg: 7, material: MV.mat(0x8a6642, { rough: 0.9 }) });
+    MV.box(g, 1.5, 0.36, 0.08, null, 0.62, 1.95, 0, { material: MV.mat(0xd8c9a4, { rough: 0.88 }) });
+    MV.textPlane(g, [label], 1.3, 0.62, 1.95, 0.05, { px: 96, color: '#3c4a3a', pad: 0.18 });
+    return g;
+  }
+
+  MV.buildForestPark = function () {
+    var P = PARK;
+    // ---- 바닥 — 대지 밖 들판 위에 잔디 마당을 깔아 숲길이 드러나게
+    var shape = new T.Shape();
+    var pts = MV.roundedRectPoints(P.x0, P.x1, -P.z1, -P.z0, 12, 2);
+    pts.forEach(function (p, i) { if (i) shape.lineTo(p[0], p[1]); else shape.moveTo(p[0], p[1]); });
+    var plate = new T.Mesh(new T.ShapeGeometry(shape, 8), MV.mat(0x8dc45e, { rough: 0.99 }));
+    plate.rotation.x = -Math.PI / 2;
+    plate.position.y = 0.004;
+    plate.receiveShadow = true;
+    MV.root.add(plate);
+    // 마당 테두리 흙길
+    MV.ribbon(MV.root, MV.roundedRectPoints(P.x0, P.x1, P.z0, P.z1, 12, 2.4), 1.1, 0.012, 0xe0c795, { closed: true, rough: 0.98 });
+
+    // ---- 산책로 — 큰 순환로 하나 + 입구·전망대·쉼터 지선
+    var loop = [];
+    for (var i = 0; i < 56; i++) {
+      var a = i / 56 * Math.PI * 2;
+      var rr = 25 + Math.sin(a * 3 + 0.6) * 2.4;
+      loop.push([131 + Math.cos(a) * rr, 54 + Math.sin(a) * rr * 0.8]);
+    }
+    MV.ribbon(MV.root, loop, 2.1, 0.02, 0xdcc9a6, { closed: true, rough: 0.97 });
+    MV.ribbon(MV.root, loop, 0.12, 0.024, 0xc9b48d, { closed: true, rough: 0.95 });
+    var entry = [[97.5, 44], [103, 47], [108, 50], [112, 54], [115, 57]];
+    MV.ribbon(MV.root, entry, 2.0, 0.021, 0xdcc9a6, { rough: 0.97 });
+    var toDeck = [[131, 74], [134, 79], [137, 83]];
+    MV.ribbon(MV.root, toDeck, 1.6, 0.021, 0xdcc9a6, { rough: 0.97 });
+    var toShelter = [[128, 34], [126, 29], [125, 24]];
+    MV.ribbon(MV.root, toShelter, 1.6, 0.021, 0xdcc9a6, { rough: 0.97 });
+    // 오솔길 — 순환로에서 숲속으로 새는 좁은 길 두 개
+    var spurs = [
+      [[118, 60], [121, 66], [124, 70]],
+      [[144, 55], [148, 49], [151, 44]],
+      [[131, 34], [136, 31], [141, 33]]
+    ];
+    spurs.forEach(function (s) { MV.ribbon(MV.root, s, 0.95, 0.019, 0xd8c49c, { rough: 0.98 }); });
+
+    // ---- 안내판 · 이정표 · 데크 · 쉼터
+    parkSign(98.5, 41.0, -0.95);
+    parkArrow(115, 57, -2.4, '← 전망대 0.6km');
+    parkArrow(131, 76, 0.0, '원두막 0.4km →');
+    parkDeck(137, 84, 9.0, 5.4);
+    parkShelter(124, 21.5);
+    // 데크 위 그늘막
+    (function deckRoof() {
+      var g = MV.group(MV.root, 137, 0, 84, 0);
+      [-3.6, 3.6].forEach(function (x) { MV.cyl(g, 0.08, 0.09, 2.5, 0x8f6a42, x, 1.55, -2.0, { seg: 6 }); });
+      MV.box(g, 8.6, 0.12, 3.4, null, 0, 2.86, -1.1, { material: MV.mat(0x8a7a5a, { rough: 0.9 }), rx: 0.1 });
+    })();
+
+    // ---- 벤치 · 램프 (순환로 바깥쪽) — 길을 막지 않게 3m 띄운다
+    for (var b = 0; b < 9; b++) {
+      var ib = Math.round(b * loop.length / 9) % loop.length;
+      var pb = loop[ib], pn = loop[(ib + 2) % loop.length];
+      var dx = pn[0] - pb[0], dz = pn[1] - pb[1];
+      var L = Math.hypot(dx, dz) || 1;
+      var ox = -dz / L, oz = dx / L;
+      var sgn = (pb[0] < 131 ? 1 : -1);
+      MV.bench(pb[0] + ox * 3.1 * sgn, pb[1] + oz * 3.1 * sgn, Math.atan2(ox * sgn, oz * sgn) + Math.PI / 2);
+    }
+    for (var l = 0; l < 8; l++) {
+      var il = Math.round((l + 0.5) * loop.length / 8) % loop.length;
+      var pl = loop[il];
+      MV.lamp(pl[0] + (pl[0] > 131 ? 3.6 : -3.6), pl[1] + 1.0, 2.6);
+    }
+
+    // ---- 나무 20종 — 종마다 무리(군락)로 심고, 산책로에서 3.5m 이상 떨어뜨린다
+    var seed = 20261215;
+    function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    var trails = [loop.concat([loop[0]])].concat([entry, toDeck, toShelter], spurs);
+    function clearOfTrails(x, z, m) {
+      for (var t = 0; t < trails.length; t++) if (dist2poly(x, z, trails[t]) < m) return false;
+      return true;
+    }
+    var placed = [];
+    function free(x, z, m) {
+      for (var i2 = 0; i2 < placed.length; i2++) {
+        if (Math.hypot(placed[i2][0] - x, placed[i2][1] - z) < m) return false;
+      }
+      return true;
+    }
+    // 시설 자리(데크·쉼터·안내판) 비우기
+    [[137, 84, 7], [124, 21.5, 6], [98.5, 41, 4], [115, 57, 3], [131, 76, 3]].forEach(function (f) { placed.push([f[0], f[1], f[2]]); });
+
+    var SPEC_COUNT = 20, TREES = 176;
+    for (var ti = 0; ti < TREES; ti++) {
+      var sp = ti % SPEC_COUNT;
+      var x = 0, z = 0, ok = false;
+      for (var tryN = 0; tryN < 90 && !ok; tryN++) {
+        x = P.x0 + 5 + rnd() * (P.x1 - P.x0 - 10);
+        z = P.z0 + 5 + rnd() * (P.z1 - P.z0 - 10);
+        ok = clearOfTrails(x, z, 3.4) && free(x, z, 2.45);
+      }
+      if (!ok) continue;
+      placed.push([x, z, 2.45]);
+      var s = 0.85 + rnd() * 0.55;
+      MV.treeSp(MV.root, x, z, s, sp);
+    }
+
+    // ---- 꽃 5종 — 입구 화단 · 데크 옆 · 쉼터 옆
+    var beds = [
+      [101.5, 47.5, 0, 0.9], [104.5, 45.0, 1, 0.85], [107.5, 56.5, 2, 0.95],
+      [110.0, 48.0, 3, 1.0], [113.0, 45.5, 4, 0.9],
+      [133.0, 80.0, 0, 0.85], [141.0, 79.5, 2, 0.9],
+      [121.5, 26.5, 1, 0.85], [127.5, 26.0, 3, 0.9]
+    ];
+    beds.forEach(function (b, k) {
+      MV.flowerSp(MV.root, b[0], b[1], b[2], b[2] === 2 ? 22 : 13, { r: b[3] * 1.5, seed: 7 + k * 13 });
+    });
+    // 꽃밭 테두리 돌
+    beds.forEach(function (b) {
+      for (var k2 = 0; k2 < 10; k2++) {
+        var a2 = k2 / 10 * Math.PI * 2;
+        MV.sph(MV.root, 0.17, null, b[0] + Math.cos(a2) * b[3] * 1.6, 0.08, b[1] + Math.sin(a2) * b[3] * 1.6,
+          { sy: 0.6, material: MV.mat(0xd8d2c4, { flat: true, rough: 0.95 }), wseg: 5, hseg: 4 });
+      }
+    });
+
+    // ---- 마을에도 새 나무를 — 대지 동쪽 둘레 길 바깥 가로수 (20종 중 네 가지)
+    [[86, -18, 6, 1.05], [86, -4, 16, 1.0], [86, 10, 3, 1.1], [86, 22, 13, 1.15]].forEach(function (t) {
+      MV.treeSp(MV.root, t[0], t[1], t[3], t[2]);
+    });
+
+    // ---- 산림욕장 ↔ 마을 길 (동쪽 둘레 길에서 입구로)
+    MV.ribbon(MV.root, [[80, 13.5], [86, 22], [92, 30], [96, 38], [97.5, 44]], 1.7, 0.018, 0xe0c795, { rough: 0.97 });
+  };
+
   MV.buildWorks = function () {
     MV.buildTracks();
     buildGarage();
@@ -1036,14 +1292,9 @@
     // 대지 둘레 길
     MV.ribbon(MV.root, MV.roundedRectPoints(-86, 80, -24, 28.5, 9, 3), 1.5, 0.016, 0xdfcba2, { closed: true, rough: 0.98 });
 
-    // ---- 자동차 서킷 위 차 세 대
-    var cps = MV.circuitPoints;
-    function carAt(i, color) {
-      var f = frameAt(cps, i);
-      MV.makeCar(f.p[0], f.p[1], -Math.atan2(f.uz, f.ux), color);
-    }
-    carAt(Math.floor(cps.length * 0.035), 0xf4826a);
-    carAt(Math.floor(cps.length * 0.30), 0x6fa8f0);
-    carAt(Math.floor(cps.length * 0.56), 0xffd166);
+    // ---- 자동차 서킷 위 차 세 대 — v4.1.6 에서 **모두 없앴다**.
+    //  트랙 위에 세워 둔 더미 차가 주행을 막고 아스팔트를 가려 사용자가 사진으로 지적했다.
+    //  차고 앞·마을 주차장 차량(makeCar)은 그대로 둔다.
+    MV.buildForestPark();
   };
 })();

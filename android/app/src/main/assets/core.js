@@ -1200,6 +1200,262 @@
     return g;
   };
 
+  // ---------------------------------------------------------------- 나무 20종 (v4.1.6)
+  // 산림욕장·마을에 심는 **수형·색감·수피가 서로 다른** 20종. 기존 MV.tree(둥근·뾰족·꽃나무·가을색)
+  // 4종은 그대로 두고, 여기서는 종마다 실루엣(원뿔·기둥·우산·수양·대나무·야자…)을 다르게 짓는다.
+  // 나무 한 그루는 짓자마자 MV.flatten 으로 한 메시로 구워 두고(그리기 호출 1), 마을 전체는
+  // 다시 MV.bakeStatic 이 통째로 합치므로 수백 그루를 심어도 그리기 호출은 늘지 않는다.
+  MV.TREE_NAMES = ['소나무', '잣나무', '전나무', '참나무', '느티나무', '은행나무', '단풍나무', '자작나무',
+    '벚나무', '버드나무', '포플러', '플라타너스', '밤나무', '대나무', '야자수', '매화나무',
+    '이팝나무', '향나무', '동백나무', '오동나무'];
+
+  MV.treeSp = function (parent, x, z, s, sp, o) {
+    o = o || {};
+    sp = ((sp | 0) % MV.TREE_NAMES.length + MV.TREE_NAMES.length) % MV.TREE_NAMES.length;
+    s = s || 1;
+    MV.logProp('tree', x, z, 0.6 * s);
+    var g = new T.Group();
+    g.position.set(x, 0, z);
+    g.scale.setScalar(s);
+    g.rotation.y = (x * 1.31 + z * 0.77) % 3.14;
+    // 수피 색 — 종마다 다르다(자작나무 흰색, 소나무 붉은 갈색, 벚나무 회갈색 …)
+    var BARK = [0xa9653f, 0x8a5c34, 0x6f4a30, 0x7a5334, 0x8d6a45, 0x9a7a4e, 0x7a4a34, 0xe4e0d4,
+      0x8a6a5a, 0x7f6a4a, 0x9a8a68, 0xb0a48a, 0x6f5234, 0x8fb24a, 0xa8946a, 0x533f31,
+      0x7f6a52, 0x6b4f38, 0x5a4433, 0x6f5a40];
+    var bark = MV.mat(o.trunk || BARK[sp], { rough: 0.95 });
+    function trunk(h, r0, r1, tx, tz, tilt) {
+      MV.cyl(g, r1, r0, h, null, tx || 0, h / 2, tz || 0, { seg: 7, rz: tilt || 0, material: bark });
+    }
+    function ball(r, y, sx, sy, sz, tx, tz, mat) {
+      MV.sph(g, r, null, tx || 0, y, tz || 0, { sx: sx || 1, sy: sy || 1, sz: sz || 1, material: mat, wseg: 7, hseg: 5 });
+    }
+    function cone(r, h, y, mat, seg) {
+      MV.cone(g, r, h, null, 0, y, 0, { seg: seg || 7, material: mat });
+    }
+    var G1 = MV.mat(0x3f7f45, { flat: true, rough: 0.95 });
+    var G2 = MV.mat(0x356f3c, { flat: true, rough: 0.95 });
+    var G3 = MV.mat(0x4d9350, { flat: true, rough: 0.95 });
+    var G4 = MV.mat(0x6ab05a, { flat: true, rough: 0.92 });
+    var G5 = MV.mat(0x84c46a, { flat: true, rough: 0.92 });
+    var G6 = MV.mat(0x9ad07a, { flat: true, rough: 0.92 });
+    var BG = MV.mat(0x5f9a78, { flat: true, rough: 0.95 });
+    var BLU = MV.mat(0x6d9a8c, { flat: true, rough: 0.95 });
+    var YEL = MV.mat(0xe8bf3c, { flat: true, rough: 0.9 });
+    var YEL2 = MV.mat(0xd6a62c, { flat: true, rough: 0.9 });
+    var ORG = MV.mat(0xd8722e, { flat: true, rough: 0.9 });
+    var RED = MV.mat(0xc2452e, { flat: true, rough: 0.9 });
+    var RED2 = MV.mat(0xa8342a, { flat: true, rough: 0.9 });
+    var PINK = MV.mat(0xf2aac4, { flat: true, rough: 0.9 });
+    var PINK2 = MV.mat(0xe08aa8, { flat: true, rough: 0.9 });
+    var WHT = MV.mat(0xf4f2e2, { flat: true, rough: 0.9 });
+    var PUR = MV.mat(0x9a6fb8, { flat: true, rough: 0.9 });
+    g.userData.species = sp;
+    g.userData.speciesName = MV.TREE_NAMES[sp];
+    switch (sp) {
+      case 0:  // 소나무 — 붉은 기둥 + 위로 솟은 3단 원뿔
+        trunk(2.6, 0.19, 0.13, 0, 0, 0.03);
+        cone(1.5, 1.9, 3.0, G1); cone(1.2, 1.7, 3.9, G2); cone(0.85, 1.5, 4.7, G3);
+        break;
+      case 1:  // 잣나무 — 더 가늘고 높은 4단
+        trunk(3.2, 0.2, 0.11, 0, 0, 0);
+        for (var i1 = 0; i1 < 4; i1++) cone(1.35 - i1 * 0.26, 1.9, 2.4 + i1 * 1.05, [G1, G2, G1, G3][i1]);
+        break;
+      case 2:  // 전나무 — 청록빛 처진 층
+        trunk(2.2, 0.2, 0.12, 0, 0, 0);
+        for (var i2 = 0; i2 < 5; i2++) {
+          MV.cone(g, 1.6 - i2 * 0.28, 1.5, null, 0, 2.0 + i2 * 0.7, 0, { seg: 8, material: i2 % 2 ? BLU : G2 });
+        }
+        break;
+      case 3:  // 참나무 — 굵은 줄기 + 넓은 둥근 덩어리
+        trunk(2.0, 0.26, 0.18, 0, 0, 0);
+        ball(1.3, 2.9, 1.15, 0.9, 1.1, 0, 0, G4);
+        ball(0.9, 2.4, 1, 0.9, 1, 0.9, 0.4, G3);
+        ball(0.85, 2.5, 1, 0.9, 1, -0.85, -0.5, G5);
+        break;
+      case 4:  // 느티나무 — 우산처럼 넓게 퍼진 수관
+        trunk(2.4, 0.24, 0.16, 0, 0, 0);
+        ball(1.5, 3.1, 1.5, 0.55, 1.4, 0, 0, G5);
+        ball(1.0, 2.8, 1, 0.7, 1, 1.2, 0.3, G4);
+        ball(0.95, 2.9, 1, 0.7, 1, -1.1, -0.4, G6);
+        break;
+      case 5:  // 은행나무 — 노란 단풍, 둥근 원뿔
+        trunk(2.5, 0.2, 0.13, 0, 0, 0);
+        cone(1.45, 2.6, 3.0, YEL); cone(1.0, 2.0, 4.2, YEL2);
+        break;
+      case 6:  // 단풍나무 — 붉은 단풍
+        trunk(1.9, 0.2, 0.13, 0, 0, 0.02);
+        ball(1.15, 2.5, 1.15, 0.9, 1.1, 0, 0, RED);
+        ball(0.85, 2.2, 1, 0.85, 1, 0.8, 0.5, RED2);
+        ball(0.8, 2.4, 1, 0.85, 1, -0.75, -0.45, ORG);
+        break;
+      case 7:  // 자작나무 — 흰 수피, 가는 기둥, 성긴 잎
+        trunk(3.4, 0.12, 0.09, 0, 0, 0.02);
+        MV.box(g, 0.19, 0.06, 0.19, null, 0, 1.1, 0, { material: MV.mat(0x6b6b63, { rough: 0.9 }), shadow: false });
+        ball(0.85, 3.4, 1, 0.8, 1, 0.15, 0, G6);
+        ball(0.7, 2.7, 1, 0.75, 1, -0.35, 0.25, G5);
+        ball(0.55, 4.0, 1, 0.7, 1, -0.1, -0.2, G6);
+        break;
+      case 8:  // 벚나무 — 옆으로 퍼진 분홍 꽃
+        trunk(1.9, 0.22, 0.15, 0, 0, 0.04);
+        ball(1.15, 2.7, 1.3, 0.72, 1.15, 0, 0, PINK);
+        ball(0.85, 2.4, 1, 0.75, 1, 1.0, 0.35, PINK2);
+        ball(0.8, 2.5, 1, 0.75, 1, -0.95, -0.3, PINK);
+        break;
+      case 9:  // 버드나무 — 늘어지는 가지
+        trunk(2.6, 0.22, 0.14, 0, 0, 0.02);
+        ball(1.0, 3.1, 1.15, 0.7, 1.1, 0, 0, G5);
+        for (var i9 = 0; i9 < 7; i9++) {
+          var a9 = i9 * 0.9;
+          MV.cone(g, 0.16, 1.9, null, Math.cos(a9) * 0.9, 2.5, Math.sin(a9) * 0.9,
+            { seg: 5, rz: Math.cos(a9) * 0.12, material: i9 % 2 ? G4 : G6 });
+        }
+        break;
+      case 10:  // 포플러 — 기둥처럼 곧은 수형
+        trunk(2.0, 0.16, 0.11, 0, 0, 0);
+        ball(1.0, 3.4, 0.72, 2.0, 0.72, 0, 0, G5);
+        ball(0.8, 5.0, 0.6, 1.2, 0.6, 0, 0, G6);
+        break;
+      case 11:  // 플라타너스 — 넓고 평평한 수관, 얼룩 수피
+        trunk(2.5, 0.28, 0.18, 0, 0, 0);
+        MV.cyl(g, 0.3, 0.31, 0.5, null, 0, 1.4, 0, { seg: 7, material: MV.mat(0xc9c2a6, { rough: 0.92 }) });
+        ball(1.7, 3.4, 1.4, 0.5, 1.3, 0, 0, G3);
+        ball(1.0, 3.9, 1, 0.55, 1, 1.3, 0.4, G4);
+        ball(0.95, 3.8, 1, 0.55, 1, -1.2, -0.5, G2);
+        break;
+      case 12:  // 밤나무 — 가시 밤송이
+        trunk(2.2, 0.24, 0.16, 0, 0, 0);
+        ball(1.25, 2.9, 1.1, 0.95, 1.1, 0, 0, G3);
+        [[0.75, 2.5, 0.4], [-0.7, 2.4, -0.3], [0.1, 3.4, -0.5]].forEach(function (p) {
+          MV.sph(g, 0.22, null, p[0] + 0.3, p[1] + 0.6, p[2], { material: MV.mat(0x8a6a3a, { flat: true, rough: 0.95 }), wseg: 5, hseg: 4 });
+        });
+        break;
+      case 13:  // 대나무 — 가는 대 여럿 + 잎 덩어리
+        for (var i13 = 0; i13 < 6; i13++) {
+          var dx13 = Math.cos(i13 * 2.1) * 0.32, dz13 = Math.sin(i13 * 2.1) * 0.32;
+          MV.cyl(g, 0.045, 0.06, 4.2 + (i13 % 3) * 0.5, null, dx13, (4.2 + (i13 % 3) * 0.5) / 2, dz13,
+            { seg: 5, material: MV.mat(0x8fb24a, { rough: 0.85 }) });
+        }
+        ball(0.85, 4.2, 1.1, 0.6, 1.1, 0, 0, G6);
+        ball(0.7, 4.9, 1, 0.5, 1, 0.25, 0.2, G5);
+        break;
+      case 14:  // 야자수 — 휜 줄기 + 부채 잎
+        MV.cyl(g, 0.16, 0.22, 4.0, null, 0, 2.0, 0, { seg: 7, rz: 0.12, material: MV.mat(0xa88f66, { rough: 0.92 }) });
+        for (var i14 = 0; i14 < 7; i14++) {
+          var a14 = i14 * (Math.PI * 2 / 7);
+          MV.cone(g, 0.42, 2.4, null, Math.cos(a14) * 0.9, 4.0 + Math.sin(i14) * 0.1, Math.sin(a14) * 0.9,
+            { seg: 4, rx: Math.sin(a14) * 1.15, rz: -Math.cos(a14) * 1.15, material: i14 % 2 ? G4 : G5 });
+        }
+        MV.sph(g, 0.3, 0x8a6a3a, 0.3, 3.9, 0, { wseg: 6, hseg: 4, material: MV.mat(0x8a6a3a, { rough: 0.9 }) });
+        break;
+      case 15:  // 매화나무 — 비틀린 검은 줄기, 성긴 분홍 꽃
+        trunk(2.4, 0.2, 0.12, 0, 0, 0.12);
+        trunk(1.2, 0.09, 0.06, 0.35, 0, 0.9);
+        MV.cyl(g, 0.09, 0.06, 1.2, null, -0.4, 2.4, 0, { seg: 6, rz: -0.7, material: MV.mat(0x533f31, { rough: 0.95 }) });
+        [[0.55, 3.1, 0.1, 0.34], [-0.5, 3.0, -0.15, 0.3], [0.1, 3.5, 0.2, 0.26], [-0.1, 2.6, 0.35, 0.24]].forEach(function (p, i15) {
+          ball(p[3], p[1], 1.2, 0.8, 1.2, p[0], p[2], i15 % 2 ? PINK : PINK2);
+        });
+        break;
+      case 16:  // 이팝나무 — 흰 꽃송이
+        trunk(2.3, 0.22, 0.15, 0, 0, 0);
+        ball(1.2, 2.9, 1.2, 0.85, 1.15, 0, 0, WHT);
+        ball(0.85, 3.4, 1, 0.6, 1, 0.6, 0.4, WHT);
+        ball(0.8, 3.3, 1, 0.6, 1, -0.6, -0.4, MV.mat(0xe8e6d2, { flat: true, rough: 0.9 }));
+        break;
+      case 17:  // 향나무 — 나선으로 감긴 기둥
+        trunk(0.9, 0.14, 0.12, 0, 0, 0);
+        for (var i17 = 0; i17 < 6; i17++) {
+          var a17 = i17 * 1.05;
+          MV.sph(g, 0.55 - i17 * 0.04, null, Math.cos(a17) * 0.3, 1.1 + i17 * 0.5, Math.sin(a17) * 0.3,
+            { sy: 0.75, material: i17 % 2 ? BG : BLU, wseg: 6, hseg: 5 });
+        }
+        break;
+      case 18:  // 동백나무 — 짙은 윤기 잎 + 붉은 꽃
+        trunk(1.5, 0.18, 0.13, 0, 0, 0);
+        ball(1.15, 2.0, 1.15, 0.9, 1.15, 0, 0, G2);
+        [[0.6, 1.9, 0.5], [-0.55, 1.8, -0.4], [0.15, 2.5, -0.5], [-0.3, 2.4, 0.45]].forEach(function (p) {
+          MV.sph(g, 0.16, null, p[0], p[1], p[2], { material: RED, wseg: 5, hseg: 4 });
+        });
+        break;
+      default:  // 오동나무 — 큰 잎 + 보라 꽃송이
+        trunk(2.4, 0.26, 0.18, 0, 0, 0);
+        ball(1.5, 3.0, 1.35, 0.6, 1.3, 0, 0, G4);
+        ball(0.9, 3.6, 1, 0.6, 1, 0.4, 0.3, G5);
+        [[0.9, 3.9, 0.3], [-0.8, 3.8, -0.3], [0.1, 4.2, -0.6]].forEach(function (p) {
+          MV.sph(g, 0.24, null, p[0], p[1], p[2], { sy: 1.3, material: PUR, wseg: 5, hseg: 4 });
+        });
+        break;
+    }
+    MV.flatten(g);
+    (parent || MV.root).add(g);
+    return g;
+  };
+
+  // ---------------------------------------------------------------- 꽃 5종 (v4.1.6)
+  // 산림욕장·마을 화단에 심는 꽃 — 형태와 색이 뚜렷이 다른 5가지.
+  MV.FLOWER_NAMES = ['해바라기', '튤립', '라벤더', '코스모스', '수국'];
+  MV.flowerSp = function (parent, x, z, sp, n, o) {
+    o = o || {};
+    sp = ((sp | 0) % 5 + 5) % 5;
+    n = n || 9;
+    MV.logProp('flower', x, z, o.r || 1.1);
+    var g = MV.group(parent || MV.root, x, 0, z, (x * 0.7 + z) % 3);
+    var seed = o.seed || Math.round(Math.abs(x * 3 + z * 7)) % 97 + 1;
+    var rr = o.r || 1.1;
+    var i, a, r2;
+    function place(i2, n2, rad) {
+      a = (i2 * 2.399 + seed) % (Math.PI * 2);
+      r2 = rad * Math.sqrt((i2 + 0.5) / n2);
+      return [Math.cos(a) * r2, Math.sin(a) * r2];
+    }
+    var stem = MV.mat(0x4f8f42, { rough: 0.9 });
+    if (sp === 0) {                     // 해바라기 — 굵은 줄기, 노란 꽃잎 원판
+      var petal = MV.mat(0xf2c23c, { rough: 0.85 });
+      var disc = MV.mat(0xb07a2a, { rough: 0.85 });
+      for (i = 0; i < n; i++) {
+        var p0 = place(i, n, rr);
+        var hh = 1.15 + (i % 3) * 0.22;
+        MV.cyl(g, 0.035, 0.05, hh, null, p0[0], hh / 2, p0[1], { seg: 5, material: stem });
+        MV.sph(g, 0.075, null, p0[0], hh + 0.06, p0[1], { material: disc, wseg: 5, hseg: 4 });
+        for (var k0 = 0; k0 < 8; k0++) {
+          var aa = k0 * (Math.PI / 4);
+          MV.cone(g, 0.045, 0.16, null, p0[0] + Math.cos(aa) * 0.1, hh + 0.06, p0[1] + Math.sin(aa) * 0.1,
+            { seg: 3, rx: Math.sin(aa) * 1.5, rz: -Math.cos(aa) * 1.5, material: petal, shadow: false });
+        }
+      }
+    } else if (sp === 1) {             // 튤립 — 잔 모양 꽃
+      var cols = [0xe2483c, 0xf2a03c, 0xf07aa8, 0xd24a7a];
+      for (i = 0; i < n; i++) {
+        var p1 = place(i, n, rr * 0.8);
+        MV.cyl(g, 0.022, 0.028, 0.42, null, p1[0], 0.21, p1[1], { seg: 5, material: stem });
+        MV.sph(g, 0.09, null, p1[0], 0.47, p1[1], { sy: 1.35, material: MV.mat(cols[i % 4], { rough: 0.8 }), wseg: 6, hseg: 5 });
+        MV.box(g, 0.19, 0.03, 0.19, null, p1[0], 0.3, p1[1], { material: stem, shadow: false });
+      }
+    } else if (sp === 2) {             // 라벤더 — 회록색 잎 + 보라 이삭
+      for (i = 0; i < n * 2; i++) {
+        var p2 = place(i, n * 2, rr);
+        MV.cyl(g, 0.018, 0.03, 0.5 + (i % 3) * 0.12, null, p2[0], (0.5 + (i % 3) * 0.12) / 2, p2[1], { seg: 4, material: MV.mat(0x8aa87a, { rough: 0.9 }) });
+        MV.sph(g, 0.06, null, p2[0], 0.62 + (i % 3) * 0.12, p2[1], { sy: 2.6, material: MV.mat(i % 2 ? 0x8a6ab8 : 0x9a7ac8, { rough: 0.85 }), wseg: 5, hseg: 4 });
+      }
+      MV.sph(g, rr * 0.9, null, 0, 0.12, 0, { sy: 0.35, material: MV.mat(0x7f9a6a, { rough: 0.95 }), wseg: 7, hseg: 4 });
+    } else if (sp === 3) {             // 코스모스 — 가는 줄기, 바람에 흔들리는 작은 꽃
+      for (i = 0; i < n; i++) {
+        var p3 = place(i, n * 1.4, rr);
+        var h3 = 0.75 + (i % 4) * 0.13;
+        MV.cyl(g, 0.014, 0.02, h3, null, p3[0], h3 / 2, p3[1], { seg: 4, material: stem });
+        MV.sph(g, 0.07, null, p3[0], h3 + 0.03, p3[1], { sy: 0.45, material: MV.mat([0xf28ab8, 0xf6f2e8, 0xe05a8a][i % 3], { rough: 0.85 }), wseg: 6, hseg: 4 });
+      }
+    } else {                            // 수국 — 낮은 덤불에 큰 꽃송이
+      MV.sph(g, rr * 0.75, null, 0, 0.3, 0, { sy: 0.55, material: MV.mat(0x4f8a4a, { rough: 0.92 }), wseg: 8, hseg: 5 });
+      for (i = 0; i < Math.max(4, n / 2); i++) {
+        var p4 = place(i, Math.max(4, n / 2), rr * 0.8);
+        MV.sph(g, 0.2, null, p4[0], 0.5 + (i % 2) * 0.08, p4[1],
+          { material: MV.mat([0x7a9ad8, 0x9a8ad0, 0xd88ab8][i % 3], { rough: 0.85 }), wseg: 6, hseg: 5 });
+      }
+    }
+    MV.flatten(g);
+    return g;
+  };
+
   MV.bench = function (x, z, ry) {
     MV.logProp('bench', x, z, 0.75);
     var g = MV.group(MV.root, x, 0, z, ry);

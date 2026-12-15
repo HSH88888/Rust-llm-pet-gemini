@@ -981,11 +981,23 @@
     // 팔 자세 — 감정의 tail/paw 를 집게 팔로 옮긴다.
     var fc = st.face || {};
     var pose = this.armPose(fc.tail || 'wag', fc.tailWag || 0.5, fc.paw || 0.2, now);
+    // v4.1.6 — 운전 중이면 **핸들을 잡은 자세**. 양팔을 앞으로 뻗어 살짝 안으로 모으고,
+    //  조향각(p.steer, 화면에서 60fps 로 계산)에 맞춰 왼팔·오른팔이 번갈아 앞뒤로 돌아간다
+    //  (= 핸들을 돌리는 손의 높이·앞뒤가 같이 움직이는 것).
+    var drive = p.driving ? 1 : 0;
+    var steer = drive ? clamp(p.steer || 0, -1, 1) : 0;
     for (var a = 0; a < this.arms.length; a++) {
       var arm = this.arms[a];
       var side = arm.userData.side;
-      arm.rotation.x = approach(arm.rotation.x, pose.x, 6, dt);
-      arm.rotation.z = approach(arm.rotation.z, pose.z * side + pose.sway * Math.sin(now * 0.001 * 6 + a), 6, dt);
+      var ax = pose.x, az = pose.z * side + pose.sway * Math.sin(now * 0.001 * 6 + a);
+      if (drive) {
+        // x 가 음수면 팔이 앞(+Z)으로 뻗는다. 조향 방향쪽 팔은 더 앞·아래로, 반대쪽은 뒤·위로.
+        //  -0.85 rad = 어깨에서 52° 앞·아래 — 손끝(0.44m)이 핸들 테두리에 닿는 각(카트 좌석 0.30m 기준).
+        ax = -0.85 + side * steer * 0.22;
+        az = -0.45 + side * steer * 0.10;
+      }
+      arm.rotation.x = approach(arm.rotation.x, ax, drive ? 8 : 6, dt);
+      arm.rotation.z = approach(arm.rotation.z, az, drive ? 8 : 6, dt);
     }
 
     // 궤도 바퀴 회전

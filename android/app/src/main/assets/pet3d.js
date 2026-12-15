@@ -669,6 +669,19 @@
   }
 
   // ------------------------------------------------------------ 놀이기구 애니메이션
+  // 롤러코스터 운행표 (v4.1.6) — 1바퀴 주행 + 승강장 정차.
+  //  예전에는 `t = c * 0.055` 로 쉬지 않고 돌아서, 타고 내릴 틈이 없었다(사용자 지적).
+  //  한 주기 = 정차 5.5초 + 주행 18.2초. 주행 구간은 **양 끝에서 속도가 0 인** 곡선
+  //  (사이클로이드: s - sin(2πs)/2π)으로 이어 출발·도착이 부드럽다.
+  var COASTER_DWELL = 5.5;          // 승강장(t=0) 정차(초)
+  var COASTER_LAP = 18.2;           // 한 바퀴 주행(초) — 예전 0.055/s 와 같은 평균 속도
+  var COASTER_CYCLE = COASTER_DWELL + COASTER_LAP;
+  function coasterProgress(clock) {
+    var u = ((clock % COASTER_CYCLE) + COASTER_CYCLE) % COASTER_CYCLE;
+    if (u < COASTER_DWELL) return 0;                  // 승강장에 서서 타고 내린다
+    var s = (u - COASTER_DWELL) / COASTER_LAP;
+    return s - Math.sin(s * Math.PI * 2) / (Math.PI * 2);
+  }
   var COASTER_T = 0;
   function animateRides(dt) {
     var c = app.clock;
@@ -679,7 +692,17 @@
       RIDES.ferris.wheel.updateMatrixWorld(true);
     }
     if (RIDES.carousel) { RIDES.carousel.spin.rotation.y = c * 0.5; RIDES.carousel.spin.updateMatrixWorld(true); }
-    if (RIDES.viking) RIDES.viking.ship.rotation.z = 0.36 + Math.sin(c * 0.62) * 0.5;
+    if (RIDES.viking) {
+      // v4.1.6 — 실제 바이킹의 **진자 운동**. 0(수직) 기준 좌우 대칭으로 흔들리고,
+      //  아래(0)에서 가장 빠르며 양쪽 최고점(±57°)에서 잠깐 멈추듯 느려진다.
+      //  주기 7.5초 = 진자 길이 12m·중력(2π√(L/g)) — 실제 대형 바이킹과 같은 결.
+      //  (예전 `0.36 + sin(c*0.62)*0.5` 는 중심이 0.36 만큼 치우쳐 한쪽으로만 크게 흔들렸다.)
+      var VK_A = 1.0, VK_W = 2 * Math.PI / 7.5;      // 진폭 1.0 rad ≈ 57° · 각진동수
+      var vk = VK_A * Math.sin(c * VK_W);
+      RIDES.viking.ship.rotation.z = vk;
+      RIDES.viking.angle = vk;
+      RIDES.viking.omega = VK_A * VK_W * Math.cos(c * VK_W);
+    }
     if (RIDES.drop) {
       var t = c % 26;
       var y = 13.0;
@@ -703,7 +726,8 @@
       // 예전엔 `rotation.y`(요)만 맞춰서 경사면에서도 차체가 수평으로 떠 있었다.
       // 규약: 열차 차체는 **+z 가 정면**, `rotation.order='YXZ'` → R = Ry(요)·Rx(피치).
       RIDES.coaster.cars.forEach(function (car, k) {
-        var t = ((c * 0.055 - k * 0.012) % 1 + 1) % 1;
+        var base = coasterProgress(c);
+        var t = ((base - k * 0.012) % 1 + 1) % 1;
         var pos = RIDES.coaster.curve.getPoint(t);
         var tan = RIDES.coaster.curve.getTangent(t);
         car.position.set(pos.x, pos.y + 0.16, pos.z);
@@ -716,16 +740,8 @@
         car.updateMatrixWorld(true); // 좌석(로봇)이 이 행렬로 자리를 잡는다
       });
     }
-    // 서킷 위 자동차 2대 — 트랙을 천천히 돈다.
-    // 규약: MV.makeCar 차체는 **+x 가 정면**이다(로봇은 +z 정면). 그래서 요 = atan2(-dz, dx).
-    // r = atan2(-dz, dx) 로 두면 차체 +x 가 (cos r, -sin r) = 진행 방향 (dx, dz) 을 그대로 본다.
-    app.parked.forEach(function (car, k) {
-      var p = (c * 0.012 + k * 0.5) % 1;
-      var q = circuitPoint(p);
-      var d = circuitDir(p);
-      car.position.set(q[0], 0, q[1]);
-      car.rotation.y = Math.atan2(-d[1], d[0]);
-    });
+    // 서킷 위 고정 더미 차 2대는 v4.1.6 에서 없앴다 — 트랙 위에 세워 둔 차가 주행을 막았고,
+    //  사용자가 사진으로 지적했다. 차고 앞·마을 주차장 차량(MV.makeCar)은 그대로 둔다.
   }
 
   // ------------------------------------------------------------ 신호 빛 구슬
@@ -823,12 +839,8 @@
     return [dx / d, dz / d];
   }
   (function buildCars() {
-    if (!MV.makeCar) return;
-    var cols = [0xe05a4a, 0x6fa8f0];
-    for (var k = 0; k < 2; k++) {
-      var c = MV.makeCar(0, 0, 0, cols[k]);
-      if (c) { c.scale.setScalar(1.0); app.parked.push(c); }
-    }
+    // v4.1.6 — 서킷 위를 도는 더미 차 2대는 없앴다(사용자 지적: 트랙 위 방해물).
+    //  app.parked 는 옛 검사 도구가 참조하므로 빈 배열로 남겨 둔다.
   })();
 
   // ------------------------------------------------------------ 시상대 · 시상식 (v4.1.2)
@@ -1498,7 +1510,7 @@
       if (car) {
         var v3 = new T.Vector3(0, 0.62, 0);
         car.localToWorld(v3);
-        var tan3 = RIDES.coaster.curve.getTangent(((c * 0.055 - k3 * 0.012) % 1 + 1) % 1);
+        var tan3 = RIDES.coaster.curve.getTangent(((coasterProgress(c) - k3 * 0.012) % 1 + 1) % 1);
         return {
           pos: v3,
           // 엔진 규약(방향각 + 90°)으로 돌려준다 — 좌석은 `face = π - yaw` 로 받는다.
@@ -1507,7 +1519,7 @@
           pitch: -Math.asin(clamp(tan3.y, -0.995, 0.995))
         };
       }
-      var t = ((c * 0.055 - k3 * 0.012) % 1 + 1) % 1;
+      var t = ((coasterProgress(c) - k3 * 0.012) % 1 + 1) % 1;
       var q = RIDES.coaster.curve.getPoint(t);
       var tan = RIDES.coaster.curve.getTangent(t);
       return {
@@ -1642,10 +1654,24 @@
           r.kart.position.set(g.position.x, g.position.y, g.position.z);
           // 카트 정면은 +X, 로봇 정면은 +Z — 로봇이 트랙 진행 방향을 보게 90° 돌린다(v4.1.0 수정).
           r.kart.rotation.y = r.face - Math.PI / 2;
+          // v4.1.6 — 핸들·앞바퀴 조향. 60fps 로 보간되는 r.face 의 **각속도**에서 조향각을 만든다
+          //  (스냅숏 0.5초가 아니라 화면 프레임 기준). 순간이동(0.5 rad 넘는 한 프레임)은 0 으로 본다.
+          var dF = wrapPi(r.face - (r.kartFace === undefined ? r.face : r.kartFace));
+          r.kartFace = r.face;
+          var yawRate = (dt > 1e-4 && Math.abs(dF) < 0.5) ? dF / dt : 0;
+          // face 가 커지면 왼쪽으로 도는 회전이다(카트 로컬 +Y 회전 = 왼쪽). 조향각도 같은 부호를 쓴다 —
+          //  +steer 면 앞바퀴가 왼쪽, 핸들도 왼쪽으로 돈다. 화면에서 핸들이 먼저 돌고 바퀴가 따라온다.
+          r.steer = approach(r.steer === undefined ? 0 : r.steer, clamp(yawRate * 1.8, -1, 1), 8, dt);
+          var ku = r.kart.userData || {};
+          if (ku.frontWheels) ku.frontWheels.forEach(function (hub) { hub.rotation.y = r.steer * 0.35; });
+          if (ku.rim) ku.rim.rotation.z = r.steer * 1.55;
+          p.steer = r.steer;         // 로봇 팔(robot.js)이 같은 조향각으로 핸들을 잡는다
           // 운전석 바닥(0.30m)에 발을 딛게 올린다.
           g.position.y += 0.30;
         } else if (r.kart) {
           r.kart.visible = false;
+          r.steer = 0;
+          if (p.steer) p.steer = 0;
         }
       }
       // 이름표·이모지는 로봇이 설 때만, 화면을 향하게(먼 대체 메시에는 붙이지 않는다).
@@ -2064,7 +2090,7 @@
       var list = (RIDES.coaster && RIDES.coaster.cars) || [];
       list.forEach(function (car, k) {
         var t = car.userData.t === undefined
-          ? ((app.clock * 0.055 - k * 0.012) % 1 + 1) % 1
+          ? ((coasterProgress(app.clock) - k * 0.012) % 1 + 1) % 1
           : car.userData.t;
         var tan = RIDES.coaster.curve.getTangent(t);
         var fwd = new T.Vector3(0, 0, 1).applyQuaternion(car.quaternion);
@@ -2133,6 +2159,47 @@
           errDeg: +(Math.acos(clamp(dot, -1, 1)) * 180 / Math.PI).toFixed(2) });
       });
       return out;
+    },
+    /** 바이킹 진자 — 시계를 옮겨 각도·각속도를 잰다(검사용). */
+    vikingAt: function (clock) {
+      app.clock = clock;
+      animateRides(0.016);
+      return { angle: +RIDES.viking.angle.toFixed(4), omega: +RIDES.viking.omega.toFixed(4) };
+    },
+    /** 롤러코스터 운행표 — 그 시각의 진행도(t)와 초당 진행도(정차면 0). */
+    coasterPath: function (clock) {
+      var t0 = coasterProgress(clock), t1 = coasterProgress(clock + 0.05);
+      app.clock = clock;
+      animateRides(0.016);
+      var car = RIDES.coaster.cars[0];
+      return {
+        t: +t0.toFixed(5), speedPerSec: +((t1 - t0) / 0.05).toFixed(5),
+        dwell: COASTER_DWELL, lap: COASTER_LAP, cycle: COASTER_CYCLE,
+        carY: car ? +car.position.y.toFixed(3) : null
+      };
+    },
+    /** 카트 조향 — 운전 중인 로봇의 조향각·앞바퀴 방향·좌우 팔 각(검사용). */
+    steering: function () {
+      return app.robots.map(function (r) {
+        if (!r || !r.kart || !r.kart.visible) return null;
+        var u = r.kart.userData || {};
+        var wheelDeg = null, rimDeg = null, hubYawDeg = null;
+        if (u.frontWheels && u.frontWheels[0]) {
+          var q = u.frontWheels[0].getWorldQuaternion(new T.Quaternion());
+          var v = new T.Vector3(1, 0, 0).applyQuaternion(q);
+          wheelDeg = +(Math.atan2(-v.z, v.x) * 180 / Math.PI).toFixed(2);
+          hubYawDeg = +(u.frontWheels[0].rotation.y * 180 / Math.PI).toFixed(2);
+        }
+        if (u.rim) rimDeg = +(u.rim.rotation.z * 180 / Math.PI).toFixed(1);
+        return {
+          id: r.data && r.data.id, name: r.data && r.data.name,
+          steer: r.steer === undefined ? null : +r.steer.toFixed(3),
+          wheelDeg: wheelDeg, hubYawDeg: hubYawDeg, rimDeg: rimDeg,
+          kartYaw: +(r.kart.rotation.y * 180 / Math.PI).toFixed(2),
+          armX: r.arms ? r.arms.map(function (a) { return +a.rotation.x.toFixed(3); }) : null,
+          armZ: r.arms ? r.arms.map(function (a) { return +a.rotation.z.toFixed(3); }) : null
+        };
+      }).filter(Boolean);
     },
     setCam: function (o) {
       if (o.tx !== undefined) app.cam.tx = o.tx;

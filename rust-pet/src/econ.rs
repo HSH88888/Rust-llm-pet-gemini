@@ -100,9 +100,9 @@ pub const HOUSE_NAMES: [&str; 10] = [
     "별장",
     "스마트 타워",
 ];
-/// 집 **모양** 템플릿 10종 — 단계(`house` 1..10)와 따로, 로봇이 성향에 맞는 모양을 고른다.
-/// 화면(`assets/houses.js`)의 10가지 빌더와 1:1로 맞춘다.
-pub const HOUSE_STYLES: [&str; 10] = [
+/// 집 **모양** 템플릿 20종 — 단계(`house` 1..10)와 따로, 로봇이 성향에 맞는 모양을 고른다.
+/// 화면(`assets/houses.js` 의 20가지 빌더·`MV.HOUSE_STYLE_NAMES`)과 **순서까지 1:1**로 맞춘다.
+pub const HOUSE_STYLES: [&str; 20] = [
     "아담 오두막",
     "기와집",
     "다락방 2층집",
@@ -113,6 +113,16 @@ pub const HOUSE_STYLES: [&str; 10] = [
     "모던 큐브",
     "한옥 처마집",
     "시계탑 저택",
+    "초가집",
+    "벽돌 2층집",
+    "북유럽 빨간집",
+    "검은 박공집",
+    "파란 지붕집",
+    "층층 다락집",
+    "아치 창집",
+    "돌담 집",
+    "발코니 탑집",
+    "베란다 별장",
 ];
 
 /// 집 모양 이름.
@@ -189,17 +199,17 @@ pub fn shop_goods(shop: usize) -> Vec<(&'static str, i64, String)> {
 }
 
 /// 성향에 맞는 집 모양 고르기 — 집을 올릴 때마다 이 중 하나를 다시 고른다.
-/// 같은 성향이라도 `seed` 로 두 가지 중 하나가 나와 이웃집과 겹치지 않는다.
+/// 같은 성향이라도 `seed` 로 네 가지 중 하나가 나와 이웃집과 겹치지 않는다(v4.1.6 — 20종).
 pub fn pick_house_style(key: &str, seed: u32) -> u8 {
-    let pair: [u8; 2] = match key {
-        "sleepy" | "easygoing" => [0, 6],
-        "hungry" | "caring" | "affectionate" => [1, 8],
-        "lively" | "curious" => [7, 2],
-        "mischief" => [2, 9],
-        "strict" => [3, 9],
-        _ => [5, 4],
+    let set: [u8; 4] = match key {
+        "sleepy" | "easygoing" => [0, 6, 10, 15],
+        "hungry" | "caring" | "affectionate" => [1, 8, 12, 19],
+        "lively" | "curious" => [7, 2, 14, 13],
+        "mischief" => [2, 9, 18, 16],
+        "strict" => [3, 9, 11, 17],
+        _ => [5, 4, 10, 12],
     };
-    pair[(seed as usize) % 2]
+    set[(seed as usize) % set.len()]
 }
 
 /// 집을 다음 단계로 올리는 값 — `HOUSE_COST[i]` 는 i단계 집을 가진 로봇이 다음 단계로 가는 값.
@@ -2409,6 +2419,37 @@ fn grouped(n: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v4.1.6 — 집 모양이 10종에서 20종으로 늘었다. 이름은 서로 달라야 하고,
+    /// 성향·씨앗 어떤 조합을 넣어도 0..20 안의 모양이 나와야 하며, 20종이 모두 한 번씩은 나와야 한다.
+    #[test]
+    fn house_styles_are_twenty_and_all_reachable() {
+        assert_eq!(HOUSE_STYLES.len(), 20);
+        let mut seen: Vec<&str> = HOUSE_STYLES.to_vec();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), HOUSE_STYLES.len(), "집 모양 이름이 겹칩니다");
+        let keys = [
+            "sleepy", "easygoing", "hungry", "caring", "affectionate",
+            "lively", "curious", "mischief", "strict", "other",
+        ];
+        let mut hit = [false; 20];
+        for k in keys.iter() {
+            for seed in 0..8u32 {
+                let s = pick_house_style(k, seed);
+                assert!(
+                    (s as usize) < HOUSE_STYLES.len(),
+                    "{k}/{seed} → 모양 {s} 가 범위 밖"
+                );
+                hit[s as usize] = true;
+            }
+        }
+        let missing: Vec<usize> = (0..20).filter(|i| !hit[*i]).collect();
+        assert!(missing.is_empty(), "한 번도 안 나오는 집 모양: {missing:?}");
+        // 이름으로 찾을 때도 마지막 모양까지 그대로 나온다.
+        assert_eq!(house_style_name(19), HOUSE_STYLES[19]);
+        assert_eq!(house_style_name(99), HOUSE_STYLES[19]);
+    }
 
     #[test]
     fn ten_million_stake_and_cheer_are_small_share() {

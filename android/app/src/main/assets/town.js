@@ -356,7 +356,7 @@
 
   // ---------------------------------------------------------------- 마을 조립
   MV.buildTown = function () {
-    MV.buildHouseTemplates();     // 집 모양 템플릿 10종(houses.js)
+    MV.buildHouseTemplates();     // 집 모양 템플릿 20종(houses.js · v4.1.6)
     buildPaths();
     MV.fountain();
 
@@ -844,9 +844,9 @@
       var owner = slot < 10 ? slot : (10 + (slot % 5));
       var house = MV.makeHouse(MV.root, {
         x: c[0], z: c[1], color: OWNER[owner % 10], lookAt: [CX, CZ], house: slot,
-        style: slot % 10
+        style: slot % 20
       });
-      MV.houses.push({ group: house, slot: slot, x: c[0], z: c[1], style: slot % 10 });
+      MV.houses.push({ group: house, slot: slot, x: c[0], z: c[1], style: slot % 20 });
     }
 
     MV.buildPlayground();
