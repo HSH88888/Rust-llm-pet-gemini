@@ -15,6 +15,8 @@ public final class WorldSnapshot {
     public float clock;
     public int selected;
     public String summary = "";
+    /** 방금 사용자가 시킨 일(차량 튜닝 등)의 결과 한 줄 — 한 번 띄운다(v4.1.4) */
+    public String toast = "";
     public final List<WorldPet> pets = new ArrayList<>();
     public final List<String> log = new ArrayList<>();
     public final List<Talk> talk = new ArrayList<>();
@@ -61,6 +63,7 @@ public final class WorldSnapshot {
         w.clock = MiniJson.f(m.get("clock"), 0f);
         w.selected = MiniJson.i(m.get("selected"), 0);
         w.summary = MiniJson.str(m.get("summary"), "");
+        w.toast = MiniJson.str(m.get("toast"), "");
         for (Object o : MiniJson.asArray(m.get("pets"))) w.pets.add(WorldPet.parse(o));
         for (Object o : MiniJson.asArray(m.get("log"))) {
             Map<String, Object> l = MiniJson.asObject(o);

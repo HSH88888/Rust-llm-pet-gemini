@@ -58,6 +58,15 @@ public final class WorldPet {
     public String motorName = "순정 모터";
     public int tires;
     public String tireName = "순정 타이어";
+    /** 지금 성능 — 최고 속도(m/s) · 코너링(g) · 가속(m/s²) (v4.1.4) */
+    public float carTop;
+    public float carGrip;
+    public float carAccel;
+    /** 다음 단계 값(원) — 0 이면 더 올릴 수 없다 */
+    public long carCost;
+    public long motorCost;
+    public long tireCost;
+    public long partCost;
     /** LLM 학습 숙련도 0..1 과 표시용 등급(1..6) */
     public float skill;
     public int skillLevel = 1;
@@ -172,6 +181,13 @@ public final class WorldPet {
         p.motorName = MiniJson.str(m.get("motorName"), "순정 모터");
         p.tires = MiniJson.i(m.get("tires"), 0);
         p.tireName = MiniJson.str(m.get("tireName"), "순정 타이어");
+        p.carTop = MiniJson.f(m.get("carTop"), 0f);
+        p.carGrip = MiniJson.f(m.get("carGrip"), 0f);
+        p.carAccel = MiniJson.f(m.get("carAccel"), 0f);
+        p.carCost = MiniJson.l(m.get("carCost"), 0L);
+        p.motorCost = MiniJson.l(m.get("motorCost"), 0L);
+        p.tireCost = MiniJson.l(m.get("tireCost"), 0L);
+        p.partCost = MiniJson.l(m.get("partCost"), 0L);
         p.skill = MiniJson.f(m.get("skill"), 0f);
         p.skillLevel = MiniJson.i(m.get("skillLevel"), 1);
         for (Object o : MiniJson.asArray(m.get("souvenirs"))) p.souvenirs.add(MiniJson.str(o, ""));

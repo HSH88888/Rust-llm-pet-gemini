@@ -1133,7 +1133,12 @@
     var g = w.grand;
     if (g && g.kind === 'car' && g.phase === 'run' && g.entrants) {
       for (var k = 0; k < g.entrants.length; k++) {
-        if (g.entrants[k].id === p.id) return g.entrants[k].progress;
+        if (g.entrants[k].id === p.id) {
+          // 결승선을 지난 차는 그 자리(결승선 바로 안쪽)에 서 있다 — 진행도가 laps 를 넘으면
+          //  `circuitPoint` 가 0 으로 감아 출발선에 순간이동한 것처럼 보인다(v4.1.4).
+          var laps = g.laps || 1;
+          return g.entrants[k].progress >= laps ? laps - 0.002 : g.entrants[k].progress;
+        }
       }
     }
     return -1;
@@ -1142,6 +1147,22 @@
   function circuitOffset(x, z, pg) {
     var c = circuitPoint(pg), d = circuitDir(pg);
     return (x - c[0]) * d[1] - (z - c[1]) * d[0];
+  }
+  /** 스냅숏이 알려 준 차선(m) — 좌표에서 재면 한 틱 늦은 좌표 때문에 코너에서 어긋난다(v4.1.4). */
+  function racerLane(w, p) {
+    var r = w.race;
+    if (r && r.kind === 'car' && r.phase === 'run') {
+      if (p.id === r.aId && r.laneA !== undefined) return r.laneA;
+      if (p.id === r.bId && r.laneB !== undefined) return r.laneB;
+    }
+    var g = w.grand;
+    if (g && g.kind === 'car' && g.phase === 'run' && g.entrants) {
+      for (var k = 0; k < g.entrants.length; k++) {
+        var e = g.entrants[k];
+        if (e.id === p.id && e.lane !== undefined) return e.lane;
+      }
+    }
+    return null;
   }
 
   // ------------------------------------------------------------ 스냅샷
@@ -1168,7 +1189,8 @@
       if (r.track) {
         var sx = (p.x || 0) * MV.S, sy = Math.max(0, p.y || 0) * MV.S, sz = (p.z || 0) * MV.S;
         var pg = racerProgress(w, p);
-        r.track.push(nowSec, sx, sy, sz, p.yaw || 0, pg, pg >= 0 ? circuitOffset(sx, sz, pg) : 0);
+        var ln = pg >= 0 ? racerLane(w, p) : null;
+        r.track.push(nowSec, sx, sy, sz, p.yaw || 0, pg, pg >= 0 ? (ln === null ? circuitOffset(sx, sz, pg) : ln) : 0);
       }
       // 집 모양 — 로봇이 집을 올려 새 템플릿을 고르면 그 집만 다시 짓는다.
       if (p.houseStyle !== undefined && MV.setHouseStyle) {
@@ -1652,29 +1674,29 @@
   canvas.addEventListener('touchmove', function (e) {
     e.preventDefault();
     if (e.touches.length >= 2) {
+      // ---- 두 손가락 = **각도·확대** (v4.1.4)
+      //  지도 앱처럼 한 손가락은 이동, 두 손가락만 회전·확대를 맡는다(사용자 요청).
       touch.multi = true;
       var d = dist2(e.touches[0], e.touches[1]);
       var a = angle2(e.touches[0], e.touches[1]);
       var mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
       var my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-      if (touch.dist > 4 && d > 4) {
-        var scale = d / touch.dist;
-        if (app.eye >= 0) {
-          // 1인칭에서는 확대 없이 시선만.
-        } else {
-          app.cam.dist = clamp(app.cam.dist / scale, 2.0, 420);
-        }
-      }
-      var da = wrapPi(a - touch.ang);
-      if (Math.abs(da) > 0.004 && Math.abs(da) < 0.6 && app.eye < 0) {
-        app.cam.az += da;
-      }
-      if (Math.abs(mx - touch.mx) > 0.5 || Math.abs(my - touch.my) > 0.5) {
-        if (app.eye >= 0) {
+      if (app.eye >= 0) {
+        // 1인칭에서는 두 손가락도 시선만 — 확대·지도 각도는 없다.
+        if (Math.abs(mx - touch.mx) > 0.5 || Math.abs(my - touch.my) > 0.5) {
           app.eyeLookYaw -= (mx - touch.mx) * 0.005;
           app.eyePitch = clamp(app.eyePitch + (my - touch.my) * 0.004, -0.9, 0.7);
-        } else {
-          panCamera(mx - touch.mx, my - touch.my);
+        }
+      } else {
+        if (touch.dist > 4 && d > 4) {
+          app.cam.dist = clamp(app.cam.dist / (d / touch.dist), 2.0, 420);
+        }
+        // 두 손가락을 비틀면 마을이 그 방향으로 돌아간다.
+        var da = wrapPi(a - touch.ang);
+        if (Math.abs(da) > 0.004 && Math.abs(da) < 0.6) app.cam.az += da;
+        // 두 손가락을 위아래로 끌면 내려다보는 각도(고도)가 바뀌다.
+        if (Math.abs(my - touch.my) > 0.5) {
+          app.cam.el = clamp(app.cam.el + (my - touch.my) * 0.006, 0.12, 1.45);
         }
       }
       touch.dist = d; touch.ang = a; touch.mx = mx; touch.my = my;
@@ -1685,18 +1707,14 @@
     var dx = t.clientX - touch.x, dy = t.clientY - touch.y;
     touch.x = t.clientX; touch.y = t.clientY;
     if (Math.abs(t.clientX - touch.startX) > 8 || Math.abs(t.clientY - touch.startY) > 8) touch.moved = true;
-    // v1.4.2(3e6b605) 한 손가락 회전 그대로 — 좌우도 세로도 같은 방향.
-    //   · 손가락을 12px 넘게 움직인 뒤부터 돈다(탭 지터 방지)
-    //   · 오른쪽으로 끌면 yaw 가 줄어 마을이 손가락을 따라 돈다
-    //   · 아래로 끌면 pitch(카메라 고도)가 커져 위에서 내려다본다 — v4.0.0 은 이 부호가 반대였다(사용자 제보)
-    //   · 속도 0.008rad/px, 세로 0.006rad/px, 고도 0.12~1.45rad (v1.4.2 값)
+    // ---- 한 손가락 = **지도 이동**(일반 시점) / 시선 돌리기(1인칭) (v4.1.4)
+    //   예전에는 반대였다 — 한 손가락이 각도를 돌리고 두 손가락이 지도를 밀었다.
     touch.acc += Math.abs(dx) + Math.abs(dy);
     if (app.eye >= 0) {
       app.eyeLookYaw -= dx * 0.005;
       app.eyePitch = clamp(app.eyePitch + dy * 0.004, -0.9, 0.7);
-    } else if (touch.acc > 12) {
-      app.cam.az -= dx * 0.008;
-      app.cam.el = clamp(app.cam.el + dy * 0.006, 0.12, 1.45);
+    } else if (dx !== 0 || dy !== 0) {
+      panCamera(dx, dy);
     }
   }, { passive: false });
   canvas.addEventListener('touchend', function (e) {

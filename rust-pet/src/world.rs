@@ -757,6 +757,8 @@ pub struct World {
     pub pending_absorb: Vec<(usize, usize, f32)>,
     /// 마지막으로 들은 말과 그 이유(저장하지 않음)
     pub heard: Option<Heard>,
+    /// 방금 사용자가 시킨 일(차량 튜닝 등)의 결과 한 줄 — 화면이 한 번 띄운다(v4.1.4).
+    pub toast_note: Option<String>,
 }
 
 /// [`Race`] 가 걸치지 않은지 확인하기 위한 도우미.
@@ -1328,6 +1330,7 @@ impl World {
             time_override: if cfg!(test) { Some(13.0) } else { None },
             pending_absorb: Vec::new(),
             heard: None,
+            toast_note: None,
         }
     }
 
@@ -1918,34 +1921,49 @@ impl World {
                 }
                 Phase::Run | Phase::Done => {
                     let progress = g.progress[k];
-                    let lane = g.lane(k);
-                    let (x, z) = g.kind.point(progress.rem_euclid(1.0), lane * 0.8);
+                    let laps = g.laps as f32;
+                    // 결승선을 지난 차는 트랙을 비우고 흰 선 밖 때문으로 물러난다 —
+                    //  달리는 차와 섞이지 않게(시작선으로 돌아가 보이지도 않게).
+                    let (vis, lane) = if progress >= laps {
+                        let shoulder = if g.kind == TrackKind::Car {
+                            crate::layout::CAR_HALF_WIDTH + 1.6
+                        } else {
+                            g.lane(k) // 맨몸 달리기는 트랙 옆으로 벗어나지 않는다
+                        };
+                        ((progress - 0.002).rem_euclid(1.0), shoulder)
+                    } else {
+                        (progress.rem_euclid(1.0), g.lane(k))
+                    };
+                    let (x, z) = g.kind.point_offset(vis, lane);
                     let p = &mut self.pets[i];
                     p.pos[0] = x;
                     p.pos[2] = z;
                     p.pos[1] = ((clock * 5.4 + i as f32).sin().abs()) * 0.05;
-                    p.yaw = g.kind.yaw(progress.rem_euclid(1.0));
+                    p.yaw = g.kind.yaw(vis);
                     p.target = [x, 0.0, z];
                     p.vel = [0.0; 3];
                     p.driving = g.kind == TrackKind::Car && p.wallet.has_car();
                     p.energy = (p.energy - dt * 0.0008).clamp(0.0, 1.0);
-                    p.hint = format!("{}는 그랑프리 {}바퀴째예요", p.name, g.lap_no(k));
+                    p.hint = if progress >= laps {
+                        format!("{}는 결승선을 지났어요", p.name)
+                    } else {
+                        format!("{}는 그랑프리 {}바퀴째예요", p.name, g.lap_no(k))
+                    };
                     return;
                 }
             }
         }
 
         // ---- 1:1 내기 — 두 주자는 트랙이 데리고 간다.
-        let race_hint = self
-            .race
-            .as_ref()
-            .and_then(|r| r.slot_of(i).map(|slot| (slot, r.phase, r.lap_phase(slot), r.kind)));
-        if let Some((slot, phase, progress, kind)) = race_hint {
+        let race_hint = self.race.as_ref().and_then(|r| {
+            r.slot_of(i)
+                .map(|slot| (slot, r.phase, r.lap_phase(slot), r.kind, r.lanes[slot]))
+        });
+        if let Some((slot, phase, progress, kind, lane)) = race_hint {
             let p = &mut self.pets[i];
-            let lane = if slot == 0 { 1.0 } else { -1.0 };
             match phase {
                 Phase::Run | Phase::Done => {
-                    let (x, z) = kind.point(progress, lane);
+                    let (x, z) = kind.point_offset(progress, lane);
                     p.pos[0] = x;
                     p.pos[2] = z;
                     p.pos[1] = ((clock * 5.2 + i as f32).sin().abs()) * 0.06;
@@ -2901,6 +2919,8 @@ impl World {
         );
         race.runners = runners;
         race.speed = speed;
+        // 바퀴 수는 두 차의 **실제 평균** 속도로 정한다 — 12~18바퀴, 10~15분(v4.1.4).
+        race.laps = econ::laps_for_runners(kind, &race.runners);
         race.bets = bets;
         race.note = format!("{} vs {} · {}", self.pets[a].name, self.pets[b].name, kind.label());
         let cheer_line = if race.bets.is_empty() {
@@ -3795,6 +3815,103 @@ impl World {
         );
     }
 
+    /// 사용자가 직접 시키는 **차량 튜닝**(v4.1.4) — 고른 로봇의 차를 한 단계 올린다.
+    ///
+    /// `part` 0 = 차 사기/교체(차고), 1 = 모터, 2 = 타이어, 3 = 로봇 부품(수리소).
+    /// 값은 로봇이 스스로 살 때와 같은 표(`econ::Plan::price`)를 쓴다. 돈이 모자라면 아무것도
+    /// 바꾸지 않고 이유를 돌려준다 — 화면(`PetHud` 튜닝 패널)이 그 한 줄을 띄운다.
+    pub fn tune_car(&mut self, i: usize, part: u8) -> String {
+        let msg = self.tune_car_inner(i, part);
+        self.toast_note = Some(msg.clone());
+        msg
+    }
+
+    fn tune_car_inner(&mut self, i: usize, part: u8) -> String {
+        if i >= PET_COUNT {
+            return "그 로봇은 없어요".to_string();
+        }
+        let w = self.pets[i].wallet;
+        let plan = match part {
+            0 => match w.next_car_cost() {
+                Some(_) => econ::Plan::Car(w.car + 1),
+                None => return format!("{}는 이미 슈퍼카예요", self.pets[i].name),
+            },
+            1 => match w.next_motor_cost() {
+                Some(_) => econ::Plan::Motor(w.motor + 1),
+                None if w.car == 0 => return format!("{}는 아직 차가 없어요 — 차부터 사 주세요", self.pets[i].name),
+                None => return format!("{}의 모터는 이미 터보 모터예요", self.pets[i].name),
+            },
+            2 => match w.next_tire_cost() {
+                Some(_) => econ::Plan::Tires(w.tires + 1),
+                None if w.car == 0 => return format!("{}는 아직 차가 없어요 — 차부터 사 주세요", self.pets[i].name),
+                None => return format!("{}의 타이어는 이미 슬릭 타이어예요", self.pets[i].name),
+            },
+            3 => match w.next_part_cost() {
+                Some(_) => econ::Plan::Parts(w.parts + 1),
+                None => return format!("{}의 로봇 부품은 이미 레이싱 다리예요", self.pets[i].name),
+            },
+            _ => return "그런 튜닝은 없어요".to_string(),
+        };
+        let price = plan.price();
+        if w.money < price {
+            return format!(
+                "돈이 모자라요 — {} 필요한데 {}밖에 없어요",
+                econ::short_money(price),
+                econ::short_money(w.money)
+            );
+        }
+        let name = self.pets[i].name;
+        match plan {
+            econ::Plan::Parts(_) => {
+                self.consume_goods(3, 2);
+            }
+            _ => {
+                self.consume_goods(1, 2);
+            }
+        }
+        {
+            let p = &mut self.pets[i];
+            p.wallet.money -= price;
+            plan.apply(&mut p.wallet);
+            p.shop_ready = self.clock + 12.0;
+            p.hint = format!("{}는 '{}' 튜닝을 마쳤어요", name, plan.name());
+            set_state(p, 4 * VARIANT_COUNT + 2, 0.74);
+            p.say_until = self.clock + 10.0;
+        }
+        self.factory_vault += price;
+        self.factory_in += price;
+        match plan {
+            econ::Plan::Car(_) => {
+                self.cars_sold += 1;
+                self.record(DealKind::Vehicle, i, MERCHANT, None, plan.name().to_string(), -price);
+            }
+            _ => {
+                self.tunes_done += 1;
+                self.record(DealKind::Tune, i, MERCHANT, None, plan.name().to_string(), -price);
+            }
+        }
+        let line = self.speak(i, voice::SIT_TUNE);
+        self.push_log(
+            i,
+            MERCHANT,
+            format!(
+                "{}: {} · 수리소에서 '{}' 튜닝 완료 · {}",
+                name,
+                line,
+                plan.name(),
+                econ::short_money(price)
+            ),
+        );
+        let speed = self.pets[i].wallet.car_top_speed();
+        format!(
+            "{} → {} 완료! 최고 속도 {:.1} m/s ({}원 썼어요)",
+            plan.name(),
+            self.pets[i].wallet.car_name(),
+            speed,
+            econ::short_money(price)
+        )
+    }
+
     /// 놀이공원에서 기구를 다 탔다 — 값을 내고 기념품을 받으며 기운과 기분을 회복한다.
     fn finish_park(&mut self, i: usize) {
         let ride = self.pets[i].ride.take().unwrap_or(Ride::Ferris);
@@ -4114,7 +4231,8 @@ impl World {
         });
 
         let laps = if kind == TrackKind::Car {
-            // 실제 레이스처럼 40~50바퀴(v4.1.2)
+            // 주자 성향을 만든 뒤 필드 속도로 다시 잡는다(12~18바퀴). 여기서는 난수 흐름을
+            //  예전과 같게 두려고 한 번 뽑아 둔다 — 저장된 마을·테스트가 같은 길을 걷게.
             layout::CAR_LAPS_MIN + self.rng.below((layout::CAR_LAPS_MAX - layout::CAR_LAPS_MIN + 1) as usize) as u8
         } else {
             20 + (self.rng.below(11) as u8) // 맨몸은 20~30바퀴
@@ -4143,6 +4261,10 @@ impl World {
                 r3,
             );
             gp.speed[slot] = gp.runners[slot].base;
+        }
+        // 자동차 그랑프리 바퀴 수 — 주자들의 실제 평균 속도로 12~18바퀴(약 10~15분, v4.1.4).
+        if kind == TrackKind::Car {
+            gp.laps = econ::laps_for_runners(kind, &gp.runners);
         }
         gp.bets = self.decide_grand_cheers(&gp);
         gp.note = format!(
@@ -6090,8 +6212,8 @@ mod tests {
         let gp = w.grand_prix.clone().expect("grand prix");
         assert_eq!(gp.kind, TrackKind::Car, "차가 넷 이상이면 자동차 그랑프리");
         assert!(gp.entrants.iter().all(|i| w.pets[*i].wallet.has_car()));
-        // v4.1.2 — 자동차 그랑프리는 실제 레이스처럼 40~50바퀴.
-        assert!((40..=50).contains(&gp.laps), "{}바퀴", gp.laps);
+        // v4.1.4 — 자동차 그랑프리는 필드 속도에 맞춰 12~18바퀴(10~15분).
+        assert!((12..=18).contains(&gp.laps), "{}바퀴", gp.laps);
         // 그리고 그 바퀴를 폰에서 기다릴 만한 시간 안에 돈다.
         let mut guard = 0;
         while w.grand_prix.as_ref().map(|g| g.phase) != Some(Phase::Done) {
@@ -6100,8 +6222,45 @@ mod tests {
             assert!(guard < 20_000, "그랑프리가 끝나야 한다");
         }
         let spent = guard as f32 * 0.5;
-        eprintln!("자동차 그랑프리 {laps}바퀴 → {spent:.0}초", laps = gp.laps);
-        assert!(spent < 700.0, "자동차 그랑프리가 {spent}초 — 폰에서 너무 길다");
+        eprintln!("자동차 그랑프리 {laps}바퀴 → {spent:.0}초 ({:.1}분)", spent / 60.0, laps = gp.laps);
+        assert!(spent > 480.0 && spent < 1_000.0, "자동차 그랑프리가 {spent}초 — 10~15분이어야 한다");
+    }
+
+    /// v4.1.4 — 사용자가 고른 로봇의 차를 직접 튜닝한다(돈이 나가고 성능이 오른다).
+    #[test]
+    fn a_player_can_tune_a_chosen_robot_car() {
+        let mut w = World::new();
+        w.pets[0].wallet.money = 4_000_000;
+        // 차가 없으면 모터를 못 올린다 — 차부터 사라고 알려 준다.
+        let msg = w.tune_car(0, 1);
+        assert!(msg.contains("차"), "{msg}");
+        assert_eq!(w.pets[0].wallet.motor, 0);
+        // 차 사기.
+        let msg = w.tune_car(0, 0);
+        assert_eq!(w.pets[0].wallet.car, 1, "{msg}");
+        assert_eq!(w.pets[0].wallet.money, 4_000_000 - crate::econ::CAR_COST[1], "{msg}");
+        // 모터 — 최고 속도가 실제로 오른다.
+        let before = w.pets[0].wallet.car_top_speed();
+        let msg = w.tune_car(0, 1);
+        assert_eq!(w.pets[0].wallet.motor, 1, "{msg}");
+        assert!(w.pets[0].wallet.car_top_speed() > before, "{before} → {}", w.pets[0].wallet.car_top_speed());
+        // 타이어 — 그립이 오른다.
+        let grip = w.pets[0].wallet.car_grip();
+        w.tune_car(0, 2);
+        assert_eq!(w.pets[0].wallet.tires, 1);
+        assert!(w.pets[0].wallet.car_grip() > grip);
+        // 돈이 모자라면 아무것도 바꾸지 않는다.
+        w.pets[0].wallet.money = 10_000;
+        let msg = w.tune_car(0, 3);
+        assert!(msg.contains("돈"), "{msg}");
+        assert_eq!(w.pets[0].wallet.parts, 0);
+        // 장부에 튜닝·차 구매가 남는다(마을 돈이 사라지지 않게 공장 금고로 간다).
+        assert!(w.deals.iter().any(|d| d.kind == DealKind::Vehicle));
+        assert!(w.deals.iter().any(|d| d.kind == DealKind::Tune));
+        assert!(w.factory_vault > 0);
+        // 범위 밖은 조용히 거절.
+        assert!(w.tune_car(99, 0).contains("없"));
+        assert!(w.tune_car(0, 9).contains("없"));
     }
 
     #[test]
@@ -6319,11 +6478,16 @@ mod solar_tests {
         //  로봇은 그 자리에 멈춰 선 것으로 본다 — 트랙 밖으로 걸어가려다 길이 없어 서 있는
         //  자리라, 카트를 몰고 다니는 게 아니다(v4.1.3).
         let south_band = |p: &Pet| p.pos[2] > layout::CIRCUIT_CZ + 8.0;
+        // 그랑프리가 끝난 직후 1:1 자동차 레이싱이 새로 열릴 수 있다 — 그 둘은 정상이다.
+        let racers: Vec<usize> = match &w.race {
+            Some(r) if r.kind == TrackKind::Car => vec![r.a, r.b],
+            _ => Vec::new(),
+        };
         let still: Vec<String> = w
             .pets
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.driving && !south_band(p) && car_track_gap(p.pos[0], p.pos[2]) < 6.0)
+            .filter(|(i, p)| !racers.contains(i) && p.driving && !south_band(p) && car_track_gap(p.pos[0], p.pos[2]) < 6.0)
             .map(|(i, p)| {
                 format!(
                     "{}({:?},gap {:.1},pos {:.1}/{:.1})",

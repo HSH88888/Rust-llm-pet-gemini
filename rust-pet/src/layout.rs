@@ -551,23 +551,61 @@ fn in_infield(x: f32, z: f32) -> Option<(f32, f32)> {
 pub const CIRCUIT_CX: f32 = -10.0;
 pub const CIRCUIT_CZ: f32 = 60.0;
 /// 서킷 노면 반폭 — 자동차 두 대가 나란히 달린다(시안 3.4).
+///
+/// 화면(`assets/works.js` 의 `CIRCUIT_HW = 3.4`)과 **같은 값**이다 — 흰 테두리선은
+/// 중심선에서 `CAR_HALF_WIDTH - 0.28` 에 그려지므로, 차는 그보다 안쪽으로만 달려야 한다.
 pub const CAR_HALF_WIDTH: f32 = 3.4;
-/// 두 차의 차선 간격(가운데에서 ±).
+/// (옛 값) 두 차의 차선 간격 — 이제 경주차는 `car_lane()` 미터 차선을 쓴다.
 pub const CAR_LANE: f32 = 1.25;
+
+/// 경주 카트 한 대의 차체 길이·폭(m) — 화면(`works.js` 의 `MV.makeKart`)의 1.9 × 1.26 m 에
+/// 범퍼·스포일러 여유를 더한 값. 차 두 대가 이 상자 안에서 겹치면 3D 화면에서도 겹친다.
+pub const CAR_BODY_LEN: f32 = 2.2;
+pub const CAR_BODY_W: f32 = 1.4;
+/// 트랙 흰 선까지 남기는 여유 — 차체 반폭 0.7 m + 0.35 m.
+pub const CAR_EDGE_MARGIN: f32 = 1.05;
+/// 중심선에서 차가 갈 수 있는 가장 먼 거리(m). 반폭 3.4 − 여유 1.05 = **2.35 m**.
+/// 이 밖으로 나가면 차체가 흰 선을 밟는다 — `keep_apart` 가 매 틱 되돌린다.
+pub const CAR_LANE_LIMIT: f32 = CAR_HALF_WIDTH - CAR_EDGE_MARGIN;
+/// 나란히 달리는 차선 간격 — 차체 폭 1.4 + 여유 0.5 = **1.9 m**.
+pub const CAR_LANE_STEP: f32 = 1.9;
+/// 서킷에 나란히 있는 차선 수(중심 −1.9 · 0 · +1.9).
+pub const CAR_LANE_COUNT: usize = 3;
+/// 출발 그리드 줄 간격 — 앞차 바로 뒤에 붙지 않게 차체 길이 + 0.6 m.
+pub const CAR_GRID_GAP: f32 = CAR_BODY_LEN + 0.6;
+/// 차선을 바꾸는 속도(m/s) — 1.9 m 를 1.6초에 옆으로 비켜 간다(0.5초 스냅숏에서도 부드럽다).
+pub const CAR_LANE_RATE: f32 = 1.2; 
+/// `k`번째 차선의 중심선 기준 위치(m) — −1.9 · 0 · +1.9.
+pub fn car_lane(k: usize) -> f32 {
+    (k as f32 - (CAR_LANE_COUNT as f32 - 1.0) * 0.5) * CAR_LANE_STEP
+}
+/// 진행도·차선(미터) 위의 한 점 — `lane` 이 **미터**라는 것만 `car_track_point` 와 다르다.
+pub fn car_track_at(progress: f32, offset_m: f32) -> (f32, f32) {
+    let (x, z) = circuit_point(progress);
+    let (dx, dz) = circuit_dir(progress);
+    (x + dz * offset_m, z - dx * offset_m)
+}
+/// 좌표가 중심선에서 차선 방향으로 얼마나 떨어졌는가(m) — `car_track_at` 의 역.
+pub fn car_track_offset(x: f32, z: f32, progress: f32) -> f32 {
+    let (cx, cz) = circuit_point(progress);
+    let (dx, dz) = circuit_dir(progress);
+    (x - cx) * dz - (z - cz) * dx
+}
 /// 자동차 한 바퀴 길이(m) — 중심선 실제 길이(`car_lap_length()` 로 검산).
 pub const CAR_LAP_LENGTH: f32 = 402.0;
 /// 피트 레인 — 결승선 북쪽 스트레이트 앞.
 pub const PIT_LANE: ((f32, f32), (f32, f32)) = ((-76.0, 45.2), (-21.0, 45.2));
 pub const PIT_Z: f32 = 42.7;
-/// 자동차 1:1 레이싱은 **45바퀴** — 실제 레이스처럼 오래 달린다(v4.1.2).
+/// 자동차 1:1 레이싱은 **15바퀴(12~18바퀴 중)** — 402m 서킷을 초속 6~10m 로 달려
+/// 약 **10~15분**에 끝난다(v4.1.4).
 ///
-/// v4.1.1 까지는 두 바퀴라 40~110초 만에 끝났다(사용자: "레이싱은 실제처럼 한 40, 50바퀴").
-/// 45바퀴 × 402m = 18km 이고, 폰에서 기다리지 않도록 시뮬레이션을 `econ::CAR_RACE_SCALE`
-/// 배속으로 돌린다(3~6분). 바퀴 수만 늘리고 배속을 안 하면 20~40분이 걸린다.
-pub const CAR_LAPS: u8 = 45;
-/// 그랑프리(자동차)가 도는 바퀴 수 범위 — 40~50바퀴.
-pub const CAR_LAPS_MIN: u8 = 40;
-pub const CAR_LAPS_MAX: u8 = 50;
+/// v4.1.2~4.1.3 은 45바퀴(18km)를 5배속으로 3~6분에 끝냈는데, 차가 초속 40~125m 로
+/// 휙휙 지나가 레이스처럼 보이지 않았다(사용자: "걸어가는 속력보다 한 서너 배 빨라야지").
+/// 이제 실제 속도(1배속)로 12~18바퀴를 돈다 — 한 바퀴 402m ÷ 초속 7m ≈ 57초.
+pub const CAR_LAPS: u8 = 15;
+/// 그랑프리(자동차)가 도는 바퀴 수 범위 — **12~18바퀴**(약 10~15분).
+pub const CAR_LAPS_MIN: u8 = 12;
+pub const CAR_LAPS_MAX: u8 = 18;
 
 // ---------------------------------------------------------------- 시상대(포디움)
 
@@ -779,10 +817,14 @@ pub fn car_yaw(progress: f32) -> f32 {
     dz.atan2(dx) + PI / 2.0
 }
 
-/// 결승선 앞 출발 자리(차선별).
+/// 결승선 앞 출발 자리(차선별) — 차체가 겹치지 않게 좌우로 반 차선씩 비켜 선다.
 pub fn car_start_point(slot: usize) -> (f32, f32) {
-    let lane = if slot == 0 { 1.0 } else { -1.0 };
-    car_track_point(0.996, lane)
+    let lane = if slot == 0 {
+        CAR_LANE_STEP * 0.5
+    } else {
+        -CAR_LANE_STEP * 0.5
+    };
+    car_track_at(0.996, lane)
 }
 
 /// 자동차 서킷 결승선.

@@ -311,4 +311,32 @@ public class WorldSnapshotTest {
             assertNotNull(expected.getMessage());
         }
     }
+
+    /** v4.1.4 — 차량 튜닝에 쓰는 성능·다음 값·결과 한 줄이 그대로 읽힌다. */
+    @Test
+    public void parsesTheCarTuningNumbersAndTheToastLine() {
+        WorldSnapshot w = WorldSnapshot.parse("{\"ok\":true,\"toast\":\"터보 모터 → 세단 완료!\",\"pets\":["
+                + "{\"id\":0,\"name\":\"모모\",\"car\":3,\"carName\":\"세단\",\"motor\":1,"
+                + "\"motorName\":\"튜닝 모터\",\"tires\":2,\"tireName\":\"스포츠 타이어\",\"parts\":1,"
+                + "\"partsName\":\"강화 발\",\"carTop\":8.06,\"carGrip\":0.94,\"carAccel\":7.2,"
+                + "\"carCost\":4000000,\"motorCost\":2600000,\"tireCost\":1900000,\"partCost\":900000,"
+                + "\"money\":5000000}]}");
+        WorldPet p = w.pet(0);
+        assertEquals(3, p.car);
+        assertEquals("세단", p.carName);
+        assertEquals(8.06f, p.carTop, 1e-4f);
+        assertEquals(0.94f, p.carGrip, 1e-4f);
+        assertEquals(7.2f, p.carAccel, 1e-4f);
+        assertEquals(4000000L, p.carCost);
+        assertEquals(2600000L, p.motorCost);
+        assertEquals(1900000L, p.tireCost);
+        assertEquals(900000L, p.partCost);
+        assertEquals("터보 모터 → 세단 완료!", w.toast);
+        // 차가 없으면 성능은 0, 다음 차 값만 남는다(화면이 '차 사기' 단추를 켠다).
+        WorldSnapshot none = WorldSnapshot.parse("{\"ok\":true,\"pets\":[{\"id\":0,\"car\":0,"
+                + "\"carTop\":0,\"motorCost\":0,\"tireCost\":0,\"carCost\":250000}]}");
+        assertEquals(0f, none.pet(0).carTop, 1e-6f);
+        assertEquals(250000L, none.pet(0).carCost);
+        assertEquals(0L, none.pet(0).motorCost);
+    }
 }

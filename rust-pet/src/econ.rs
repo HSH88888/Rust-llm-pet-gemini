@@ -65,16 +65,15 @@ pub const GRAND_ENTRY_SHARE_BPS: i64 = 3500;
 /// 그랑프리도 이만큼 걸러 한 번씩 열린다(초).
 pub const GRAND_INTERVAL: f32 = 2_700.0;
 
-// ---------------------------------------------------------------- 자동차 경기 배속 (v4.1.2)
+// ---------------------------------------------------------------- 자동차 경기 배속 (v4.1.2 → v4.1.4)
 
-/// 자동차 경주(1:1·그랑프리)의 시뮬레이션 배속 — 45바퀴를 폰에서 몇 분 안에 보여 준다.
+/// 자동차 경주(1:1·그랑프리)의 시뮬레이션 배속 — 이제 **1배속**(실제 속도 그대로).
 ///
-/// v4.1.1 까지는 자동차 1:1 이 **두 바퀴**였고 40~110초에 끝났다. 이제 45바퀴(18km)다.
-/// 배속 없이 그대로 돌리면 마을 차들 평균 8~20m/s 로 **15~40분**이 걸리고, 그동안
-/// 참가 로봇이 마을 일을 못 한다. 그래서 엔진은 실제 시간 대비 이만큼 빠르게 달린다:
-/// 45바퀴 · 평균 8~14m/s → 1300~2400초 ÷ 5 = **4~8분**(화면에서는 차가 40~70m/s 로 지나간다).
-/// 바퀴 수·배속을 바꾸면 `a_car_race_takes_minutes_not_hours` 테스트가 같이 검산한다.
-pub const CAR_RACE_SCALE: f32 = 5.0;
+/// v4.1.2~4.1.3 은 45바퀴를 폰에서 5분 안에 보여 주려고 5배속으로 돌렸다. 그래서 차가 화면에서
+/// 초속 40~125m 로 지나가 `휙휙` 트랙을 돌았다(사용자: "걸어가는 속력보다 한 서너 배 빨라야지").
+/// v4.1.4 는 차 속도를 보행(1.8~2.4 m/s)의 3~4배인 **초속 6~10.5m** 로 낮추고, 바퀴 수도
+/// 12~18바퀴로 줄여 **10~15분**에 끝나는 진짜 레이스를 보여 준다(1배속).
+pub const CAR_RACE_SCALE: f32 = 1.0;
 
 /// 상가 판매 대금 중 상인(장돌)이 갖는 수수료 몫 — 18%. 나머지 82%는 협동조합 공장 금고로.
 pub const FACTORY_FEE_BPS: i64 = 1_800;
@@ -233,7 +232,11 @@ pub const CAR_NAMES: [&str; 7] = ["없음", "스쿠터", "경차", "세단", "�
 /// 자동차 값 — `CAR_COST[grade]` 는 그 등급 차를 사는 값.
 pub const CAR_COST: [i64; 7] = [0, 250_000, 800_000, 1_800_000, 4_000_000, 7_200_000, 13_000_000];
 /// 자동차의 최고 속도(m/s) — 등급이 높을수록 빠르다.
-pub const CAR_TOP: [f32; 7] = [0.0, 8.0, 11.0, 14.0, 18.0, 21.0, 25.0];
+///
+/// v4.1.3 까지는 초속 8~25m(5배속과 겹쳐 초속 40~125m)였는데, 걸어가는 로봇(1.8~2.4 m/s)의
+/// 10~50배라 레이스가 아니라 총알처럼 보였다. v4.1.4 는 보행의 **3~4배인 초속 6~10.5m**로
+/// 등급을 다시 벌렸다 — 스쿠터 6.0 · 경차 6.8 · 세단 7.6 · 스포츠카 8.5 · 랠리카 9.4 · 슈퍼카 10.5.
+pub const CAR_TOP: [f32; 7] = [0.0, 6.0, 6.8, 7.6, 8.5, 9.4, 10.5];
 /// 자동차의 코너링 그립(횡가속도 g) — 등급이 높을수록 코너를 빨리 돈다.
 pub const CAR_GRIP: [f32; 7] = [0.0, 0.55, 0.68, 0.8, 1.0, 1.15, 1.32];
 /// 자동차의 가속(m/s²).
@@ -646,6 +649,14 @@ impl TrackKind {
         }
     }
 
+    /// 진행도 → 좌표, 차선을 **미터**로 준다(경주차 전용 — v4.1.4).
+    pub fn point_offset(self, p: f32, offset_m: f32) -> (f32, f32) {
+        match self {
+            TrackKind::Foot => track_point(p, offset_m / crate::layout::LANE_OFFSET),
+            TrackKind::Car => crate::layout::car_track_at(p, offset_m),
+        }
+    }
+
     /// 진행도 → 달리는 방향 yaw.
     pub fn yaw(self, p: f32) -> f32 {
         match self {
@@ -743,6 +754,232 @@ impl Runner {
     }
 }
 
+/// 길이 대신 **시간**으로 레이스를 정한다 — 이 필드 속도면 몇 바퀴를 돌아야 10~15분인가.
+///
+/// v4.1.3 은 45바퀴 고정 + 5배속이었고, v4.1.4 는 실제 속도(초속 6~10.5m)로 돌리므로
+/// 고정 바퀴 수로는 판마다 길이가 8~18분으로 들쭉날쭉해진다. 그래서 필드의 평균 속도를
+/// 보고 **12~18바퀴** 사이에서 고른다 — 느린 판은 짧게, 빠른 판은 길게.
+const CAR_RACE_TARGET: f32 = 780.0;
+
+/// `speed`(필드 평균 m/s)면 몇 바퀴를 도는가 — 목표 14분 30초, 12~18바퀴.
+pub fn laps_for(kind: TrackKind, speed: f32) -> u8 {
+    match kind {
+        TrackKind::Foot => kind.laps(),
+        TrackKind::Car => {
+            let v = speed.max(3.0);
+            let n = (CAR_RACE_TARGET * v / kind.lap_len().max(1.0)).round() as i32;
+            n.clamp(
+                crate::layout::CAR_LAPS_MIN as i32,
+                crate::layout::CAR_LAPS_MAX as i32,
+            ) as u8
+        }
+    }
+}
+
+/// 이 주자가 이 트랙을 도는 **실제 평균 속도**(m/s) — 직선·코너 60군데의 목표 속도를 모은다.
+///
+/// 최고 속도만 보면 코너가 많은 서킷에서 실제보다 15~20% 높게 나온다(타이어가 없으면 특히).
+pub fn expected_lap_speed(kind: TrackKind, r: &Runner) -> f32 {
+    let n = 60;
+    let mut sum = 0.0f32;
+    for k in 0..n {
+        sum += r.target(kind, k as f32 / n as f32, 0.0);
+    }
+    sum / n as f32
+}
+
+/// 주자들의 실제 평균 속도로 바퀴 수를 정한다 — 10~15분.
+pub fn laps_for_runners(kind: TrackKind, runners: &[Runner]) -> u8 {
+    if runners.is_empty() {
+        return laps_for(kind, 0.0);
+    }
+    let mean = runners.iter().map(|r| expected_lap_speed(kind, r)).sum::<f32>() / runners.len() as f32;
+    laps_for(kind, mean)
+}
+
+/// 서킷 차선 · 충돌 회피 (v4.1.4)
+//
+// 경주차는 이제 **차선 위를 달린다**. 차선은 중심선에서 −1.9 · 0 · +1.9 m 세 개이고,
+// 트랙 반폭 3.4 m 안에서 차체(폭 1.4 m)가 흰 선을 밟지 않는 자리다(`layout::CAR_LANE_*`).//
+// 빠른 차가 느린 차 뒤에 붙으면 빈 옆 차선으로 부드럽게 비켜 추월하고, 옆도 막혔으면
+// 앞차 속도에 맞춰 따라간다. 그래도 한 틱(0.5초)에 3~5m 를 가므로 마지막에는 **자리로
+// 밀어내는 안전장치**(`keep_apart` 의 마지막 단계)가 두 차의 바운딩 박스가 절대 겹치지
+// 않게 한다 — 3D 화면이 받는 좌표가 이 값이므로 화면에서도 겹치지 않는다.
+
+/// 앞차가 이 거리 안에 들어오면 따라가며 살핀다(m).
+const CAR_FOLLOW_AHEAD: f32 = 16.0;
+/// 이보다 가까우면 앞차 속도에 맞춰 속도를 줄인다(차체 길이 + 여유).
+const CAR_FOLLOW_BRAKE: f32 = 5.0;
+/// 옆 차선으로 나갈 때 그 차선 **뒤**에 비워야 하는 거리(m).
+const CAR_SIDE_BEHIND: f32 = 2.6;
+/// 옆 차선 **앞**에 최소로 비워야 하는 거리(m) — 차체 길이 + 여유.
+const CAR_SIDE_AHEAD: f32 = 4.4;
+
+/// `k`번째 차가 지금 차선에서 옆으로 비켜 갈 만한 차선 — 그 차선의 앞 여유가 가장 넓은 곳.
+///
+/// 뒤에 코앞으로 붙은 차가 있거나 앞이 차체 길이만큼도 안 비었으면 그 차선은 버린다.
+fn side_lane(k: usize, lane: &[f32], progress: &[f32], lap: f32, laps: f32) -> Option<f32> {
+    let body_w = crate::layout::CAR_BODY_W;
+    let mut best: Option<(f32, f32)> = None;
+    for i in 0..crate::layout::CAR_LANE_COUNT {
+        let c = crate::layout::car_lane(i);
+        if (c - lane[k]).abs() < 0.2 {
+            continue; // 지금 차선
+        }
+        let mut ahead = f32::MAX;
+        let mut behind = f32::MAX;
+        for j in 0..lane.len() {
+            if j == k || progress[j] >= laps {
+                continue;
+            }
+            // 횡으로 겹치는 차만 따진다(지금 옆차선을 지나가는 중인 차 포함).
+            if (lane[j] - c).abs() >= body_w + 0.2 {
+                continue;
+            }
+            let g = (progress[j] - progress[k]) * lap;
+            if g >= 0.0 {
+                ahead = ahead.min(g);
+            } else {
+                behind = behind.min(-g);
+            }
+        }
+        if behind < CAR_SIDE_BEHIND || ahead < CAR_SIDE_AHEAD {
+            continue;
+        }
+        if best.map(|(a, _)| ahead > a).unwrap_or(true) {
+            best = Some((ahead, c));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// 서킷 위 차들의 차선과 간격을 한 틱 정리한다.
+///
+/// * `progress` — 0..laps 바퀴 진행도(음수면 출발선 뒤 그리드)
+/// * `speed` — 지금 속도(m/s). 앞차에 막히면 여기서 줄인다
+/// * `lane` — 지금 차선 위치(m). `want` 쪽으로 `CAR_LANE_RATE` 속도로 옮겨 간다
+/// * `want` — 차가 가고 싶은 차선(m). 비었으면 `lane` 그대로 둔다
+///
+/// 돌아온 뒤 보장되는 것: ① 모든 차선이 `±CAR_LANE_LIMIT` 안(차체가 흰 선을 밟지 않는다),
+/// ② 횡으로 겹치는 두 차의 종방향 간격이 `CAR_BODY_LEN` 이상(바운딩 박스가 겹치지 않는다).
+pub fn keep_apart(
+    lap: f32,
+    laps: f32,
+    prev: &[f32],
+    progress: &mut [f32],
+    speed: &mut [f32],
+    lane: &mut [f32],
+    want: &mut [f32],
+    dt: f32,
+) {
+    let n = progress.len().min(speed.len()).min(lane.len()).min(want.len());
+    if n < 2 || lap <= 1.0 {
+        return;
+    }
+    let body_w = crate::layout::CAR_BODY_W;
+    let body_len = crate::layout::CAR_BODY_LEN;
+    let limit = crate::layout::CAR_LANE_LIMIT;
+
+    // 1) 앞차를 살핀다 — 같은 차선(횡으로 겹치는) 바로 앞 차가 있으면 추월하거나 따라간다.
+    for k in 0..n {
+        if progress[k] >= laps {
+            continue; // 결승선을 지난 차는 트랙을 비운다(시상대로 간다).
+        }
+        let mut block: Option<(usize, f32)> = None;
+        for j in 0..n {
+            if j == k || progress[j] >= laps {
+                continue;
+            }
+            if (lane[j] - lane[k]).abs() >= body_w + 0.05 {
+                continue; // 옆 차선은 막지 않는다.
+            }
+            let gap = (progress[j] - progress[k]) * lap;
+            if gap > 0.0 && gap < CAR_FOLLOW_AHEAD && block.map(|(_, g)| gap < g).unwrap_or(true) {
+                block = Some((j, gap));
+            }
+        }
+        match block {
+            None => {
+                // 막는 차가 없으면 가까운 차선으로 돌아간다.
+                let cur = lane[k];
+                let mut best = cur;
+                let mut bd = f32::MAX;
+                for i in 0..crate::layout::CAR_LANE_COUNT {
+                    let c = crate::layout::car_lane(i);
+                    if (c - cur).abs() < bd {
+                        bd = (c - cur).abs();
+                        best = c;
+                    }
+                }
+                want[k] = best;
+            }
+            Some((j, gap)) => {
+                // 한 틱에 지나갈 거리까지 미리 보고 제동한다(0.5초 틱에서 뒤늦지 않게).
+                //  따라가는 간격은 속도에 따라 벌어진다 — 앞차와 같은 속도만 내면 차체만큼만
+                //  떨어져 줄줄이 붙어 버리기 때문(추월하려면 앞이 보여야 한다).
+                let brake = (crate::layout::CAR_BODY_LEN + speed[k].max(0.0) * 0.6 + dt * speed[k]).max(5.0);
+                if gap < brake {
+                    speed[k] = speed[k].min(speed[j]);
+                }
+                let faster = speed[k] > speed[j] + 0.25;
+                let room = gap > body_len + 0.4;
+                match if faster && room { side_lane(k, lane, progress, lap, laps) } else { None } {
+                    Some(c) => want[k] = c,
+                    None => want[k] = lane[k],
+                }
+            }
+        }
+        // 차선은 정해진 속도로만 옮겨 간다 — 3D 화면에서 순간이동이 없다.
+        let step = crate::layout::CAR_LANE_RATE * dt.max(0.0);
+        let d = want[k] - lane[k];
+        lane[k] += d.clamp(-step, step);
+        lane[k] = lane[k].clamp(-limit, limit);
+    }
+
+    // 2) 안전장치 — 횡으로 겹치는 차들이 서로를 통과하지 못하게 한다.
+    //   한 틱에 3~5m 를 가므로 1) 만으로는 가끔 겹친다. 여기서 절대 겹치지 않게 마무리한다.
+    //   순서는 **이번 틱이 시작될 때의 위치**로 정한다 — 그래야 뒤차가 앞차를 뚫고
+    //   지나가며 화면에서 서로 통과하는 일이 없다(뒤차는 그 자리에서 따라가기만 한다).
+    let mut order: Vec<usize> = (0..n).filter(|&k| progress[k] < laps).collect();
+    order.sort_by(|&a, &b| {
+        let pa = prev.get(a).copied().unwrap_or(progress[a]);
+        let pb = prev.get(b).copied().unwrap_or(progress[b]);
+        pb.partial_cmp(&pa).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut ahead: Vec<usize> = Vec::with_capacity(n);
+    for &k in order.iter() {
+        // 앞서 세운(더 앞선) 차 중 횡으로 겹치는 차들과는 차체 길이만큼씩 떨어져야 한다.
+        //   여러 차와 겹치면 그 중 **가장 가까운 제한**을 따른다(그래야 줄줄이 설 때도 안 겹친다).
+        let mut ceil: Option<f32> = None;
+        let mut blocker: Option<usize> = None;
+        for &j in ahead.iter() {
+            if (lane[j] - lane[k]).abs() >= body_w {
+                continue;
+            }
+            // 따라가는 간격은 앞차 속도에 따라 벌어진다 — 0.6초치 안전거리.
+            let need = body_len + speed[j].max(0.0) * 0.6;
+            let c = progress[j] - need / lap;
+            if ceil.map(|v| c < v).unwrap_or(true) {
+                ceil = Some(c);
+                blocker = Some(j);
+            }
+        }
+        if let Some(c) = ceil {
+            if progress[k] > c {
+                let was = progress[k];
+                progress[k] = c;
+                // 밀려난 만큼 속도도 줄인다(다음 틱에 다시 박지 않게).
+                if let Some(j) = blocker {
+                    if was > c + 1e-4 {
+                        speed[k] = speed[k].min(speed[j]);
+                    }
+                }
+            }
+        }
+        ahead.push(k);
+    }
+}
+
 /// 1:1 내기 한 판 — 맨몸 달리기(타원) 또는 자동차 레이싱(S자 서킷).
 #[derive(Clone, Debug)]
 pub struct Race {
@@ -760,6 +997,10 @@ pub struct Race {
     pub progress: [f32; 2],
     /// 지금 순간 속도(m/s) — 화면 중계용
     pub speed: [f32; 2],
+    /// 차선 위치(m, 중심선 기준) — 자동차만 쓴다(v4.1.4)
+    pub lanes: [f32; 2],
+    /// 가고 싶은 차선(m) — 빈 옆 차선으로 비켜 추월할 때 바뀐다
+    pub want: [f32; 2],
     pub runners: [Runner; 2],
     /// 두 주자가 건 판돈(같은 값)
     pub stake: i64,
@@ -800,6 +1041,16 @@ impl Race {
             t: 0.0,
             progress: [0.0, 0.0],
             speed: [r.base; 2],
+            // 두 주자는 좌우로 한 차선씩 비켜 선다 — 차체가 겹치지 않는다.
+            //  (자동차는 미터, 맨몸 달리기는 타원 트랙 차선 폭 기준)
+            lanes: [
+                if kind == TrackKind::Car { crate::layout::CAR_LANE_STEP * 0.5 } else { 0.36 },
+                if kind == TrackKind::Car { -crate::layout::CAR_LANE_STEP * 0.5 } else { -0.36 },
+            ],
+            want: [
+                if kind == TrackKind::Car { crate::layout::CAR_LANE_STEP * 0.5 } else { 0.36 },
+                if kind == TrackKind::Car { -crate::layout::CAR_LANE_STEP * 0.5 } else { -0.36 },
+            ],
             runners: [r, r],
             stake,
             bets: Vec::new(),
@@ -843,8 +1094,8 @@ impl Race {
 
     /// 달리는 중 한 틱을 진행한다. 결승선을 먼저 지난 주자가 있으면 그 슬롯을 돌려준다.
     ///
-    /// `dt` 는 **실제로 흔른 시간**이다(0.5초 틱). 자동차는 여기서 `CAR_RACE_SCALE` 만큼
-    /// 빠르게 달린다 — 45바퀴를 실제 시간으로 기다리지 않게(v4.1.2).
+    /// `dt` 는 **실제로 흔른 시간**이다(0.5초 틱). 배속은 `TrackKind::pace_scale()` 이 정한다
+    /// — v4.1.4 부터는 자동차도 1배속(실제 속도 그대로)이다.
     /// 역전(초반 15% 이후 선두 교체)이 나면 `lead_changes` 가 오른다.
     pub fn run(&mut self, dt: f32) -> Option<u8> {
         self.t += dt;
@@ -859,6 +1110,7 @@ impl Race {
     /// `dt`(시뮬레이션 속) 초를 달린다 — 시간은 세지 않는다(`run` 이 센다).
     pub fn step(&mut self, dt: f32) -> Option<u8> {
         let lap = self.kind.lap_len().max(1.0);
+        let prev = self.progress;
         for s in 0..2 {
             let p = self.progress[s].rem_euclid(1.0);
             let v = self.runners[s].step(self.kind, p, self.t, dt);
@@ -866,6 +1118,23 @@ impl Race {
             self.progress[s] += v / lap * dt;
             if self.progress[s].rem_euclid(1.0) >= self.runners[s].kick_at && !self.kicked[s] {
                 self.kicked[s] = true;
+            }
+        }
+        // 자동차는 차선 위에서 달린다 — 트랙 폭 안, 서로 겹치지 않게(v4.1.4).
+        if self.kind == TrackKind::Car {
+            let laps = self.laps as f32;
+            keep_apart(
+                lap,
+                laps,
+                &prev,
+                &mut self.progress,
+                &mut self.speed,
+                &mut self.lanes,
+                &mut self.want,
+                dt,
+            );
+            for s in 0..2 {
+                self.runners[s].v = self.speed[s].max(0.6);
             }
         }
         let lead = if self.progress[0] >= self.progress[1] { 0 } else { 1 };
@@ -881,6 +1150,26 @@ impl Race {
             None
         }
     }
+}
+
+/// 출발 그리드 `k`번의 (차선 m, 진행도) — 차선을 나눠 타고 같은 차선은 한 줄씩 뒤로.
+pub fn grid_start(kind: TrackKind, n: usize, k: usize, lap: f32) -> (f32, f32) {
+    let n = n.max(2);
+    if kind != TrackKind::Car {
+        // 맨몸 달리기 — 타원 트랙 폭 안에서 좌우로만 나눠 선다(예전 그랑프리와 같은 자리).
+        let lane = (k.min(n - 1) as f32 / (n - 1) as f32 - 0.5) * 0.72;
+        return (lane, 0.0);
+    }
+    let per_lane = crate::layout::CAR_LANE_COUNT;
+    let slot = k % per_lane;
+    let row = k / per_lane;
+    let lane = if n >= per_lane {
+        crate::layout::car_lane(slot)
+    } else {
+        // 두세 대면 가운데를 비우고 좌우로만 나눠 선다.
+        (slot as f32 - (n as f32 - 1.0) * 0.5) * crate::layout::CAR_LANE_STEP
+    };
+    (lane, -(row as f32) * crate::layout::CAR_GRID_GAP / lap.max(1.0))
 }
 
 /// 그랑프리 한 판 — 4~8마리가 도는 마을 최대 경기(v4.1.0).
@@ -902,6 +1191,10 @@ pub struct GrandPrix {
     /// 0..laps 진행도
     pub progress: Vec<f32>,
     pub speed: Vec<f32>,
+    /// 차선 위치(m, 중심선 기준) — 자동차만 쓴다(v4.1.4)
+    pub lanes: Vec<f32>,
+    /// 가고 싶은 차선(m) — 추월할 때 바뀐다
+    pub want: Vec<f32>,
     /// 이 대회에서 흐른 시간
     pub t: f32,
     /// 화면·중계 한 줄
@@ -921,19 +1214,31 @@ pub struct GrandPrix {
 impl GrandPrix {
     pub fn new(seq: u64, entrants: Vec<usize>, kind: TrackKind, laps: u8, entry: i64) -> Self {
         let n = entrants.len().max(2);
+        let lap = kind.lap_len().max(1.0);
+        let mut progress = vec![0.0; n];
+        let mut lanes = vec![0.0; n];
+        // 출발 그리드 — 차선을 앞차와 나눠 타고, 같은 차선에서는 한 줄씩 뒤로 물러선다.
+        //   (v4.1.4 전에는 여덟 대를 모두 같은 자리에 세워 차체가 서로 겹쳤다.)
+        for k in 0..n {
+            let (l, p) = grid_start(kind, n, k, lap);
+            lanes[k] = l;
+            progress[k] = p;
+        }
         GrandPrix {
             seq,
             phase: Phase::Call,
             kind,
-            // 자동차 그랑프리는 실제 레이스처럼 40~50바퀴, 맨몸 달리기는 20~30바퀴(v4.1.2).
+            // 자동차 그랑프리는 12~18바퀴(10~15분), 맨몸 달리기는 20~30바퀴(v4.1.4).
             laps: match kind {
                 TrackKind::Car => laps.clamp(crate::layout::CAR_LAPS_MIN, crate::layout::CAR_LAPS_MAX),
                 TrackKind::Foot => laps.clamp(20, 30),
             },
             entrants,
             runners: vec![Race::new(0, 0, 0, 0, 0, kind).runners[0]; n],
-            progress: vec![0.0; n],
+            progress,
             speed: vec![0.0; n],
+            lanes: lanes.clone(),
+            want: lanes,
             t: 0.0,
             note: String::new(),
             entry,
@@ -994,17 +1299,24 @@ impl GrandPrix {
         self.shares().get(place).copied().unwrap_or(0)
     }
 
-    /// 그리드 k번의 출발 차선(-1..1)과 출발 자리.
+    /// 그리드 k번의 지금 차선 위치(m) — 달리는 중에는 추월하며 바뀐다.
     pub fn lane(&self, k: usize) -> f32 {
-        let n = self.count().max(2);
-        if n == 1 {
-            return 0.0;
-        }
-        -1.0 + 2.0 * k as f32 / (n - 1) as f32
+        self.lanes.get(k).copied().unwrap_or(0.0)
+    }
+
+    /// 그리드 k번의 **출발** 차선 위치(m).
+    pub fn start_lane(&self, k: usize) -> f32 {
+        grid_start(self.kind, self.count(), k, self.kind.lap_len()).0
+    }
+
+    /// 그리드 k번의 **출발** 진행도(같은 차선에서 줄을 서면 음수 — 결승선 뒤).
+    pub fn start_progress(&self, k: usize) -> f32 {
+        grid_start(self.kind, self.count(), k, self.kind.lap_len()).1
     }
 
     pub fn start_of(&self, k: usize) -> (f32, f32) {
-        self.kind.point(0.0, self.lane(k))
+        let (lane, progress) = grid_start(self.kind, self.count(), k, self.kind.lap_len());
+        self.kind.point_offset(progress, lane)
     }
 
     /// 이번 바퀴 안 진행도(0..1).
@@ -1035,6 +1347,7 @@ impl GrandPrix {
         let dt = dt * self.kind.pace_scale();
         let lap = self.kind.lap_len().max(1.0);
         let before = self.leader();
+        let prev = self.progress.clone();
         for k in 0..self.count() {
             if self.progress[k] >= self.laps as f32 {
                 continue;
@@ -1050,6 +1363,25 @@ impl GrandPrix {
         let after = self.leader();
         if after != before && self.progress[after] > 0.6 {
             self.lead_changes += 1;
+        }
+        // 자동차는 차선 위에서 달린다 — 트랙 폭 안, 서로 겹치지 않게(v4.1.4).
+        if self.kind == TrackKind::Car {
+            let laps = self.laps as f32;
+            keep_apart(
+                lap,
+                laps,
+                &prev,
+                &mut self.progress,
+                &mut self.speed,
+                &mut self.lanes,
+                &mut self.want,
+                dt,
+            );
+            for k in 0..self.count() {
+                if self.progress[k] < laps {
+                    self.runners[k].v = self.speed[k].max(0.6);
+                }
+            }
         }
         self.finish.len() == self.count()
     }
@@ -2266,15 +2598,20 @@ mod tests {
             assert!((12.0..34.0).contains(&lap), "{spd} {gear}: {lap}s");
         }
         assert!(race_speed(0.5, 4, 0.8) > race_speed(0.5, 0, 0.8));
-        // 차는 훨씬 빠르다 — 그랑프리 서킷 402m 를 12~60초에.
+        // 차는 보행(1.8~2.4 m/s)의 3~4배 — 서킷 402m 를 40~70초에 돈다(v4.1.4).
         let mut w = Wallet::new(START_MONEY);
         w.car = 1;
         let slow = CAR_LAP_LENGTH / car_race_speed(&w, 0.0);
         w.car = 6;
         w.motor = 4;
         let fast = CAR_LAP_LENGTH / car_race_speed(&w, 1.0);
-        assert!((12.0..60.0).contains(&slow), "{slow}");
+        assert!((40.0..80.0).contains(&slow), "느린 차 한 바퀴 {slow}초");
+        assert!((24.0..40.0).contains(&fast), "빠른 차 한 바퀴 {fast}초");
         assert!(fast < slow * 0.6, "{fast} vs {slow}");
+        // 걸어가는 속도의 세네 배 — 화면에서 휙휙 지나가지 않는다.
+        let walk = 2.0f32;
+        assert!((6.0..=10.5).contains(&w.car_top_speed()) || w.car_top_speed() > 10.5);
+        assert!(CAR_TOP[1] >= walk * 3.0 && CAR_TOP[6] <= walk * 5.25, "{:?}", CAR_TOP);
     }
 
     #[test]
@@ -2309,27 +2646,27 @@ mod tests {
         fast.tires = 3;
         let a = make_runner(TrackKind::Car, 0.5, &slow, 0.9, 0.2, "lively", 0.4, 0.4, 0.4);
         let b = make_runner(TrackKind::Car, 0.5, &fast, 0.9, 0.2, "lively", 0.4, 0.4, 0.4);
-        assert!(b.base > a.base + 5.0, "{} vs {}", a.base, b.base);
+        assert!(b.base > a.base + 3.0, "{} vs {}", a.base, b.base);
         // 급코너(곡률 0.1)에서 차의 그립이 속도를 제한한다 — 타이어가 좋으면 더 빠르다.
         let corner = 0.08;
         let v_slow = (slow.car_grip() * 9.81 * 0.64 / corner).sqrt();
         let v_fast = (fast.car_grip() * 9.81 * 0.64 / corner).sqrt();
         assert!(v_fast > v_slow, "{v_slow} {v_fast}");
-        // 45바퀴를 다 돌아야 끝난다(v4.1.2 — 화면 배속을 반영한 **실제 시간**으로 잰다).
+        // 바퀴 수를 다 돌아야 끝난다(v4.1.4 — 실제 속도, 12~18바퀴).
         let mut r = Race::new(2, 0, 1, 200_000, 0, TrackKind::Car);
         r.phase = Phase::Run;
         r.runners = [b, b];
         let mut guard = 0;
-        while r.run(0.05).is_none() && guard < 200_000 {
+        while r.run(0.05).is_none() && guard < 400_000 {
             guard += 1;
         }
         assert!(r.progress[0] >= CAR_LAPS as f32 - 0.01, "{}", r.progress[0]);
-        // 화면에서 보는 시간(배속 반영) — 폰에서 기다릴 만해야 한다.
-        assert!(r.t < 600.0, "자동차 {CAR_LAPS}바퀴가 너무 오래 걸린다: {}", r.t);
+        // 폰에서 기다릴 만한 시간 — 10~15분.
+        assert!(r.t > 400.0 && r.t < 1000.0, "자동차 {CAR_LAPS}바퀴가 이상하다: {}", r.t);
     }
 
-    /// v4.1.2 — 45바퀴가 폰에서 쓸 만한 시간에 끝나는가(배속 포함).
-    /// 차·튜닝이 보통(등급 3~5)인 주자로 40~50바퀴를 한 번씩 돌려 본다.
+    /// v4.1.4 — 12~18바퀴가 **10~15분**에 끝나는가(1배속).
+    /// 차·튜닝이 보통(등급 2~5)인 주자로 짧은 판·긴 판을 한 번씩 돌려 본다.
     #[test]
     fn a_car_race_takes_minutes_not_hours() {
         for car in [2u8, 3, 5] {
@@ -2338,7 +2675,7 @@ mod tests {
             w.motor = 2;
             w.tires = 2;
             let r0 = make_runner(TrackKind::Car, 0.5, &w, 0.9, 0.3, "lively", 0.4, 0.4, 0.4);
-            for laps in [crate::layout::CAR_LAPS_MIN, crate::layout::CAR_LAPS] {
+            for laps in [crate::layout::CAR_LAPS_MIN, crate::layout::CAR_LAPS_MAX] {
                 let mut race = Race::new(9, 0, 1, 0, 0, TrackKind::Car);
                 race.laps = laps;
                 race.phase = Phase::Run;
@@ -2350,10 +2687,22 @@ mod tests {
                     }
                     t += 0.5;
                 }
-                eprintln!("차 {car} · {laps}바퀴 → {t:.0}초");
-                assert!(t < 600.0, "차 {car} {laps}바퀴가 {t}초 — 폰에서 너무 길다");
-                assert!(t > 60.0, "차 {car} {laps}바퀴가 {t}초 — 45바퀴를 1분에 끝내면 레이스가 아니다");
+                eprintln!("차 {car} · {laps}바퀴 → {t:.0}초 ({:.1}분)", t / 60.0);
+                assert!(t < 1_100.0, "차 {car} {laps}바퀴가 {t:.0}초 — 18분을 넘는다");
+                assert!(t > 300.0, "차 {car} {laps}바퀴가 {t:.0}초 — 5분에 끝나면 레이스가 아니다");
             }
+        }
+    }
+
+    /// 바퀴 수는 필드 속도로 정해진다 — 느린 차도 빠른 차도 10~15분(`laps_for`).
+    #[test]
+    fn the_lap_count_is_chosen_so_every_race_lasts_ten_to_fifteen_minutes() {
+        for speed in [6.0f32, 7.5, 9.0, 10.5, 13.9] {
+            let laps = laps_for(TrackKind::Car, speed);
+            let seconds = laps as f32 * CAR_LAP_LENGTH / speed;
+            eprintln!("평균 {speed} m/s → {laps}바퀴 · {:.1}분", seconds / 60.0);
+            assert!((crate::layout::CAR_LAPS_MIN..=crate::layout::CAR_LAPS_MAX).contains(&laps), "{laps}");
+            assert!(seconds > 480.0 && seconds < 940.0, "{speed} m/s {laps}바퀴 = {seconds:.0}초");
         }
     }
 
@@ -2373,6 +2722,114 @@ mod tests {
             vet_lap += veteran.target(TrackKind::Car, p, 0.0);
         }
         assert!(vet_lap > rookie_lap, "숙련된 로봇이 코너를 더 빨리 돈다: {rookie_lap} {vet_lap}");
+    }
+
+    /// v4.1.4 — 8대 그랑프리 전체 주행에서 **매 틱** 트랙 폭 안, 차끼리 안 겹침을 확인한다.
+    #[test]
+    fn eight_cars_stay_inside_the_track_and_never_overlap() {
+        use crate::layout::{CAR_BODY_LEN, CAR_BODY_W, CAR_HALF_WIDTH, CAR_LANE_LIMIT, CAR_LAPS_MIN};
+        // 차선 자체가 트랙 안쪽인가 — 흰 선(반폭 3.4m)을 차체가 밟지 않는다.
+        assert!(CAR_LANE_LIMIT + CAR_BODY_W * 0.5 < CAR_HALF_WIDTH, "차선이 트랙 밖");
+        assert!(CAR_LANE_LIMIT <= CAR_HALF_WIDTH - 0.9, "여유가 너무 적다");
+        let n = 8usize;
+        let mut gp = GrandPrix::new(1, (0..n).collect(), TrackKind::Car, CAR_LAPS_MIN, 0);
+        gp.phase = Phase::Run;
+        for k in 0..n {
+            let mut w = Wallet::new(START_MONEY);
+            w.car = 2 + (k % 5) as u8;
+            w.motor = (k % 5) as u8;
+            w.tires = (k % 3) as u8;
+            gp.runners[k] = make_runner(
+                TrackKind::Car,
+                0.4 + 0.05 * k as f32,
+                &w,
+                0.9,
+                0.3,
+                "lively",
+                0.3 + 0.05 * k as f32,
+                0.4,
+                0.5,
+            );
+            gp.speed[k] = gp.runners[k].base;
+        }
+        let lap = gp.kind.lap_len();
+        let laps = gp.laps as f32;
+        let mut ticks = 0;
+        let mut outside = 0;
+        let mut overlaps = 0;
+        let mut closest = f32::MAX;
+        while !gp.run(0.5) && ticks < 4000 {
+            ticks += 1;
+            for k in 0..n {
+                if gp.lanes[k].abs() > CAR_LANE_LIMIT + 1e-3 {
+                    outside += 1;
+                }
+                for j in (k + 1)..n {
+                    if gp.progress[k] >= laps || gp.progress[j] >= laps {
+                        continue; // 결승선을 지난 차는 트랙을 비운다(흰 선 밖으로).
+                    }
+                    let ds = (gp.progress[j] - gp.progress[k]).abs() * lap;
+                    let dl = (gp.lanes[j] - gp.lanes[k]).abs();
+                    if ds < CAR_BODY_LEN - 1e-2 && dl < CAR_BODY_W - 1e-2 {
+                        overlaps += 1;
+                    }
+                    if dl < CAR_BODY_W - 1e-2 {
+                        closest = closest.min(ds);
+                    }
+                }
+            }
+        }
+        assert!(ticks > 100 && ticks < 4000, "레이스가 {ticks}틱(0.5초) 만에 끝났다");
+        assert_eq!(outside, 0, "차선 이탈 {outside}건");
+        assert_eq!(overlaps, 0, "차체 겹침 {overlaps}건");
+        assert!(closest >= CAR_BODY_LEN - 1e-2, "같은 차선 최소 간격 {closest}");
+        // 모두 결승선을 지났다.
+        assert_eq!(gp.finish.len(), n, "{:?}", gp.finish);
+        // 3D 화면 좌표로도 확인 — 차 두 대의 중심이 몸폭보다 가깝지 않다.
+        let mut min_dist = f32::MAX;
+        for k in 0..n {
+            let track = |p: f32, lane: f32| crate::layout::car_track_at(p, lane);
+            let (x, z) = track(gp.progress[k].rem_euclid(1.0), gp.lanes[k]);
+            for j in (k + 1)..n {
+                if gp.progress[k] >= laps || gp.progress[j] >= laps {
+                    continue;
+                }
+                let (x2, z2) = track(gp.progress[j].rem_euclid(1.0), gp.lanes[j]);
+                let d = ((x - x2).powi(2) + (z - z2).powi(2)).sqrt();
+                min_dist = min_dist.min(d);
+            }
+        }
+        assert!(min_dist > CAR_BODY_W * 0.5, "마지막 화면 좌표 간격 {min_dist}");
+    }
+
+    /// v4.1.4 — 튜닝(모터·타이어·부품)이 6~10 m/s 경쟁 속도에서도 체감된다.
+    #[test]
+    fn tuning_lifts_speed_grip_and_acceleration_on_the_new_pace() {
+        let mut w = Wallet::new(START_MONEY);
+        w.car = 3;
+        let base = (w.car_top_speed(), w.car_grip(), w.car_accel());
+        w.motor = 4;
+        let more_top = w.car_top_speed();
+        w.tires = 4;
+        let more_grip = w.car_grip();
+        let more_accel = w.car_accel();
+        assert!(more_top > base.0 + 1.0, "모터 튜닝으로 최고 속도 {:.2} → {:.2}", base.0, more_top);
+        assert!(more_grip > base.1 + 0.2, "타이어 튜닝으로 그립 {:.2} → {:.2}", base.1, more_grip);
+        assert!(more_accel > base.2 + 1.0, "가속 {:.2} → {:.2}", base.2, more_accel);
+        // 402m 를 튜닝 전/후로 한 바퀴 — 확실히 빨라진다.
+        let mut stock = Wallet::new(START_MONEY);
+        stock.car = 3;
+        let a = make_runner(TrackKind::Car, 0.5, &stock, 0.9, 0.3, "lively", 0.5, 0.5, 0.5);
+        let b = make_runner(TrackKind::Car, 0.5, &w, 0.9, 0.3, "lively", 0.5, 0.5, 0.5);
+        assert!(b.base > a.base, "{} vs {}", a.base, b.base);
+        let mut lap_a = 0.0f32;
+        let mut lap_b = 0.0f32;
+        for k in 0..400 {
+            let p = k as f32 / 400.0;
+            lap_a += a.target(TrackKind::Car, p, 0.0);
+            lap_b += b.target(TrackKind::Car, p, 0.0);
+        }
+        assert!(lap_b > lap_a * 1.05, "튜닝해도 한 바퀴가 같다: {lap_a} {lap_b}");
     }
 
     #[test]

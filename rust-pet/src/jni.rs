@@ -477,6 +477,29 @@ pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldSelect(
     }))
 }
 
+/// 차량 튜닝 — 고른 로봇의 차를 한 단계 올린다(v4.1.4).
+///
+/// `part` 0 = 차 사기/교체 · 1 = 모터 · 2 = 타이어 · 3 = 로봇 부품.
+/// 튜닝 결과 한 줄은 `world.hint`(그 로봇)과 `summary` 에 남고, 화면은 월드 스냅샷을 그대로 다시 그린다.
+#[no_mangle]
+pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldTune(
+    env: JniEnv,
+    _class: JObject,
+    handle: i64,
+    pet_index: i32,
+    part: i32,
+) -> JString {
+    json_guard!(env, with_session(handle, |s| {
+        if pet_index >= 0 && (pet_index as usize) < ACTOR_COUNT {
+            let i = pet_index as usize;
+            s.world.selected = i;
+            s.world.tune_car(i, part.clamp(0, 3) as u8);
+            let _ = s.world.save();
+        }
+        json::world_json(&s.world)
+    }))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_hsh88888_rustpet_NativePet_nativeWorldReset(
     env: JniEnv,

@@ -275,7 +275,7 @@ pub fn world_json(w: &World) -> String {
             ));
         }
         pets.push_str(&format!(
-            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"houseStyle\":{},\"houseStyleName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"skill\":{},\"skillLevel\":{},\"tendency\":\"{}\",\"tendencyTag\":\"{}\",\"say\":\"{}\",\"ride\":\"{}\",\"rideLabel\":\"{}\",\"driving\":{},\"comfort\":{},\"voiceLines\":{},\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
+            "{{\"id\":{},\"name\":\"{}\",\"role\":\"{}\",\"personality\":\"{}\",\"key\":\"{}\",\"color\":{},\"accent\":{},\"x\":{},\"y\":{},\"z\":{},\"yaw\":{},\"face\":{},\"energy\":{},\"homeX\":{},\"homeZ\":{},\"atHome\":{},\"mode\":\"{}\",\"state\":{},\"confidence\":{},\"friend\":\"{}\",\"friendAffinity\":{},\"money\":{},\"worth\":{},\"deposit\":{},\"loan\":{},\"netWorth\":{},\"house\":{},\"houseName\":\"{}\",\"houseStyle\":{},\"houseStyleName\":\"{}\",\"gear\":{},\"gearName\":\"{}\",\"wins\":{},\"races\":{},\"jobs\":{},\"furniture\":[{}],\"room\":{},\"homeActivity\":\"{}\",\"homeActivityLabel\":\"{}\",\"errand\":{},\"cheerSlot\":{},\"chest\":{},\"car\":{},\"carName\":\"{}\",\"motor\":{},\"motorName\":\"{}\",\"tires\":{},\"tireName\":\"{}\",\"parts\":{},\"partsName\":\"{}\",\"carTop\":{},\"carGrip\":{},\"carAccel\":{},\"carCost\":{},\"motorCost\":{},\"tireCost\":{},\"partCost\":{},\"skill\":{},\"skillLevel\":{},\"tendency\":\"{}\",\"tendencyTag\":\"{}\",\"say\":\"{}\",\"ride\":\"{}\",\"rideLabel\":\"{}\",\"driving\":{},\"comfort\":{},\"voiceLines\":{},\"souvenirs\":[{}],\"ledger\":[{}],\"income\":{},\"spent\":{},\"hint\":\"{}\"}}",
             p.id,
             esc(p.name),
             p.role,
@@ -326,6 +326,13 @@ pub fn world_json(w: &World) -> String {
             esc(p.wallet.tire_name()),
             p.wallet.parts,
             esc(p.wallet.part_name()),
+            num(p.wallet.car_top_speed()),
+            num(p.wallet.car_grip()),
+            num(p.wallet.car_accel()),
+            p.wallet.next_car_cost().unwrap_or(0),
+            p.wallet.next_motor_cost().unwrap_or(0),
+            p.wallet.next_tire_cost().unwrap_or(0),
+            p.wallet.next_part_cost().unwrap_or(0),
             num(p.skill),
             (p.skill * 5.0).floor() as i64 + 1,
             esc(voice::profile(i).name),
@@ -408,7 +415,7 @@ pub fn world_json(w: &World) -> String {
                 ));
             }
             format!(
-                "{{\"seq\":{},\"phase\":\"{}\",\"kind\":\"{}\",\"kindLabel\":\"{}\",\"laps\":{},\"aId\":{},\"bId\":{},\"aName\":\"{}\",\"bName\":\"{}\",\"stake\":{},\"progressA\":{},\"progressB\":{},\"lapA\":{},\"lapB\":{},\"speedA\":{},\"speedB\":{},\"leader\":{},\"leadChanges\":{},\"kickedA\":{},\"kickedB\":{},\"gap\":{},\"t\":{},\"proposer\":{},\"note\":\"{}\",\"winnerId\":{},\"bets\":[{}]}}",
+                "{{\"seq\":{},\"phase\":\"{}\",\"kind\":\"{}\",\"kindLabel\":\"{}\",\"laps\":{},\"aId\":{},\"bId\":{},\"aName\":\"{}\",\"bName\":\"{}\",\"stake\":{},\"progressA\":{},\"progressB\":{},\"laneA\":{},\"laneB\":{},\"lapA\":{},\"lapB\":{},\"speedA\":{},\"speedB\":{},\"leader\":{},\"leadChanges\":{},\"kickedA\":{},\"kickedB\":{},\"gap\":{},\"t\":{},\"proposer\":{},\"note\":\"{}\",\"winnerId\":{},\"bets\":[{}]}}",
                 r.seq,
                 r.phase.key(),
                 r.kind.key(),
@@ -421,6 +428,8 @@ pub fn world_json(w: &World) -> String {
                 r.stake,
                 num(r.progress[0].min(r.laps as f32)),
                 num(r.progress[1].min(r.laps as f32)),
+                num(r.lanes[0]),
+                num(r.lanes[1]),
                 r.lap_no(0),
                 r.lap_no(1),
                 num(r.speed[0]),
@@ -668,7 +677,7 @@ pub fn world_json(w: &World) -> String {
     }
     let (work_count, play_count) = w.activity_split();
     let j = format!(
-        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":8,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{},\"production\":{},\"items\":[{}]}},\"park\":{{\"visits\":{},\"revenue\":{},\"ticket\":{}}},\"happiness\":{},\"activity\":{{\"work\":{},\"play\":{}}},\"power\":{{\"kw\":{},\"demand\":{},\"ratio\":{},\"supplyRate\":{},\"gen\":{},\"sold\":{},\"bought\":{},\"vault\":{},\"income\":{},\"cost\":{},\"dividends\":{},\"wages\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
+        "{{\"ok\":true,\"version\":\"{}\",\"layoutVersion\":8,\"tick\":{},\"clock\":{},\"selected\":{},\"radius\":{},\"homeRadius\":{},\"parkRadius\":{},\"track\":{{\"radius\":{},\"lap\":{}}},\"time\":{{\"hour\":{},\"daylight\":{},\"night\":{},\"sky\":\"{}\"}},\"race\":{},\"shop\":{{\"visits\":{},\"revenue\":{}}},\"factory\":{{\"vault\":{},\"sales\":{},\"dividends\":{},\"workers\":{},\"merchant\":{},\"wages\":{},\"production\":{},\"items\":[{}]}},\"park\":{{\"visits\":{},\"revenue\":{},\"ticket\":{}}},\"happiness\":{},\"activity\":{{\"work\":{},\"play\":{}}},\"power\":{{\"kw\":{},\"demand\":{},\"ratio\":{},\"supplyRate\":{},\"gen\":{},\"sold\":{},\"bought\":{},\"vault\":{},\"income\":{},\"cost\":{},\"dividends\":{},\"wages\":{}}},\"bank\":{{\"capital\":{},\"deposits\":{},\"loans\":{},\"interest\":{}}},\"shops\":[{}],\"deals\":[{}],\"support\":{},\"heard\":{},\"racesRun\":{},\"totalWorth\":{},\"totalMoney\":{},\"summary\":\"{}\",\"toast\":\"{}\",\"pets\":[{}],\"log\":[{}],\"talk\":[{}],\"paramCount\":{}}}",
         crate::VERSION,
         w.tick,
         num(w.clock),
@@ -723,6 +732,7 @@ pub fn world_json(w: &World) -> String {
         w.total_worth(),
         w.total_money(),
         esc(&w.summary()),
+        esc(w.toast_note.as_deref().unwrap_or("")),
         pets,
         log,
         talk,

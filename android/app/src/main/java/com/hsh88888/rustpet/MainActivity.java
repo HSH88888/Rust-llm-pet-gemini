@@ -47,6 +47,8 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     private WorldSnapshot world;
     private String lastText = null;
     private String lastSay = "";
+    /** 마지막으로 띄운 튜닝 결과 한 줄 — 같은 문장을 두 번 띄우지 않는다. */
+    private String lastTuneToast = "";
     private SpeechRecognizer recognizer;
     private boolean listening = false;
     private long lastPartialAt = 0L;
@@ -305,6 +307,26 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         world = fresh;
         petView.push(json);
         hud.update(world);
+    }
+
+    /** 선택한 로봇의 차를 튜닝한다 — 엔진이 값을 치르고 성능을 올린다(v4.1.4). */
+    @Override
+    public void onTune(int petId, int part) {
+        if (handle == 0) return;
+        try {
+            String json = NativePet.nativeWorldTune(handle, petId, part);
+            WorldSnapshot fresh = parseWorld(json);
+            if (fresh == null) return;
+            world = fresh;
+            petView.push(json);
+            hud.update(world);
+            if (world.toast != null && !world.toast.isEmpty() && !world.toast.equals(lastTuneToast)) {
+                lastTuneToast = world.toast;
+                hud.toast(world.toast);
+            }
+        } catch (RuntimeException e) {
+            hud.toast("튜닝 오류: " + e.getMessage());
+        }
     }
 
     @Override

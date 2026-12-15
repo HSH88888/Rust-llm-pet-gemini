@@ -68,6 +68,9 @@ public class PetHud {
         void onSelect(int petId);
 
         void onExit();
+
+        /** 선택한 로봇의 차를 튜닝한다 — part: 0 차 · 1 모터 · 2 타이어 · 3 로봇 부품. */
+        void onTune(int petId, int part);
     }
 
     private final Activity ctx;
@@ -109,6 +112,12 @@ public class PetHud {
     private View panelLedger;
     private View panelInfo;
     private View panelGarage;
+    private View panelTune;
+    private TextView tuneBody;
+    private TextView tuneMotorBtn;
+    private TextView tuneTireBtn;
+    private TextView tunePartsBtn;
+    private TextView tuneCarBtn;
     private TextView assetBody;
     private TextView ledgerBody;
     private TextView infoBody;
@@ -372,7 +381,11 @@ public class PetHud {
         panelAsset = buildPanel("💰 마을 자산", body -> assetBody = body);
         panelLedger = buildLedgerPanel();
         panelInfo = buildPanel("🤖 로봇 정보", body -> infoBody = body);
-        panelGarage = buildPanel("🚗 차고 · 수리소 · 공장", body -> garageBody = body);
+        panelTune = buildTunePanel();
+        // 차고 패널 맨 아래에 [차량 튜닝] 단추 — 상단 아이콘을 늘리지 않고도 바로 들어간다.
+        TextView tuneEntry = barButton("🔧 선택한 로봇 차량 튜닝", 0xFF4E86E8, 0xFFFFFFFF, 12);
+        tuneEntry.setOnClickListener(v -> togglePanel(panelTune));
+        panelGarage = buildPanel("🚗 차고 · 수리소 · 공장", body -> garageBody = body, tuneEntry);
 
         // ---- 전체 화면에서만 보이는 [돌아오기] 단추(오른쪽 위)
         fullExit = new TextView(ctx);
@@ -625,6 +638,10 @@ public class PetHud {
     }
 
     private View buildPanel(String title, BodySetter setter) {
+        return buildPanel(title, setter, null);
+    }
+
+    private View buildPanel(String title, BodySetter setter, View footer) {
         LinearLayout panel = new LinearLayout(ctx);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(pill(0xF7FFFFFF, dp(18)));
@@ -659,6 +676,12 @@ public class PetHud {
         panel.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setter.set(body);
+        if (footer != null) {
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            flp.topMargin = dp(6);
+            panel.addView(footer, flp);
+        }
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -668,6 +691,155 @@ public class PetHud {
         lp.bottomMargin = dp(64);
         root.addView(panel, lp);
         return panel;
+    }
+
+    /**
+     * 🔧 차량 튜닝 패널(v4.1.4) — 선택한 로봇의 차·모터·타이어·로봇 부품을 직접 올린다.
+     *
+     * <p>지금 등급과 성능(최고 속도·코너링·가속), 다음 단계 값, 로봇 잔고를 보여 주고
+     * 단추 네 개로 바로 튜닝한다. 값과 성능은 화면이 계산하지 않고 **엔진이 준 숫자**를 그대로 쓴다
+     * (엔진의 차 속도 표와 화면이 어긋나지 않게).</p>
+     */
+    private View buildTunePanel() {
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(pill(0xF7FFFFFF, dp(18)));
+        panel.setPadding(dp(14), dp(12), dp(14), dp(10));
+        panel.setVisibility(View.GONE);
+        panel.setElevation(dp(6));
+
+        LinearLayout head = new LinearLayout(ctx);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(ctx);
+        t.setText("🔧 차량 튜닝");
+        t.setTextSize(13.5f);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(0xFF2C2733);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = new TextView(ctx);
+        close.setText("닫기");
+        close.setTextSize(11f);
+        close.setTextColor(0xFF4E86E8);
+        close.setPadding(dp(8), dp(4), dp(4), dp(4));
+        close.setOnClickListener(v -> panel.setVisibility(View.GONE));
+        head.addView(close);
+        panel.addView(head);
+
+        ScrollView scroll = new ScrollView(ctx);
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        tuneBody = new TextView(ctx);
+        tuneBody.setTextSize(11.5f);
+        tuneBody.setTextColor(0xFF39323F);
+        tuneBody.setLineSpacing(dp(3), 1f);
+        tuneBody.setPadding(0, dp(4), 0, dp(6));
+        col.addView(tuneBody);
+
+        tuneMotorBtn = tuneButton(1);
+        tuneTireBtn = tuneButton(2);
+        tunePartsBtn = tuneButton(3);
+        tuneCarBtn = tuneButton(0);
+        LinearLayout row1 = tuneRow(tuneMotorBtn, tuneTireBtn);
+        LinearLayout row2 = tuneRow(tunePartsBtn, tuneCarBtn);
+        col.addView(row1);
+        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2lp.topMargin = dp(5);
+        col.addView(row2, r2lp);
+        scroll.addView(col);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        lp.leftMargin = dp(10);
+        lp.rightMargin = dp(10);
+        lp.topMargin = dp(58);
+        lp.bottomMargin = dp(64);
+        root.addView(panel, lp);
+        return panel;
+    }
+
+    /** 튜닝 단추 하나 — part 0 차 · 1 모터 · 2 타이어 · 3 로봇 부품. */
+    private TextView tuneButton(int part) {
+        TextView b = new TextView(ctx);
+        b.setText("—");
+        b.setTextSize(11f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(Color.WHITE);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(6), dp(9), dp(6), dp(9));
+        b.setBackground(pill(0xFF4E86E8, dp(14)));
+        b.setOnClickListener(v -> {
+            if (world == null) return;
+            WorldPet p = world.pet(selected);
+            if (p == null) return;
+            host.onTune(p.id, part);
+        });
+        return b;
+    }
+
+    /** 단추 두 개를 반씩 나눠 놓는 줄. */
+    private LinearLayout tuneRow(TextView a, TextView b) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = dp(4);
+        row.addView(a, lp);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp2.leftMargin = dp(4);
+        row.addView(b, lp2);
+        return row;
+    }
+
+    /** 튜닝 패널 내용 — 지금 성능·다음 값·잔고와 단추 글자. */
+    private void refreshTune() {
+        if (world == null || tuneBody == null) return;
+        WorldPet p = world.pet(selected);
+        if (p == null) {
+            tuneBody.setText("로봇이 아직 없어요");
+            return;
+        }
+        StringBuilder b = new StringBuilder();
+        b.append(p.name).append("의 차 — ").append(p.car == 0 ? "아직 없음(걸어 다님)" : p.carName).append('\n');
+        if (p.car > 0) {
+            b.append("⚙ ").append(p.motorName).append("  🛞 ").append(p.tireName)
+                    .append("  🦿 ").append(p.partsName).append('\n');
+            b.append(String.format(java.util.Locale.KOREA,
+                    "최고 속도 %.1f m/s · 코너링 %.2f g · 가속 %.1f m/s²%n", p.carTop, p.carGrip, p.carAccel));
+        } else {
+            b.append("🦿 로봇 부품 ").append(p.partsName).append('\n');
+            b.append("차를 사면 서킷 레이스에서 6~10 m/s 로 달려요.\n");
+        }
+        b.append("💰 잔고 ").append(WorldPet.won(p.money)).append('\n');
+        b.append("벌이는 수리소·차고가 아니라 이 화면에서 바로 튜닝하면 돼요.");
+        tuneBody.setText(b.toString());
+
+        setTuneButton(tuneMotorBtn, "모터", p.motorCost, p.money, p.car == 0);
+        setTuneButton(tuneTireBtn, "타이어", p.tireCost, p.money, p.car == 0);
+        setTuneButton(tunePartsBtn, "로봇 부품", p.partCost, p.money, false);
+        setTuneButton(tuneCarBtn, p.car == 0 ? "차 사기" : "차 바꾸기", p.carCost, p.money, false);
+    }
+
+    private void setTuneButton(TextView b, String label, long cost, long money, boolean needCar) {
+        if (b == null) return;
+        if (cost <= 0) {
+            b.setText("✔ " + label + " 최고 등급");
+            b.setBackground(pill(0xFFC9C3D2, dp(14)));
+            b.setEnabled(false);
+            return;
+        }
+        String price = WorldPet.won(cost);
+        if (needCar) {
+            b.setText(label + "\n차부터 사세요");
+            b.setBackground(pill(0xFFBFB7C9, dp(14)));
+            b.setEnabled(false);
+            return;
+        }
+        b.setText(label + "\n" + price);
+        b.setEnabled(money >= cost);
+        b.setBackground(pill(money >= cost ? 0xFF4E86E8 : 0xFFBFB7C9, dp(14)));
     }
 
     private View buildLedgerPanel() {
@@ -778,6 +950,7 @@ public class PetHud {
         if (panelLedger.getVisibility() == View.VISIBLE) refreshLedger();
         if (panelInfo.getVisibility() == View.VISIBLE) refreshInfo();
         if (panelGarage.getVisibility() == View.VISIBLE) refreshGarage();
+        if (panelTune.getVisibility() == View.VISIBLE) refreshTune();
     }
 
     private void ensureLabels(int count) {
@@ -1102,7 +1275,8 @@ public class PetHud {
             return true;
         }
         if (panelAsset.getVisibility() == View.VISIBLE || panelLedger.getVisibility() == View.VISIBLE
-                || panelInfo.getVisibility() == View.VISIBLE || panelGarage.getVisibility() == View.VISIBLE) {
+                || panelInfo.getVisibility() == View.VISIBLE || panelGarage.getVisibility() == View.VISIBLE
+                || panelTune.getVisibility() == View.VISIBLE) {
             hidePanels();
             return true;
         }
@@ -1131,6 +1305,7 @@ public class PetHud {
         panelLedger.setVisibility(View.GONE);
         panelInfo.setVisibility(View.GONE);
         panelGarage.setVisibility(View.GONE);
+        panelTune.setVisibility(View.GONE);
     }
 
     private void togglePanel(View panel) {
@@ -1142,6 +1317,7 @@ public class PetHud {
         else if (panel == panelLedger) refreshLedger();
         else if (panel == panelInfo) refreshInfo();
         else if (panel == panelGarage) refreshGarage();
+        else if (panel == panelTune) refreshTune();
     }
 
     private void toggleEyeView() {

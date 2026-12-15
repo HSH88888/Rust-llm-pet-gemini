@@ -76,6 +76,12 @@ public final class NativePet {
     /** 집 안 보기 — 그 로봇을 골라 집으로 부른다. */
     public static native String nativeWorldVisit(long handle, int petIndex);
 
+    /**
+     * 차량 튜닝 — 고른 로봇의 차를 한 단계 올린다(v4.1.4).
+     * part: 0 = 차 사기/교체 · 1 = 모터 · 2 = 타이어 · 3 = 로봇 부품(수리소).
+     */
+    public static native String nativeWorldTune(long handle, int petIndex, int part);
+
     public static native String nativeWorldReset(long handle);
 
     public static native boolean nativeWorldSave(long handle);
