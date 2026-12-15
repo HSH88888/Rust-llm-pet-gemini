@@ -959,10 +959,10 @@ pub const VIKING_AXLE: f32 = 11.8;
 pub const DROP_TOWER: (f32, f32) = (44.0, -108.0);
 pub const DROP_HEIGHT: f32 = 24.0;
 /// 범퍼카 경기장 — 넓은 사각형(가로 23 × 세로 17). 입구는 동쪽(광장 쪽).
-pub const BUMPER: (f32, f32) = (-16.0, -44.0);
+pub const BUMPER: (f32, f32) = (-16.0, -56.0);
 pub const BUMPER_HALF_W: f32 = 11.5;
 pub const BUMPER_HALF_D: f32 = 8.5;
-pub const ROSE_GARDEN: (f32, f32) = (64.0, -58.0);
+pub const ROSE_GARDEN: (f32, f32) = (62.0, -58.0);
 pub const ROSE_R: f32 = 6.4;
 pub const SPLASH_PAD: (f32, f32) = (26.0, -42.0);
 pub const SPLASH_R: f32 = 4.5;
@@ -2161,8 +2161,9 @@ pub fn road_lines() -> Vec<Vec<(f32, f32)>> {
     // 7) 놀이공원 안 — 정문 → 매표소 → 광장, 기구 앞 (v4.2.0 — 4배로 넓힌 부지의 새 배치)
     lines.push(vec![(2.0, -34.5), (7.2, -38.0), (12.0, -42.0), (8.0, -47.0)]);
     lines.push(vec![(2.0, -34.5), bumper_stand()]);
-    lines.push(vec![(8.0, -47.0), (-1.5, -44.0), bumper_stand()]);
-    lines.push(vec![(8.0, -47.0), (-6.0, -57.0), (-20.0, -56.0), coaster_stand()]);
+    lines.push(vec![(8.0, -47.0), bumper_stand()]);
+    // 범퍼카 경기장 남쪽을 돌아 코스터 승강장으로(경기장을 가로지르지 않게)
+    lines.push(vec![(8.0, -47.0), (-2.0, -42.0), (-16.0, -40.0), (-28.0, -44.0), (-34.0, -52.0), coaster_stand()]);
     lines.push(vec![coaster_stand(), coaster_exit()]);
     lines.push(vec![(8.0, -47.0), (22.0, -50.0), (36.0, -46.0), carousel_stand()]);
     lines.push(vec![(8.0, -69.0), (20.0, -76.0), (34.0, -82.0), ferris_stand()]);
@@ -2912,6 +2913,22 @@ mod tests {
         assert_eq!(grab("cz"), AMUSE_CZ, "PARK.cz");
         assert_eq!(grab("a"), AMUSE_A, "PARK.a");
         assert_eq!(grab("b"), AMUSE_B, "PARK.b");
+        assert_eq!(grab("cx"), AMUSE_CX, "BUMPER.cx");
+        // 범퍼카 경기장 — 화면 `var BUMPER = { cx, cz, hw, hd }`
+        let b = js.find("var BUMPER = {").expect("BUMPER");
+        let be = js[b..].find('}').expect("BUMPER 끝") + b;
+        let block = &js[b..be];
+        let num = |key: &str| -> f32 {
+            let pat = format!("{key}: ");
+            let i = block.find(&pat).expect("키");
+            let rest = &block[i + pat.len()..];
+            let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap();
+            rest[..end].parse().unwrap()
+        };
+        assert_eq!(num("cx"), BUMPER.0, "경기장 x");
+        assert_eq!(num("cz"), BUMPER.1, "경기장 z");
+        assert_eq!(num("hw"), BUMPER_HALF_W, "경기장 반폭");
+        assert_eq!(num("hd"), BUMPER_HALF_D, "경기장 반높이");
         // 레일 제어점 — 엔진의 COASTER_CTRL 과 같은 점들.
         let a = js.find("var COASTER_CTRL = [").expect("COASTER_CTRL");
         let b = js[a..].find("];").expect("끝") + a;
