@@ -226,7 +226,7 @@ public class PetHud {
 
     /** 말풍선이 올라갈 수 있는 가장 낮은 y — 동그라미 두 줄 + 요약 줄 아래. */
     static int hudBubbleMinY(int insetTop, int iconSize, float density) {
-        return insetTop + Math.round(12 * density) + iconSize * 2 + Math.round(34 * density);
+        return insetTop + Math.round(12 * density) + iconSize * 2 + Math.round(44 * density);
     }
 
     private static GradientDrawable pill(int color, float radius) {
