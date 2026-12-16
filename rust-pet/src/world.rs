@@ -673,7 +673,7 @@ pub struct World {
     pub(crate) race_cool: f32,
     /// 시작부터 열린 경기 수
     pub races_run: u32,
-    /// 그랑프리(4~8마리 · 자동차 40~50바퀴) — v4.1.0
+    /// 그랑프리(4~8마리 · 자동차 18~36바퀴 · 맨몸 20~30바퀴) — v4.2.2
     pub grand_prix: Option<econ::GrandPrix>,
     /// 그랑프리가 열리는 시각(초) — 일정 간격으로 심판이 연다.
     pub grand_cool: f32,
@@ -2947,7 +2947,7 @@ impl World {
         );
         race.runners = runners;
         race.speed = speed;
-        // 바퀴 수는 두 차의 **실제 평균** 속도로 정한다 — 12~18바퀴, 10~15분(v4.1.4).
+        // 바퀴 수는 두 차의 **실제 평균** 속도로 정한다 — 18~36바퀴, 10~15분(v4.2.2).
         race.laps = econ::laps_for_runners(kind, &race.runners);
         race.bets = bets;
         race.note = format!("{} vs {} · {}", self.pets[a].name, self.pets[b].name, kind.label());
@@ -3040,7 +3040,7 @@ impl World {
                 self.race = Some(race);
             }
         }
-        // ---- 그랑프리(4~8마리 · 자동차 40~50바퀴) — 1:1 내기와 따로 돌아간다.
+        // ---- 그랑프리(4~8마리 · 자동차 18~36바퀴) — 1:1 내기와 따로 돌아간다.
         if self.grand_prix.is_none() && self.race.is_none() && self.clock >= self.grand_cool {
             self.try_start_grand_prix();
         }
@@ -4259,7 +4259,7 @@ impl World {
         });
 
         let laps = if kind == TrackKind::Car {
-            // 주자 성향을 만든 뒤 필드 속도로 다시 잡는다(12~18바퀴). 여기서는 난수 흐름을
+            // 주자 성향을 만든 뒤 필드 속도로 다시 잡는다(18~36바퀴). 여기서는 난수 흐름을
             //  예전과 같게 두려고 한 번 뽑아 둔다 — 저장된 마을·테스트가 같은 길을 걷게.
             layout::CAR_LAPS_MIN + self.rng.below((layout::CAR_LAPS_MAX - layout::CAR_LAPS_MIN + 1) as usize) as u8
         } else {
@@ -4290,7 +4290,7 @@ impl World {
             );
             gp.speed[slot] = gp.runners[slot].base;
         }
-        // 자동차 그랑프리 바퀴 수 — 주자들의 실제 평균 속도로 12~18바퀴(약 10~15분, v4.1.4).
+        // 자동차 그랑프리 바퀴 수 — 주자들의 실제 평균 속도로 18~36바퀴(약 10~15분, v4.2.2).
         if kind == TrackKind::Car {
             gp.laps = econ::laps_for_runners(kind, &gp.runners);
         }
@@ -4388,8 +4388,7 @@ impl World {
                 }
             }
             Phase::Run => {
-                // 40~50바퀴는 길어서 빠르게 돌린다 — 폰에서 기다리지 않게.
-                //  (자동차 6배 · 맨몸 1.25배 — `TrackKind::pace_scale`)
+                // 자동차는 1배속(18~36바퀴), 맨몸은 1.25배속(20~30바퀴) — `TrackKind::pace_scale`.
                 let before_lap: Vec<u8> = (0..gp.count()).map(|k| gp.lap_no(k)).collect();
                 let before_leader = gp.leader();
                 let done = gp.run(dt);
@@ -6240,8 +6239,8 @@ mod tests {
         let gp = w.grand_prix.clone().expect("grand prix");
         assert_eq!(gp.kind, TrackKind::Car, "차가 넷 이상이면 자동차 그랑프리");
         assert!(gp.entrants.iter().all(|i| w.pets[*i].wallet.has_car()));
-        // v4.1.4 — 자동차 그랑프리는 필드 속도에 맞춰 12~18바퀴(10~15분).
-        assert!((12..=18).contains(&gp.laps), "{}바퀴", gp.laps);
+        // v4.2.2 — 자동차 그랑프리는 필드 속도에 맞춰 18~36바퀴(10~15분).
+        assert!((18..=36).contains(&gp.laps), "{}바퀴", gp.laps);
         // 그리고 그 바퀴를 폰에서 기다릴 만한 시간 안에 돈다.
         let mut guard = 0;
         while w.grand_prix.as_ref().map(|g| g.phase) != Some(Phase::Done) {

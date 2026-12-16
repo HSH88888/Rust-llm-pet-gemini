@@ -71,8 +71,9 @@ pub const GRAND_INTERVAL: f32 = 2_700.0;
 ///
 /// v4.1.2~4.1.3 은 45바퀴를 폰에서 5분 안에 보여 주려고 5배속으로 돌렸다. 그래서 차가 화면에서
 /// 초속 40~125m 로 지나가 `휙휙` 트랙을 돌았다(사용자: "걸어가는 속력보다 한 서너 배 빨라야지").
-/// v4.1.4 는 차 속도를 보행(1.8~2.4 m/s)의 3~4배인 **초속 6~10.5m** 로 낮추고, 바퀴 수도
-/// 12~18바퀴로 줄여 **10~15분**에 끝나는 진짜 레이스를 보여 준다(1배속).
+/// v4.1.4 는 차 속도를 보행의 **3~4배인 초속 6~10.5m** 로 낮추고 바퀴 수도 줄여
+/// **10~15분**에 끝나는 레이스로 만들었었다. v4.2.2 는 차 최고 속도를 그때의 **2배**
+/// (초속 12~21m)로 올리고, 바퀴 수도 18~36바퀴로 맞춰 전체 경기 시간(10~15분)은 그대로 둔다.
 pub const CAR_RACE_SCALE: f32 = 1.0;
 
 /// 상가 판매 대금 중 상인(장돌)이 갖는 수수료 몫 — 18%. 나머지 82%는 협동조합 공장 금고로.
@@ -255,10 +256,10 @@ pub const CAR_NAMES: [&str; 7] = ["없음", "스쿠터", "경차", "세단", "�
 pub const CAR_COST: [i64; 7] = [0, 250_000, 800_000, 1_800_000, 4_000_000, 7_200_000, 13_000_000];
 /// 자동차의 최고 속도(m/s) — 등급이 높을수록 빠르다.
 ///
-/// v4.1.3 까지는 초속 8~25m(5배속과 겹쳐 초속 40~125m)였는데, 걸어가는 로봇(1.8~2.4 m/s)의
-/// 10~50배라 레이스가 아니라 총알처럼 보였다. v4.1.4 는 보행의 **3~4배인 초속 6~10.5m**로
-/// 등급을 다시 벌렸다 — 스쿠터 6.0 · 경차 6.8 · 세단 7.6 · 스포츠카 8.5 · 랠리카 9.4 · 슈퍼카 10.5.
-pub const CAR_TOP: [f32; 7] = [0.0, 6.0, 6.8, 7.6, 8.5, 9.4, 10.5];
+/// v4.1.4 는 보행의 **3~4배인 초속 6~10.5m**로 낮췄지만(v4.2.1: 스쿠터 6.0 · 경차 6.8 ·
+/// 세단 7.6 · 스포츠카 8.5 · 랠리카 9.4 · 슈퍼카 10.5), v4.2.2 는 경주 속도를 **2배**로 올렸다.
+/// 스쿠터 12.0 · 경차 13.6 · 세단 15.2 · 스포츠카 17.0 · 랠리카 18.8 · 슈퍼카 21.0 m/s.
+pub const CAR_TOP: [f32; 7] = [0.0, 12.0, 13.6, 15.2, 17.0, 18.8, 21.0];
 /// 자동차의 코너링 그립(횡가속도 g) — 등급이 높을수록 코너를 빨리 돈다.
 pub const CAR_GRIP: [f32; 7] = [0.0, 0.55, 0.68, 0.8, 1.0, 1.15, 1.32];
 /// 자동차의 가속(m/s²).
@@ -653,8 +654,8 @@ impl TrackKind {
 
     /// 화면 배속 — 엔진이 실제 시간 대비 이만큼 빠르게 달린다(자동차만).
     ///
-    /// 45바퀴(18km)를 실제 속도로 돌리면 15~40분이라, 폰에서는 `CAR_RACE_SCALE` 배로
-    /// 시뮬레이션을 돌려 3~6분 안에 끝낸다(v4.1.2).
+    /// v4.1.4 부터 자동차도 **1배속**이다. v4.2.2 는 `CAR_TOP` 을 2배로 올려 차가 더 빠르게
+    /// 달리고, `laps_for` 가 필드 속도에 맞춰 18~36바퀴를 골라 10~15분 레이스를 지킨다.
     pub fn pace_scale(self) -> f32 {
         match self {
             // 맨몸 그랑프리는 20~30바퀴라 조금만 빠르게(1.25배) 보여 준다.
@@ -778,12 +779,13 @@ impl Runner {
 
 /// 길이 대신 **시간**으로 레이스를 정한다 — 이 필드 속도면 몇 바퀴를 돌아야 10~15분인가.
 ///
-/// v4.1.3 은 45바퀴 고정 + 5배속이었고, v4.1.4 는 실제 속도(초속 6~10.5m)로 돌리므로
-/// 고정 바퀴 수로는 판마다 길이가 8~18분으로 들쭉날쭉해진다. 그래서 필드의 평균 속도를
-/// 보고 **12~18바퀴** 사이에서 고른다 — 느린 판은 짧게, 빠른 판은 길게.
-const CAR_RACE_TARGET: f32 = 780.0;
+/// 고정 바퀴 수로는 필드 속도에 따라 경기 길이가 크게 달라진다. 그래서 필드의 평균 속도를
+/// 보고 **18~36바퀴** 사이에서 고른다 — 느린 판은 짧게, 빠른 판은 길게(v4.2.2).
+/// 2배속이 되며 가속·코너 감속 손실이 커져 실제 경기 시간이 예상보다 10% 안팎 길어지므로
+/// 목표를 780초 → 720초(12분)로 잡아 실제 10~15분 안에 넉넉히 들어오게 했다.
+const CAR_RACE_TARGET: f32 = 720.0;
 
-/// `speed`(필드 평균 m/s)면 몇 바퀴를 도는가 — 목표 14분 30초, 12~18바퀴.
+/// `speed`(필드 평균 m/s)면 몇 바퀴를 도는가 — 목표 12분, 18~36바퀴.
 pub fn laps_for(kind: TrackKind, speed: f32) -> u8 {
     match kind {
         TrackKind::Foot => kind.laps(),
@@ -824,7 +826,7 @@ pub fn laps_for_runners(kind: TrackKind, runners: &[Runner]) -> u8 {
 // 경주차는 이제 **차선 위를 달린다**. 차선은 중심선에서 −1.9 · 0 · +1.9 m 세 개이고,
 // 트랙 반폭 3.4 m 안에서 차체(폭 1.4 m)가 흰 선을 밟지 않는 자리다(`layout::CAR_LANE_*`).//
 // 빠른 차가 느린 차 뒤에 붙으면 빈 옆 차선으로 부드럽게 비켜 추월하고, 옆도 막혔으면
-// 앞차 속도에 맞춰 따라간다. 그래도 한 틱(0.5초)에 3~5m 를 가므로 마지막에는 **자리로
+// 앞차 속도에 맞춰 따라간다. 그래도 한 틱(0.5초)에 6~10m 를 가므로 마지막에는 **자리로
 // 밀어내는 안전장치**(`keep_apart` 의 마지막 단계)가 두 차의 바운딩 박스가 절대 겹치지
 // 않게 한다 — 3D 화면이 받는 좌표가 이 값이므로 화면에서도 겹치지 않는다.
 
@@ -959,7 +961,7 @@ pub fn keep_apart(
     }
 
     // 2) 안전장치 — 횡으로 겹치는 차들이 서로를 통과하지 못하게 한다.
-    //   한 틱에 3~5m 를 가므로 1) 만으로는 가끔 겹친다. 여기서 절대 겹치지 않게 마무리한다.
+    //   한 틱에 6~10m 를 가므로 1) 만으로는 가끔 겹친다. 여기서 절대 겹치지 않게 마무리한다.
     //   순서는 **이번 틱이 시작될 때의 위치**로 정한다 — 그래야 뒤차가 앞차를 뚫고
     //   지나가며 화면에서 서로 통과하는 일이 없다(뒤차는 그 자리에서 따라가기만 한다).
     let mut order: Vec<usize> = (0..n).filter(|&k| progress[k] < laps).collect();
@@ -1250,7 +1252,7 @@ impl GrandPrix {
             seq,
             phase: Phase::Call,
             kind,
-            // 자동차 그랑프리는 12~18바퀴(10~15분), 맨몸 달리기는 20~30바퀴(v4.1.4).
+            // 자동차 그랑프리는 18~36바퀴(10~15분, v4.2.2), 맨몸 달리기는 20~30바퀴.
             laps: match kind {
                 TrackKind::Car => laps.clamp(crate::layout::CAR_LAPS_MIN, crate::layout::CAR_LAPS_MAX),
                 TrackKind::Foot => laps.clamp(20, 30),
@@ -2680,20 +2682,20 @@ mod tests {
             assert!((12.0..34.0).contains(&lap), "{spd} {gear}: {lap}s");
         }
         assert!(race_speed(0.5, 4, 0.8) > race_speed(0.5, 0, 0.8));
-        // 차는 보행(1.8~2.4 m/s)의 3~4배 — 서킷 402m 를 40~70초에 돈다(v4.1.4).
+        // v4.2.2 — 차 최고 속도를 2배(12~21 m/s)로 올려 서킷 402m 를 14~34초에 돈다.
         let mut w = Wallet::new(START_MONEY);
         w.car = 1;
         let slow = CAR_LAP_LENGTH / car_race_speed(&w, 0.0);
         w.car = 6;
         w.motor = 4;
         let fast = CAR_LAP_LENGTH / car_race_speed(&w, 1.0);
-        assert!((40.0..80.0).contains(&slow), "느린 차 한 바퀴 {slow}초");
-        assert!((24.0..40.0).contains(&fast), "빠른 차 한 바퀴 {fast}초");
-        assert!(fast < slow * 0.6, "{fast} vs {slow}");
-        // 걸어가는 속도의 세네 배 — 화면에서 휙휙 지나가지 않는다.
-        let walk = 2.0f32;
-        assert!((6.0..=10.5).contains(&w.car_top_speed()) || w.car_top_speed() > 10.5);
-        assert!(CAR_TOP[1] >= walk * 3.0 && CAR_TOP[6] <= walk * 5.25, "{:?}", CAR_TOP);
+        assert!((30.0..40.0).contains(&slow), "느린 차 한 바퀴 {slow}초");
+        assert!((12.0..20.0).contains(&fast), "빠른 차 한 바퀴 {fast}초");
+        assert!(fast < slow * 0.5, "{fast} vs {slow}");
+        // v4.2.1(6.0~10.5 m/s)의 2배 — 스쿠터 12.0, 슈퍼카 21.0.
+        assert_eq!(CAR_TOP, [0.0, 12.0, 13.6, 15.2, 17.0, 18.8, 21.0]);
+        assert!((12.0..=13.6).contains(&CAR_TOP[1]) && (18.8..=21.0).contains(&CAR_TOP[6]), "{:?}", CAR_TOP);
+        assert!(CAR_TOP[1] >= 2.0 * 6.0 && CAR_TOP[6] <= 2.0 * 10.5, "{:?}", CAR_TOP);
     }
 
     #[test]
@@ -2734,7 +2736,7 @@ mod tests {
         let v_slow = (slow.car_grip() * 9.81 * 0.64 / corner).sqrt();
         let v_fast = (fast.car_grip() * 9.81 * 0.64 / corner).sqrt();
         assert!(v_fast > v_slow, "{v_slow} {v_fast}");
-        // 바퀴 수를 다 돌아야 끝난다(v4.1.4 — 실제 속도, 12~18바퀴).
+        // 바퀴 수를 다 돌아야 끝난다(v4.2.2 — 실제 속도, 18~36바퀴).
         let mut r = Race::new(2, 0, 1, 200_000, 0, TrackKind::Car);
         r.phase = Phase::Run;
         r.runners = [b, b];
@@ -2747,8 +2749,8 @@ mod tests {
         assert!(r.t > 400.0 && r.t < 1000.0, "자동차 {CAR_LAPS}바퀴가 이상하다: {}", r.t);
     }
 
-    /// v4.1.4 — 12~18바퀴가 **10~15분**에 끝나는가(1배속).
-    /// 차·튜닝이 보통(등급 2~5)인 주자로 짧은 판·긴 판을 한 번씩 돌려 본다.
+    /// v4.2.2 — 필드 속도에 맞춰 고른 18~36바퀴가 **10~15분**에 끝나는가(1배속).
+    /// 차·튜닝이 보통(등급 2~5)인 주자로 느린 판·빠른 판을 한 번씩 돌려 본다.
     #[test]
     fn a_car_race_takes_minutes_not_hours() {
         for car in [2u8, 3, 5] {
@@ -2757,29 +2759,28 @@ mod tests {
             w.motor = 2;
             w.tires = 2;
             let r0 = make_runner(TrackKind::Car, 0.5, &w, 0.9, 0.3, "lively", 0.4, 0.4, 0.4);
-            for laps in [crate::layout::CAR_LAPS_MIN, crate::layout::CAR_LAPS_MAX] {
-                let mut race = Race::new(9, 0, 1, 0, 0, TrackKind::Car);
-                race.laps = laps;
-                race.phase = Phase::Run;
-                race.runners = [r0, r0];
-                let mut t = 0.0f32;
-                while t < 7_200.0 {
-                    if race.run(0.5).is_some() {
-                        break;
-                    }
-                    t += 0.5;
+            let laps = laps_for_runners(TrackKind::Car, &[r0]);
+            let mut race = Race::new(9, 0, 1, 0, 0, TrackKind::Car);
+            race.laps = laps;
+            race.phase = Phase::Run;
+            race.runners = [r0, r0];
+            let mut t = 0.0f32;
+            while t < 7_200.0 {
+                if race.run(0.5).is_some() {
+                    break;
                 }
-                eprintln!("차 {car} · {laps}바퀴 → {t:.0}초 ({:.1}분)", t / 60.0);
-                assert!(t < 1_100.0, "차 {car} {laps}바퀴가 {t:.0}초 — 18분을 넘는다");
-                assert!(t > 300.0, "차 {car} {laps}바퀴가 {t:.0}초 — 5분에 끝나면 레이스가 아니다");
+                t += 0.5;
             }
+            eprintln!("차 {car} · {laps}바퀴 → {t:.0}초 ({:.1}분)", t / 60.0);
+            assert!(t < 1_100.0, "차 {car} {laps}바퀴가 {t:.0}초 — 18분을 넘는다");
+            assert!(t > 300.0, "차 {car} {laps}바퀴가 {t:.0}초 — 5분에 끝나면 레이스가 아니다");
         }
     }
 
     /// 바퀴 수는 필드 속도로 정해진다 — 느린 차도 빠른 차도 10~15분(`laps_for`).
     #[test]
     fn the_lap_count_is_chosen_so_every_race_lasts_ten_to_fifteen_minutes() {
-        for speed in [6.0f32, 7.5, 9.0, 10.5, 13.9] {
+        for speed in [9.5f32, 10.0, 12.0, 15.0, 18.0, 21.0, 22.0] {
             let laps = laps_for(TrackKind::Car, speed);
             let seconds = laps as f32 * CAR_LAP_LENGTH / speed;
             eprintln!("평균 {speed} m/s → {laps}바퀴 · {:.1}분", seconds / 60.0);
@@ -2884,7 +2885,7 @@ mod tests {
         assert!(min_dist > CAR_BODY_W * 0.5, "마지막 화면 좌표 간격 {min_dist}");
     }
 
-    /// v4.1.4 — 튜닝(모터·타이어·부품)이 6~10 m/s 경쟁 속도에서도 체감된다.
+    /// v4.2.2 — 튜닝(모터·타이어·부품)이 12~21 m/s 경쟁 속도에서도 체감된다.
     #[test]
     fn tuning_lifts_speed_grip_and_acceleration_on_the_new_pace() {
         let mut w = Wallet::new(START_MONEY);

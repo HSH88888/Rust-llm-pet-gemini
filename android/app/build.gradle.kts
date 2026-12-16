@@ -12,10 +12,10 @@ android {
         minSdk = 26
         targetSdk = 36
         // CI 가 -PbuildNumber=<실행 번호> 를 넘기면 빌드마다 버전 코드가 올라가 덮어 설치된다.
-        // 버전 — v4.1.6 (카트 핸들·앞바퀴·팔 연동 · 트랙 위 더미/방해물 제거 · 롤러코스터 정차 ·
-        //              바이킹 진자 · 집 10종 추가(20종) · 동쪽 산림욕장 + 나무 20종·꽃 5종)
-        versionCode = 421
-        versionName = "4.2.1"
+        // 버전 — v4.2.2 (자동차 경주 최고 속도 2배: 12~21 m/s · 바퀴 18~36바퀴로 경기 시간 10~15분 유지 ·
+        //              출발 진입 틱 경로 보간으로 끊김 0)
+        versionCode = 422
+        versionName = "4.2.2"
         // 순수 러스트 두뇌는 arm64-v8a JNI .so 로 들어간다.
         ndk {
             abiFilters += listOf("arm64-v8a")

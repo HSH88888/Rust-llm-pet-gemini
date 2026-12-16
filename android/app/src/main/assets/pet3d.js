@@ -53,7 +53,12 @@
   // 이동 구간을 그리지 않고 그 자리에서 옮긴다.
   var LAG = 0.5;        // 초 — 그리는 시각 = 지금 - LAG
   var EXTRAP = 0.30;    // 패킷이 늦을 때 앞으로 이어 그리는 한계
-  var SNAP_DIST = 4.0;  // 한 틱(0.5초)에 이만큼 뛰면 순간이동으로 본다
+  // 경주차(자동차 경기)는 아래처럼 스냅숏의 진행도(pg)로 서킷 곡선을 따라 이어 그리므로 이 문턱을 쓰지 않는다.
+  // v4.2.2 에서 차 최고 속도가 2배(21 m/s, 튜닝·스퍼트 포함 최대 ~40 m/s)가 되어 한 틱에 10~20m 를 달려도
+  // 진행도 보간이라 순간이동 판정이 나지 않는다. 이 4m 는 걷기·탑승 같은 일반 이동의 텔레포트 판정용.
+  var SNAP_DIST = 4.0;  // 경주차 경로(path)가 아닌 일반 이동이 한 틱(0.5초)에 이만큼 뛰면 순간이동으로 본다
+  // 서킷 진행도 표본의 '없음' 표식은 -1. 그랑프리 뒷줄처럼 출발선 뒤 진행도(-0.01 안팎)는 유효한 값이다.
+  function hasPg(pg) { return pg !== undefined && pg !== null && pg > -0.5; }
 
   function Track() {
     var cap = 8;
@@ -76,20 +81,30 @@
   Track.prototype.push = function (t, x, y, z, yaw, pg, off) {
     var cap = this.cap, i = this.w, q = (this.w - 1 + cap) % cap;
     var jump = false;
-    // 서킷 위를 달리는 주자(자동차 경기)는 한 틱에 8~60m 를 가는 것이 정상이다 —
-    // 좌표가 멀다고 순간이동으로 보면 매 틱 끊긴다(v4.1.2). 진행도로 이어 그리고,
+    // 서킷 위를 달리는 주자(자동차 경기)는 한 틱에 10~20m 를 가는 것이 정상이다 —
+    // 좌표가 멀다고 순간이동으로 보면 매 틱 끊긴다(v4.2.2). 진행도로 이어 그리고,
     // 점프 판정은 화면 복귀·높이 변화만 본다.
-    var path = pg !== undefined && pg !== null && pg >= 0 && this.pg[q] >= 0;
+    var curPg = hasPg(pg);
+    var path = curPg && this.pg[q] > -0.5;
+    // 출발(Call→Run) 첫 스냅숏은 앞 표본에 진행도가 없다 — 그리드에서 첫 틱 달린 자리까지
+    // 최고 속도 차는 10m 안팎이라 SNAP_DIST 로 끊기지 않게 경로 진입으로 본다.
+    // 이 스냅숏의 좌표는 아직 걷기(Call) 때 좌표일 수 있으므로(엔진이 그 틱에 경로 위를 그리기 전)
+    // 진행도가 가리키는 서킷 위 좌표로 맞춰, 다음 틱의 곡선 보간과 1m 안팎 어긋나지 않게 한다.
+    var entering = curPg && this.n > 0 && this.pg[q] <= -0.5;
+    if (entering) {
+      var cq = circuitAt(pg, off || 0, tmpPath);
+      x = cq.x; z = cq.z; yaw = cq.yaw;
+    }
     if (this.n > 0) {
       var gap = t - this.t[q];
       var dx = x - this.x[q], dz = z - this.z[q];
       if (gap > 1.6) jump = true;                                       // 화면 복귀·일시정지
-      else if (!path && Math.sqrt(dx * dx + dz * dz) > SNAP_DIST) jump = true;  // 텔레포트
+      else if (!path && !entering && Math.sqrt(dx * dx + dz * dz) > SNAP_DIST) jump = true;  // 텔레포트
       else if (Math.abs(y - this.y[q]) > 1.2) jump = true;              // 기구 탑승·하차
     }
     this.yaw[i] = this.n > 0 ? this.yaw[q] + wrapPi(yaw - this.yaw[q]) : yaw;
     this.t[i] = t; this.x[i] = x; this.y[i] = y; this.z[i] = z;
-    this.pg[i] = (pg === undefined || pg === null) ? -1 : pg;
+    this.pg[i] = curPg ? pg : -1;
     this.off[i] = off || 0;
     this.snap[i] = jump ? 1 : 0;
     this.w = (i + 1) % cap;
@@ -122,7 +137,7 @@
       var ahead = rt - this.t[newest];
       o.x = this.x[newest]; o.y = this.y[newest]; o.z = this.z[newest]; o.yaw = this.yaw[newest];
       if (this.n > 1 && dtv > 0.02 && ahead <= EXTRAP && !this.snap[newest]) {
-        if (this.pg[newest] >= 0 && this.pg[p2] >= 0) {
+        if (this.pg[newest] > -0.5 && this.pg[p2] > -0.5) {
           // 서킷 위 — 좌표 대신 진행도를 앞으로 이어 그린다.
           var dp = this.pg[newest] - this.pg[p2];
           var q = circuitAt(this.pg[newest] + dp / dtv * ahead, this.off[newest], tmpPath);
@@ -154,7 +169,7 @@
     o.yaw = this.yaw[older] + (this.yaw[newer] - this.yaw[older]) * u;
     // 서킷 위를 달리는 주자(자동차 경기)는 **곡선을 따라** 잇는다 — 0.5초에 100m 를
     // 달려도 직선 코드로 코너를 가로지르지 않는다(v4.1.2).
-    if (this.pg[newer] >= 0 && this.pg[older] >= 0 && !this.snap[newer]) {
+    if (this.pg[newer] > -0.5 && this.pg[older] > -0.5 && !this.snap[newer]) {
       var pg = this.pg[older] + (this.pg[newer] - this.pg[older]) * u;
       var off = this.off[older] + (this.off[newer] - this.off[older]) * u;
       var cq = circuitAt(pg, off, tmpPath);
@@ -1376,8 +1391,8 @@
       if (r.track) {
         var sx = (p.x || 0) * MV.S, sy = Math.max(0, p.y || 0) * MV.S, sz = (p.z || 0) * MV.S;
         var pg = racerProgress(w, p);
-        var ln = pg >= 0 ? racerLane(w, p) : null;
-        r.track.push(nowSec, sx, sy, sz, p.yaw || 0, pg, pg >= 0 ? (ln === null ? circuitOffset(sx, sz, pg) : ln) : 0);
+        var ln = hasPg(pg) ? racerLane(w, p) : null;
+        r.track.push(nowSec, sx, sy, sz, p.yaw || 0, pg, hasPg(pg) ? (ln === null ? circuitOffset(sx, sz, pg) : ln) : 0);
       }
       // 집 모양 — 로봇이 집을 올려 새 템플릿을 고르면 그 집만 다시 짓는다.
       if (p.houseStyle !== undefined && MV.setHouseStyle) {

@@ -450,7 +450,7 @@ pub fn world_json(w: &World) -> String {
             )
         }
     };
-    // ---- 그랑프리(4~8마리 · 자동차 40~50바퀴) — 출전·진행·결승을 중계한다(v4.1.0).
+    // ---- 그랑프리(4~8마리 · 자동차 20~40바퀴) — 출전·진행·결승을 중계한다(v4.2.2).
     let grand = match &w.grand_prix {
         None => "null".to_string(),
         Some(g) => {
