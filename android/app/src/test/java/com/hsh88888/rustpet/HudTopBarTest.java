@@ -74,7 +74,7 @@ public class HudTopBarTest {
         int twoRows = inset + size * 2;
         // 말풍선은 두 줄(아이콘 2줄) 아래에서 시작하고, 요약 줄 몫까지 더 내려와 있어야 한다.
         assertTrue("말풍선이 2줄을 침범한다", minY > twoRows);
-        assertTrue("요약 줄 자리를 확보하지 못했다", minY >= twoRows + Math.round(40 * density));
+        assertTrue("요약 줄 자리를 확보하지 못했다", minY >= twoRows + Math.round(44 * density));
         // 그리고 화면 높이의 1/3 을 넘지 않는다(마을이 가려지면 안 된다).
         int screenH = 2340;                   // 1080x2340 폰
         assertTrue("위쪽을 너무 많이 먹는다: " + minY, minY < screenH / 3);
