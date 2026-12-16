@@ -8,6 +8,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- v4.2.1 업데이트 — update-list 의 versions.json 확인과 APK 내려받기(HTTPS) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- v4.2.1 업데이트 — 내려받은 APK 로 앱 안에서 바로 설치(설치 화면 호출) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -40,5 +45,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="companion pet life simulation that keeps twelve robots living in a 3D village while the screen is off" />
         </service>
+
+        <!-- v4.2.1 — 내려받은 APK 한 장을 설치 화면에 넘기는 최소 제공자(androidx FileProvider 대신).
+             캐시 폴더 안의 .apk 하나만 읽을 수 있고, 밖으로 공개하지 않는다. -->
+        <provider
+            android:name=".ApkFileProvider"
+            android:authorities="com.hsh88888.rustpet.gemini.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

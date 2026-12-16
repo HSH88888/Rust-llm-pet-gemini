@@ -61,6 +61,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
 
     private static final String PREFS = "rust_pet_world";
     private static final String KEY_LAST_TICK = "last_tick_wall";
+    /** 효과음 켜짐/꺼짐 — 앱을 다시 열어도 그대로(v4.2.1). */
+    private static final String KEY_SOUND = "sound_on";
+    private boolean soundOn = true;
 
     private final Handler ticker = new Handler(Looper.getMainLooper());
     private int tickCount = 0;
@@ -109,6 +112,10 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
             hud.setChrome(world.summary);
         }
         hud.setServiceOn(PetWorldService.isEnabled(this));
+        // 효과음 — 지난번에 끔/켬을 그대로 이어 간다.
+        soundOn = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_SOUND, true);
+        hud.setSoundState(soundOn);
+        petView.setSound(soundOn);
     }
 
     // ------------------------------------------------------------ 화면 구성
@@ -357,6 +364,95 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
     @Override
     public void onExit() {
         finish();
+    }
+
+    // ------------------------------------------------------------ 효과음 · 업데이트 (v4.2.1)
+
+    /** 🔊 / 🔇 — WebAudio 쪽 음소거를 켜고 끈다. */
+    @Override
+    public void onSoundToggle() {
+        soundOn = !soundOn;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_SOUND, soundOn).apply();
+        hud.setSoundState(soundOn);
+        petView.setSound(soundOn);
+        hud.toast(soundOn ? "효과음을 켰어요 🔊" : "효과음을 껐어요 🔇");
+    }
+
+    /** ⬇ — update-list 의 versions.json 을 읽어 새 버전이면 안내 → 내려받아 설치. */
+    @Override
+    public void onUpdateCheck() {
+        hud.setUpdateBusy(true);
+        hud.toast("업데이트를 확인하는 중…");
+        Updater.checkAsync(this, (info, error) -> {
+            hud.setUpdateBusy(false);
+            if (info == null) {
+                hud.toast("업데이트 확인 실패: " + (error == null ? "알 수 없는 오류" : error));
+                return;
+            }
+            if (!UpdateCheck.isNewer(info.versionCode, info.latestVersion,
+                    BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)) {
+                hud.toast("이미 최신 버전이에요 (" + BuildConfig.VERSION_NAME + ")");
+                return;
+            }
+            askUpdate(info);
+        });
+    }
+
+    private void askUpdate(UpdateCheck.Info info) {
+        StringBuilder msg = new StringBuilder();
+        msg.append("지금 ").append(BuildConfig.VERSION_NAME)
+                .append("  →  새 버전 ").append(info.latestVersion);
+        if (info.notes != null && !info.notes.isEmpty()) msg.append("\n\n").append(info.notes);
+        if (info.apkSize > 0) msg.append("\n\n크기 ").append(human(info.apkSize));
+        new AlertDialog.Builder(this)
+                .setTitle("새 버전이 나왔어요")
+                .setMessage(msg.toString())
+                .setPositiveButton("내려받아 설치", (d, w) -> startUpdate(info))
+                .setNegativeButton("나중에", null)
+                .show();
+    }
+
+    private void startUpdate(UpdateCheck.Info info) {
+        final AlertDialog progress = new AlertDialog.Builder(this)
+                .setTitle("내려받는 중")
+                .setMessage("0%")
+                .setCancelable(false)
+                .create();
+        progress.show();
+        Updater.downloadAndInstall(this, info, new Updater.Progress() {
+            @Override
+            public void onProgress(int percent, long bytes, long total) {
+                String text = percent >= 0
+                        ? percent + "%   " + human(bytes) + " / " + human(total)
+                        : human(bytes) + " 받는 중";
+                try {
+                    progress.setMessage(text);
+                } catch (RuntimeException ignored) {
+                }
+            }
+
+            @Override
+            public void onDone(java.io.File apk, String error) {
+                try {
+                    if (progress.isShowing()) progress.dismiss();
+                } catch (RuntimeException ignored) {
+                }
+                if (apk == null) {
+                    hud.toast("업데이트 실패: " + (error == null ? "알 수 없는 오류" : error));
+                } else if (error != null) {
+                    hud.toast(error);
+                } else {
+                    hud.toast("설치 화면을 열었어요 — [설치]를 눌러 주세요");
+                }
+            }
+        });
+    }
+
+    /** 바이트를 사람이 읽는 크기로. */
+    private static String human(long bytes) {
+        if (bytes <= 0) return "0KB";
+        if (bytes < 1024 * 1024) return Math.round(bytes / 1024.0) + "KB";
+        return String.format(java.util.Locale.KOREA, "%.1fMB", bytes / (1024.0 * 1024.0));
     }
 
     // ------------------------------------------------------------ 가르치기
@@ -735,6 +831,9 @@ public class MainActivity extends android.app.Activity implements RecognitionLis
         super.onResume();
         petView.onResume();
         hud.setServiceOn(PetWorldService.isEnabled(this));
+        // 설치 권한을 켜고 돌아왔으면 받아 둔 APK 로 이어서 설치한다(v4.2.1).
+        String pendingInstall = Updater.resumePending(this);
+        if (pendingInstall != null) hud.toast(pendingInstall);
         if (PetWorldService.isEnabled(this)) startWorldService(PetWorldService.ACTION_PAUSE);
         if (handle != 0) {
             long last = getSharedPreferences(PREFS, MODE_PRIVATE).getLong(KEY_LAST_TICK, 0L);

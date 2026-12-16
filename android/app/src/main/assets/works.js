@@ -108,9 +108,17 @@
     var ring = ellipsePts(TRACK.cx, TRACK.cz, TRACK.ax, TRACK.az, 128);
     MV.ribbon(MV.root, ring, TRACK.hw + 0.25, 0.03, 0xc9b48d, { closed: true, rough: 0.95 });
     MV.ribbon(MV.root, ring, TRACK.hw, 0.042, 0xd07a63, { closed: true, rough: 0.9 });
-    // 흰 차선
-    var lane = ring.map(function (p) { return [TRACK.cx + (p[0] - TRACK.cx) * 0.995, TRACK.cz + (p[1] - TRACK.cz) * 0.995]; });
-    MV.ribbon(MV.root, lane, 0.045, 0.05, 0xfff8ec, { closed: true, rough: 0.7 });
+    // 바닥 레인 라인 — 클로드 판(`Rust-llm-pet-claude` buildTrack)과 **같은 배치**(v4.2.1).
+    //  가운데에서 ±0.45m 두 줄(레인 구분)과 가장자리 ±(hw−0.075) 두 줄(경계), 모두 폭 6cm.
+    //  타원은 두 반축을 함께 밀어 평행 곡선을 만든다(클로드 판의 ovalRing 과 같은 결).
+    (function laneLines() {
+      var LINE = 0xfff8ec;
+      function ovalAt(off) { return ellipsePts(TRACK.cx, TRACK.cz, TRACK.ax + off, TRACK.az + off, 128); }
+      [-1, 1].forEach(function (s) {
+        MV.ribbon(MV.root, ovalAt(s * 0.45), 0.055, 0.050, LINE, { closed: true, rough: 0.7 });
+        MV.ribbon(MV.root, ovalAt(s * (TRACK.hw - 0.075)), 0.06, 0.051, LINE, { closed: true, rough: 0.7 });
+      });
+    })();
     // 결승선 (동쪽 — 마을 쪽)
     var fin = MV.group(MV.root, TRACK.cx + TRACK.ax, 0, 0, 0);
     for (var c = 0; c < 6; c++) {
@@ -142,26 +150,51 @@
     // ---- 대형 그랑프리 서킷 (마을 남쪽 전체 폭)
     var cps = MV.catmullClosed(CIRCUIT_CTRL, 20);
     MV.circuitPoints = cps;
-    // 어깨 · 아스팔트 · 흰 테두리선
-    MV.ribbon(MV.root, cps, CIRCUIT_HW + 0.55, 0.03, 0xc9b48d, { closed: true, rough: 0.95 });
-    MV.ribbon(MV.root, cps, CIRCUIT_HW, 0.045, 0x5b6069, { closed: true, rough: 0.72 });
-    MV.ribbon(MV.root, offsetPath(cps, CIRCUIT_HW - 0.28), 0.1, 0.053, 0xf7f4ea, { closed: true, rough: 0.8 });
-    MV.ribbon(MV.root, offsetPath(cps, -(CIRCUIT_HW - 0.28)), 0.1, 0.053, 0xf7f4ea, { closed: true, rough: 0.8 });
-    // 커브 경계석 (빨강·흰색 번갈아)
+    // ---- 바닥 — 층마다 높이를 벌리고 polygonOffset 으로 깊이를 밀어 낸다(v4.2.1)
+    //
+    //  예전에는 어깨 0.030 · 아스팔트 0.045 · 선 0.053 으로 1~2cm 차이뿐이었고, 카메라 near 0.1 ·
+    //  far 2000 에서는 100m 밖 깊이 정밀도가 그보다 거칠어서 아래 잔디·마을 길이 비집고 올라왔다
+    //  (사용자 스크린샷의 노란 줄무늬 = Z-fighting). 이제 층 간격을 4~5cm 로 벌리고, 위층일수록
+    //  polygonOffset 을 한 단계씩 더 밀어 어떤 각도·거리에서도 아래 면이 올라오지 못하게 한다.
+    //  모든 층은 곡선 법선을 따라 뽑은 **연속 리본**(삼각형 띠) 하나다 — 직선 조각을 이어 붙이던
+    //  예전 연석은 커브에서 서로 겹치고 삐져나왔다.
+    function surfMat(color, rough, off) {
+      return MV.mat(color, { rough: rough, polyOffset: off });
+    }
+    var MAT_SHOULDER = surfMat(0xc9b48d, 0.95, null);
+    var MAT_ASPHALT = surfMat(0x5b6069, 0.72, [-1, -1]);
+    var MAT_LINE = surfMat(0xfdfbf2, 0.78, [-2, -2]);
+    var MAT_KERB_A = surfMat(0xe05a4a, 0.8, [-3, -3]);
+    var MAT_KERB_B = surfMat(0xfdfbf2, 0.8, [-3, -3]);
+    // 어깨 — 아스팔트보다 4.5cm 낮다
+    MV.ribbon(MV.root, cps, CIRCUIT_HW + 0.55, 0.030, null, { closed: true, material: MAT_SHOULDER });
+    // 아스팔트 — 폭 6.8m
+    MV.ribbon(MV.root, cps, CIRCUIT_HW, 0.075, null, { closed: true, material: MAT_ASPHALT });
+    // 흰 경계선 — 가장자리 안쪽 0.28m
+    MV.ribbon(MV.root, offsetPath(cps, CIRCUIT_HW - 0.28), 0.12, 0.090, null, { closed: true, material: MAT_LINE });
+    MV.ribbon(MV.root, offsetPath(cps, -(CIRCUIT_HW - 0.28)), 0.12, 0.090, null, { closed: true, material: MAT_LINE });
+    // 레인 구분선 — 점선 두 줄. 조깅 트랙과 같은 흰색·같은 결로 깔아 두 트랙이 한 규칙으로 읽힌다.
+    (function laneDashes() {
+      var step = 9, on = 5;
+      for (var side = -1; side <= 1; side += 2) {
+        var pts = offsetPath(cps, side * CIRCUIT_HW * 0.5);
+        for (var i = 0; i < pts.length; i += step * 2) {
+          var seg = pts.slice(i, Math.min(pts.length, i + on));
+          if (seg.length > 1) MV.ribbon(MV.root, seg, 0.1, 0.090, null, { material: MAT_LINE });
+        }
+      }
+    })();
+    // 커브 연석 — 빨강·흰색을 4점(약 5m)마다 번갈아, 끝을 한 점씩 겹쳐 이어 붙인 연속 리본.
+    //  상자(MV.box)를 회전해 늘어놓으면 커브에서 이웃 상자끼리 어긋나 톱니처럼 삐져나온다.
     (function kerbs() {
-      var n = cps.length;
-      for (var i = 0; i < n; i += 6) {
-        var f = frameAt(cps, i), f2 = frameAt(cps, (i + 6) % n);
-        var dx = f2.p[0] - f.p[0], dz = f2.p[1] - f.p[1];
-        var len = Math.hypot(dx, dz) || 1;
-        if (len < 0.5) continue;
-        var col = (Math.floor(i / 6) % 2) ? 0xffffff : 0xe05a4a;
-        var ry = -Math.atan2(dz, dx);
-        for (var s = -1; s <= 1; s += 2) {
-          MV.box(MV.root, len * 1.04, 0.05, 0.4, null,
-            (f.p[0] + f2.p[0]) / 2 + f.nx * (CIRCUIT_HW + 0.14) * s, 0.062,
-            (f.p[1] + f2.p[1]) / 2 + f.nz * (CIRCUIT_HW + 0.14) * s,
-            { material: MV.mat(col, { rough: 0.8 }), ry: ry, shadow: false });
+      var RUN = 4;
+      for (var s = -1; s <= 1; s += 2) {
+        var pts = offsetPath(cps, s * (CIRCUIT_HW + 0.16));
+        var k = 0;
+        for (var i = 0; i < pts.length; i += RUN) {
+          var seg = pts.slice(i, Math.min(pts.length, i + RUN + 1));
+          if (seg.length < 2) continue;
+          MV.ribbon(MV.root, seg, 0.24, 0.096, null, { material: (k++ % 2) ? MAT_KERB_B : MAT_KERB_A });
         }
       }
     })();
@@ -177,7 +210,7 @@
       var w = CIRCUIT_HW * 2 / segs;
       for (var i = 0; i < segs; i++) {
         var off = -CIRCUIT_HW + w / 2 + i * w;
-        MV.box(MV.root, 0.62, 0.02, w * 0.98, null, f.p[0] + f.nx * off, 0.058, f.p[1] + f.nz * off,
+        MV.box(MV.root, 0.62, 0.02, w * 0.98, null, f.p[0] + f.nx * off, 0.104, f.p[1] + f.nz * off,
           { material: MV.mat(i % 2 ? 0x2f2f36 : 0xfdfbf2, { rough: 0.8 }), ry: -Math.atan2(f.uz, f.ux), shadow: false });
       }
     })();
@@ -1199,10 +1232,20 @@
       MV.lamp(pl[0] + (pl[0] > 131 ? 3.6 : -3.6), pl[1] + 1.0, 2.6);
     }
 
-    // ---- 나무 20종 — 종마다 무리(군락)로 심고, 산책로에서 3.5m 이상 떨어뜨린다
+    // ---- 나무 20종 — v4.2.1: 산림욕장 안(빽빽한 숲)만이 아니라 **그 바깥 녹지 띠까지** 넓게
+    //  퍼뜨린다. 사용자 요청: "나무를 표시한 곳 정도까지 넓게 분포하게, 지금 너무 좁은 곳에 많이 있어".
+    //  길·트랙·물 위는 비우고, 안쪽은 숲답게 촘촘히·바깥은 성기게 심어 자연스러운 숲 가장자리를 만든다.
     var seed = 20261215;
     function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
-    var trails = [loop.concat([loop[0]])].concat([entry, toDeck, toShelter], spurs);
+    // 길 — 넓힌 숲에서도 테두리 길·마을 길 위에는 심지 않는다.
+    var parkEdge = MV.roundedRectPoints(P.x0, P.x1, P.z0, P.z1, 12, 2.4);
+    parkEdge.push(parkEdge[0]);
+    var roads = [
+      parkEdge,
+      [[95, 6], [104, 40], [116, 84], [136, 132]],              // 마을 남쪽 길(숲을 비스듬히 지난다)
+      [[80, 13.5], [86, 22], [92, 30], [96, 38], [97.5, 44]]     // 마을 ↔ 산림욕장 길
+    ];
+    var trails = [loop.concat([loop[0]])].concat([entry, toDeck, toShelter], spurs, roads);
     function clearOfTrails(x, z, m) {
       for (var t = 0; t < trails.length; t++) if (dist2poly(x, z, trails[t]) < m) return false;
       return true;
@@ -1217,28 +1260,54 @@
     // 시설 자리(데크·쉼터·안내판) 비우기
     [[137, 84, 7], [124, 21.5, 6], [98.5, 41, 4], [115, 57, 3], [131, 76, 3]].forEach(function (f) { placed.push([f[0], f[1], f[2]]); });
 
-    var SPEC_COUNT = 20, TREES = 176;
-    for (var ti = 0; ti < TREES; ti++) {
-      var sp = ti % SPEC_COUNT;
-      var x = 0, z = 0, ok = false;
-      for (var tryN = 0; tryN < 90 && !ok; tryN++) {
-        x = P.x0 + 5 + rnd() * (P.x1 - P.x0 - 10);
-        z = P.z0 + 5 + rnd() * (P.z1 - P.z0 - 10);
-        ok = clearOfTrails(x, z, 3.4) && free(x, z, 2.45);
+    var SPEC_COUNT = 20;
+    // 넓힌 숲 구역 — 동쪽 둘레 길 바깥부터 대지 동쪽 끝까지, 북쪽 놀이공원 옆에서 남쪽 강가까지.
+    var ZONE = { x0: 89, x1: 174, z0: -54, z1: 126 };
+
+    /** 한 점을 뽑아 조건에 맞으면 심는다. pt() 가 null 을 돌려주면 그 시도는 건너뛴다. */
+    function plant(count, pt, gap, clear) {
+      var made = 0;
+      for (var ti = 0; ti < count; ti++) {
+        var sp = ti % SPEC_COUNT;
+        var ok = false, x = 0, z = 0;
+        for (var tryN = 0; tryN < 140 && !ok; tryN++) {
+          var q = pt();
+          if (!q) continue;
+          x = q[0]; z = q[1];
+          ok = !MV.inWater(x, z, 1.8) && clearOfTrails(x, z, clear) && free(x, z, gap);
+        }
+        if (!ok) continue;
+        placed.push([x, z, gap]);
+        MV.treeSp(MV.root, x, z, 0.85 + rnd() * 0.55, sp);
+        made++;
       }
-      if (!ok) continue;
-      placed.push([x, z, 2.45]);
-      var s = 0.85 + rnd() * 0.55;
-      MV.treeSp(MV.root, x, z, s, sp);
+      return made;
     }
 
-    // ---- 꽃 5종 — 입구 화단 · 데크 옆 · 쉼터 옆
+    // 1) 산림욕장 안 — 숲다운 밀도
+    plant(150, function () {
+      return [P.x0 + 5 + rnd() * (P.x1 - P.x0 - 10), P.z0 + 5 + rnd() * (P.z1 - P.z0 - 10)];
+    }, 2.5, 3.2);
+    // 2) 바깥 녹지 띠 — 산림욕장 밖으로 넓게(가장자리로 갈수록 성기게)
+    plant(320, function () {
+      var x = ZONE.x0 + rnd() * (ZONE.x1 - ZONE.x0);
+      var z = ZONE.z0 + rnd() * (ZONE.z1 - ZONE.z0);
+      // 산림욕장 안은 1)이 이미 채웠다 — 바깥 띠만 심는다.
+      if (x > P.x0 + 2 && x < P.x1 - 2 && z > P.z0 + 2 && z < P.z1 - 2) return null;
+      return [x, z];
+    }, 3.1, 3.2);
+
+    // ---- 꽃 5종 — 입구 화단 · 데크 옆 · 쉼터 옆 + 넓힌 숲 가장자리(v4.2.1)
     var beds = [
       [101.5, 47.5, 0, 0.9], [104.5, 45.0, 1, 0.85], [107.5, 56.5, 2, 0.95],
       [110.0, 48.0, 3, 1.0], [113.0, 45.5, 4, 0.9],
       [133.0, 80.0, 0, 0.85], [141.0, 79.5, 2, 0.9],
-      [121.5, 26.5, 1, 0.85], [127.5, 26.0, 3, 0.9]
-    ];
+      [121.5, 26.5, 1, 0.85], [127.5, 26.0, 3, 0.9],
+      // 넓힌 숲 띠 — 길에서 4m 이상 떨어진 빈 잔디에 드문드문
+      [97.0, 6.0, 2, 0.95], [99.0, 74.0, 4, 0.9], [118.0, 96.0, 0, 1.0],
+      [150.0, 100.0, 1, 0.9], [160.0, 62.0, 3, 0.95], [163.0, 22.0, 2, 0.9],
+      [152.0, -20.0, 4, 0.95], [128.0, -36.0, 1, 0.9], [101.0, 112.0, 3, 0.9]
+    ].filter(function (b) { return !MV.inWater(b[0], b[1], 2.0) && clearOfTrails(b[0], b[1], 2.6); });
     beds.forEach(function (b, k) {
       MV.flowerSp(MV.root, b[0], b[1], b[2], b[2] === 2 ? 22 : 13, { r: b[3] * 1.5, seed: 7 + k * 13 });
     });
@@ -1252,7 +1321,9 @@
     });
 
     // ---- 마을에도 새 나무를 — 대지 동쪽 둘레 길 바깥 가로수 (20종 중 네 가지)
-    [[86, -18, 6, 1.05], [86, -4, 16, 1.0], [86, 10, 3, 1.1], [86, 22, 13, 1.15]].forEach(function (t) {
+    //  v4.2.1 — 마지막 한 그루가 산림욕장 진입로(80,13.5)→(97.5,44) 위에 서 있어 길을 가렸다.
+    //  길에서 4m 비켜 세운다(사용자 지적: 길·다리 위 나무).
+    [[86, -18, 6, 1.05], [86, -4, 16, 1.0], [86, 10, 3, 1.1], [84.5, 26, 13, 1.15]].forEach(function (t) {
       MV.treeSp(MV.root, t[0], t[1], t[3], t[2]);
     });
 

@@ -30,9 +30,10 @@
     o = o || {};
     var c = color;
     if (typeof color === 'function') c = color();
+    var ck = null;
     if (typeof c === 'number') {
-      var k = matKey(c, o);
-      var hit = matCache[k];
+      ck = matKey(c, o) + (o.polyOffset ? '|po' + o.polyOffset[0] + ',' + o.polyOffset[1] : '');
+      var hit = matCache[ck];
       if (hit) return hit;
     }
     var m = new T.MeshStandardMaterial({
@@ -47,7 +48,14 @@
       vertexColors: !!o.vertexColors,
       side: o.side || T.FrontSide
     });
-    if (typeof c === 'number') matCache[matKey(c, o)] = m;
+    // polygonOffset — 같은 자리에 겹친 바닥층이 거리 때문에 깜빡이는 것(Z-fighting)을 막는다.
+    //  o.polyOffset = [factor, units]  (음수·양수 모두 three 규약대로 그대로 넘긴다)
+    if (o.polyOffset) {
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = o.polyOffset[0];
+      m.polygonOffsetUnits = o.polyOffset[1];
+    }
+    if (typeof c === 'number') matCache[ck] = m;
     return m;
   };
   MV.basic = function (color, o) {
@@ -305,14 +313,19 @@
   /** 굽는 방법 — 불투명 Standard 는 정점 색 묶음, 그 밖(불빛·Basic)은 같은 재질끼리. */
   function bakeKind(m) {
     var mt = m.material;
+    // polygonOffset 은 반드시 묶음 키에 들어가고, 합친 재질에도 그대로 이어진다(v4.2.1).
+    //  안 그러면 바닥층의 깊이 밀어내기가 굽는 순간 사라져 Z-fighting 이 돌아온다.
+    var po = mt.polygonOffset ? '|po' + mt.polygonOffsetFactor + ',' + mt.polygonOffsetUnits : '';
+    var poArr = mt.polygonOffset ? [mt.polygonOffsetFactor, mt.polygonOffsetUnits] : null;
     if (mt.isMeshStandardMaterial && !(mt.emissive && mt.emissive.getHex() !== 0)) {
       return {
         vc: true,
+        po: poArr,
         key: 'vc|' + Math.round((mt.roughness !== undefined ? mt.roughness : 0.9) * 3) +
-          '|' + Math.round((mt.metalness !== undefined ? mt.metalness : 0) * 8)
+          '|' + Math.round((mt.metalness !== undefined ? mt.metalness : 0) * 8) + po
       };
     }
-    return { vc: false, key: 'm|' + mt.uuid };
+    return { vc: false, po: poArr, key: 'm|' + mt.uuid + po };
   }
 
   /**
@@ -340,7 +353,7 @@
         var kind = bakeKind(m);
         var sk = kind.key + '|' + (m.castShadow ? 1 : 0) + '|' + (m.receiveShadow ? 1 : 0);
         var bk = buckets[sk];
-        if (!bk) bk = buckets[sk] = { mat: m.material, vc: kind.vc, items: [], meshes: [] };
+        if (!bk) bk = buckets[sk] = { mat: m.material, vc: kind.vc, po: kind.po, items: [], meshes: [] };
         if (m.isInstancedMesh) {
           var arr = m.instanceMatrix.array;
           for (var i = 0; i < m.count; i++) {
@@ -369,7 +382,8 @@
         out = new T.Mesh(geo, MV.mat(0xffffff, {
           vertexColors: true,
           rough: mt0.roughness !== undefined ? mt0.roughness : 0.9,
-          metal: mt0.metalness !== undefined ? mt0.metalness : 0
+          metal: mt0.metalness !== undefined ? mt0.metalness : 0,
+          polyOffset: bk.po
         }));
       } else {
         var m2 = bk.mat.clone();
@@ -666,7 +680,7 @@
       var tex = new T.CanvasTexture(c);
       if (T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
       else if (T.sRGBEncoding !== undefined) tex.encoding = T.sRGBEncoding;
-      var dome = new T.Mesh(new T.SphereGeometry(1400, 32, 24),
+      var dome = new T.Mesh(new T.SphereGeometry(2600, 32, 24),
         new T.MeshBasicMaterial({ map: tex, side: T.BackSide, fog: false, depthWrite: false }));
       scene.add(dome);
       MV.dome = dome;
@@ -692,8 +706,10 @@
     key.shadow.camera.bottom = -42;
     key.shadow.camera.near = 1;
     key.shadow.camera.far = 480;
-    key.shadow.bias = -0.0004;
-    key.shadow.normalBias = 0.03;
+    // v4.2.1 — 카메라가 620m 까지 물러나(호수 건너 보기) 넓은 바닥이 비스듬히 보일 때
+    //  그림자 자체가 줄무늬로 비치던 것(shadow acne)을 막는다. 가까운 화면의 그림자는 그대로.
+    key.shadow.bias = -0.00055;
+    key.shadow.normalBias = 0.08;
     key.shadow.radius = 1.6;
     key.target.position.set(-9, 0, 0);
     scene.add(key.target);
@@ -720,6 +736,48 @@
   // v4.2.0 — 놀이공원을 4배로 넓히며 대지를 북쪽으로 늘렸다(layout.rs GROUND_Z 와 같은 값).
   var GROUND = MV.GROUND = { X0: -118, X1: 92, Z: 128, R: 16 };
   MV.groundY = 0;
+
+  // ---------------------------------------------------------------- 물 (v4.2.1)
+  // 호수·강·다리 자리 — 나무를 심을 때 여기를 피한다. 예전에는 둘레 숲의 나무가 강·호수
+  // **물 위에** 서 있었다(사용자 스크린샷). 좌표는 아래 buildLake / buildNature / distantForest 가
+  // 실제로 그리는 값과 같아야 한다.
+  MV.WATER = {
+    lake: { x: 10, z: -250, rx: 118, rz: 62 },
+    lines: [
+      { a: [-520, 300], b: [-105, -248], half: 33 },   // 서쪽 강
+      { a: [170, -330], b: [430, 190], half: 26 },     // 동쪽 강
+      { a: [-30, -190], b: [-6, -118], half: 8 }       // 호수로 흘러드는 개울
+    ],
+    bridges: [
+      { x: -129, z: -188, halfW: 22, halfD: 2.5, rot: 0.02 }   // 서쪽 강을 가로지르는 다리
+    ]
+  };
+
+  /** (x,z) 가 물(또는 다리) 위인가 — m 만큼 여유를 두고 넓혀 본다. */
+  MV.inWater = function (x, z, m) {
+    m = m || 0;
+    var W = MV.WATER;
+    var L = W.lake;
+    var ex = (x - L.x) / (L.rx + m), ez = (z - L.z) / (L.rz + m);
+    if (ex * ex + ez * ez <= 1) return true;
+    for (var i = 0; i < W.lines.length; i++) {
+      var r = W.lines[i];
+      var dx = r.b[0] - r.a[0], dz = r.b[1] - r.a[1];
+      var L2 = dx * dx + dz * dz || 1;
+      var t = ((x - r.a[0]) * dx + (z - r.a[1]) * dz) / L2;
+      t = t < 0 ? 0 : (t > 1 ? 1 : t);
+      var px = r.a[0] + dx * t, pz = r.a[1] + dz * t;
+      if (Math.hypot(x - px, z - pz) <= r.half + 1.4 + m) return true;
+    }
+    for (var b = 0; b < W.bridges.length; b++) {
+      var g = W.bridges[b];
+      var c = Math.cos(-g.rot), s = Math.sin(-g.rot);
+      var rx = (x - g.x) * c - (z - g.z) * s;
+      var rz = (x - g.x) * s + (z - g.z) * c;
+      if (Math.abs(rx) <= g.halfW + m && Math.abs(rz) <= g.halfD + m) return true;
+    }
+    return false;
+  };
 
   function roundedRectShape(x0, x1, z0, z1, r) {
     var s = new T.Shape();
@@ -778,12 +836,17 @@
 
   function buildTerrain() {
     var G = GROUND;
-    // 바깥 들판
+    // 바깥 들판 — 마을 밖 어디까지 걸어가도 바닥이 밋밋한 단색으로 보이지 않게 잔디 결을 크게 깔아 둔다.
     var outer = new T.Mesh(new T.PlaneGeometry(5200, 5200),
       MV.mat(0x7fb857, { rough: 1 }));
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -0.06;
     outer.receiveShadow = true;
+    try {
+      var otex = grassTexture();
+      otex.repeat.set(420, 420);
+      outer.material = new T.MeshStandardMaterial({ color: 0xd8f0b8, map: otex, roughness: 1, metalness: 0 });
+    } catch (e) {}
     MV.root.add(outer);
 
     // 대지 흙 테두리
@@ -975,8 +1038,8 @@
     island.position.set(icx, 0.075, icz);
     island.scale.set(rx * 0.15, rz * 0.2, 1);
     MV.far.add(island);
-    farTree(icx - rx * 0.03, icz, 2.6, 0x5f9f57);
-    farTree(icx + rx * 0.05, icz - rz * 0.06, 2.0, 0x6aa85e);
+    farTree(icx - rx * 0.03, icz, 2.6, 0x5f9f57, true);
+    farTree(icx + rx * 0.05, icz - rz * 0.06, 2.0, 0x6aa85e, true);
 
     // 부두 — 물가에서 호수로
     var dockX = cx - rx * 0.52, dockZ = cz + rz * 0.72;
@@ -1007,7 +1070,9 @@
     return g;
   }
 
-  function farTree(x, z, s, col) {
+  function farTree(x, z, s, col, force) {
+    // 물 위·다리 위에는 나무를 세우지 않는다(v4.2.1). 섬나무처럼 일부러 물 안에 두는 것은 force.
+    if (!force && MV.inWater(x, z, 2.0)) return null;
     var g = new T.Group();
     g.position.set(x, 0, z);
     g.scale.setScalar(s);
@@ -1094,6 +1159,12 @@
     belt(-168, -95, -186, 110, 12, 3.0, 4.6);
     belt(165, -80, 172, 120, 11, 3.0, 4.6);
     belt(-120, 135, 150, 145, 18, 3.0, 4.8);
+    // v4.2.1 — 호수 건너편(북·북서)까지 카메라가 갈 수 있게 되어, 그 너머에도 숲 띠를 둔다.
+    //  제2의 마을을 지을 자리(호수 북쪽 ±400~500)는 비워 두고, 그 바깥 가장자리에만 심는다.
+    belt(-330, -360, 330, -372, 30, 3.4, 6.0);
+    belt(-320, -470, 300, -486, 26, 3.6, 6.4);
+    belt(-420, -230, -430, 150, 14, 3.4, 5.6);
+    belt(420, -180, 430, 190, 14, 3.4, 5.6);
 
     // 강가 버들
     for (var k = 0; k < 40; k++) {
@@ -1134,6 +1205,8 @@
   // 종류: round(둥근) · pine(뾰족) · blossom(꽃나무) · autumn(가을색)
   MV.tree = function (x, z, s, o) {
     o = o || {};
+    // 물 위에는 나무를 세우지 않는다(v4.2.1) — 강·호수 위에 서 있던 나무들.
+    if (!o.force && MV.inWater && MV.inWater(x, z, 0.8)) return null;
     MV.logProp('tree', x, z, 0.55 * (s || 1));
     var kind = o.kind || 'round';
     var g = new T.Group();
@@ -1213,6 +1286,7 @@
 
   MV.treeSp = function (parent, x, z, s, sp, o) {
     o = o || {};
+    if (!o.force && MV.inWater && MV.inWater(x, z, 0.8)) return null;
     sp = ((sp | 0) % MV.TREE_NAMES.length + MV.TREE_NAMES.length) % MV.TREE_NAMES.length;
     s = s || 1;
     MV.logProp('tree', x, z, 0.6 * s);

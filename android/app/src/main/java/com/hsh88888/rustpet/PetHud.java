@@ -71,6 +71,12 @@ public class PetHud {
 
         /** 선택한 로봇의 차를 튜닝한다 — part: 0 차 · 1 모터 · 2 타이어 · 3 로봇 부품. */
         void onTune(int petId, int part);
+
+        /** 효과음 켜기/끄기(v4.2.1). */
+        void onSoundToggle();
+
+        /** 새 버전 확인 → 안내 → 내려받아 설치(v4.2.1). */
+        void onUpdateCheck();
     }
 
     private final Activity ctx;
@@ -88,6 +94,16 @@ public class PetHud {
     /** 안전 여백 — 상태 바·펀치홀(컷아웃)을 피한 위쪽, 제스처 바를 피한 아래쪽(px). */
     private int insetTop;
     private int insetBottom;
+    /** 보조 동그라미 줄(🔊 소리 · ⬇️ 업데이트) — 첫 줄 아래에 쌓인다(v4.2.1). */
+    private LinearLayout iconRows;
+    private LinearLayout iconRowLast;
+    private TextView soundBtn;
+    private TextView updateBtn;
+    private boolean soundOn = true;
+    /** 동그라미 한 알 크기(px) — 두 줄이 같은 크기를 쓴다. */
+    private int iconSizePx = 0;
+    /** 말풍선이 올라갈 수 있는 가장 낮은 y — 상단 두 줄(동그라미 2줄 + 요약) 아래. */
+    private int bubbleMinY = 0;
     private LinearLayout bottomBar;
     private LinearLayout chip;
     private TextView chipText;
@@ -169,8 +185,10 @@ public class PetHud {
         insetTop = Math.max(0, top);
         insetBottom = Math.max(0, boxBottom);
         if (topBar != null) {
-            // topBar 는 이제 **세로 두 줄 묶음**이다 — 여백 한곳에서 칩 줄·요약 줄이 함께 내려간다.
-            topBar.setPadding(dp(10), insetTop + dp(6), dp(10), 0);
+            // topBar 는 **세로 묶음**이다 — 여백 한곳에서 칩 줄·보조 동그라미 줄·요약 줄이 함께 내려간다.
+            // v4.2.1 — 상태 바·펀치홀에 바짝 붙어 누르기 어렵다는 지적에 위 여백을 6dp → 12dp 로.
+            topBar.setPadding(dp(10), insetTop + dp(12), dp(10), 0);
+            bubbleMinY = hudBubbleMinY(insetTop, iconSizePx, ctx.getResources().getDisplayMetrics().density);
         }
         if (bottomBar != null && bottomBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) bottomBar.getLayoutParams();
@@ -181,6 +199,34 @@ public class PetHud {
 
     private int dp(float v) {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    // ------------------------------------------------------------ 상단 바 치수 (v4.2.1)
+    // 화면 폭별 계산을 순수 함수로 빼 둔다 — 단위 테스트(HudTopBarTest)가 폰 폭 여러 개로
+    // "동그라미 6개 + 칩이 화면 안에 들어오는가", "말풍선이 두 줄 아래에서 시작하는가"를 검사한다.
+
+    /** 동그라미 한 알 크기(px) — 34~42dp 사이에서 화면 폭에 맞춰 고른다. */
+    static int hudIconSize(int screenWpx, float density) {
+        int gap = hudIconGap(screenWpx, density);
+        int fit = (screenWpx - Math.round(20 * density) - hudChipMin(density) - gap * 6) / 6;
+        int lo = Math.round(34 * density);
+        int hi = Math.round(42 * density);
+        return Math.max(lo, Math.min(hi, fit));
+    }
+
+    /** 동그라미 사이 간격(px). */
+    static int hudIconGap(int screenWpx, float density) {
+        return Math.max(Math.round(2 * density), Math.round(screenWpx * 0.006f));
+    }
+
+    /** 칩(왼쪽 알약)이 가질 수 있는 가장 작은 폭(px) — "러스트 펫 · 33" 이 들어간다. */
+    static int hudChipMin(float density) {
+        return Math.round(62 * density);
+    }
+
+    /** 말풍선이 올라갈 수 있는 가장 낮은 y — 동그라미 두 줄 + 요약 줄 아래. */
+    static int hudBubbleMinY(int insetTop, int iconSize, float density) {
+        return insetTop + Math.round(12 * density) + iconSize * 2 + Math.round(34 * density);
     }
 
     private static GradientDrawable pill(int color, float radius) {
@@ -198,30 +244,33 @@ public class PetHud {
         root.addView(labelsLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ---- 상단 바 — **두 줄**을 세로로 쌓는다(첫 줄: 칩 + 아이콘, 둘째 줄: 요약).
+        // ---- 상단 바 — **세 줄**을 세로로 쌓는다(칩+동그라미 / 보조 동그라미 / 요약).
         //
-        // v4.1.0 은 요약 줄(chromeText)을 topBar 안이 아니라 root 에 **고정 여백**
-        // (topMargin = iconSize + 20dp)으로 얹어 두었다. 펀치홀·상태바 안전 여백(insetTop)이
-        // 큰 폰에서는 칩 줄만 그만큼 아래로 밀려서, 요약 줄이 칩·아이콘과 **같은 높이에서**
-        // 겹쳤다(사용자 제보 스크린샷의 겹침이 정확히 이 모양). 세로 LinearLayout 의 둘째 줄로
-        // 넣으면 여백·글자 크기·화면 폭과 무관하게 절대 겹칠 수 없다.
+        // v4.1.0 은 요약 줄(chromeText)을 topBar 밖에 고정 여백으로 얹어 안전 여백이 큰 폰에서
+        // 칩·아이콘과 겹쳤다. v4.2.0 에서 세로 LinearLayout 의 둘째 줄로 옮겨 겹침을 없앴고,
+        // v4.2.1 은 그 사이에 **보조 동그라미 줄**(🔊 소리 · ⬇️ 업데이트)을 넣는다 — 세로로
+        // 쌓는 이상 두 줄이 요약 줄과 겹치는 일은 구조적으로 있을 수 없다.
         LinearLayout topWrap = new LinearLayout(ctx);
         topWrap.setOrientation(LinearLayout.VERTICAL);
-        topWrap.setPadding(dp(10), dp(10), dp(10), 0);   // 안전 여백을 받기 전 기본값
+        topWrap.setPadding(dp(10), dp(12), dp(10), 0);   // 안전 여백을 받기 전 기본값
 
         LinearLayout top = new LinearLayout(ctx);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
 
         // 상단 왼쪽 칩은 **한 줄 콤팩트 알약** — 폭을 제한하고 넘치면 말줄임표.
-        // 그래야 오른쪽 아이콘 6개가 화면 밖으로 밀리지 않는다.
+        // v4.2.1 — 사용자 지적: 동그라미가 작아 누르기 어렵다. 32dp → 40dp 안팎으로 키우고,
+        //  한 줄에 6개가 넉넉히 들어가도록 칩 폭을 줄인다(칩 글자는 "러스트 펫 · 33" 으로 간결하게).
         int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
-        int iconSize = Math.min(dp(32), Math.round(screenW * 0.077f));
-        int iconGap = Math.max(dp(3), Math.round(screenW * 0.008f));
-        // 좁은 폰에서도 아이콘 6개가 화면 밖으로 밀리지 않게 폭을 다시 잡는다(v4.1.1).
-        // addIcon 은 아이콘마다 왼쪽 간격을 주므로 간격은 6개분이다(예전엔 5개로 세어 3dp 넘쳤다).
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int iconGap = hudIconGap(screenW, density);
+        int chipMin = hudChipMin(density);
+        int iconSize = hudIconSize(screenW, density);
+        this.iconSizePx = iconSize;
+        // addIcon 은 아이콘마다 왼쪽 간격을 주므로 간격은 6개분이다.
         int iconsW = iconSize * 6 + iconGap * 6;
-        int chipMax = Math.max(dp(74), screenW - iconsW - dp(34));
+        int chipMax = Math.max(chipMin, screenW - iconsW - dp(20));
+        bubbleMinY = hudBubbleMinY(0, iconSize, density);
 
         chip = new LinearLayout(ctx);
         chip.setOrientation(LinearLayout.HORIZONTAL);
@@ -270,9 +319,22 @@ public class PetHud {
 
         topWrap.addView(top, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---- 보조 동그라미 줄 — 오른쪽 위 여섯 개 **바로 아래**에 같은 크기·같은 모양으로.
+        //  한 줄에 6개까지 들어가고, 더 늘면 자동으로 다음 줄이 생긴다(addIconAuto).
+        iconRows = new LinearLayout(ctx);
+        iconRows.setOrientation(LinearLayout.VERTICAL);
+        iconRows.setGravity(Gravity.END);
+        iconRows.setPadding(0, dp(6), 0, 0);
+        topWrap.addView(iconRows, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        soundBtn = addIconAuto("🔊", "효과음", iconSize, iconGap, v -> host.onSoundToggle());
+        updateBtn = addIconAuto("⬇", "업데이트 확인", iconSize, iconGap, v -> host.onUpdateCheck());
+
         LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chlp.topMargin = dp(4);
+        chlp.topMargin = dp(6);
         chlp.leftMargin = dp(2);
         topWrap.addView(chromeText, chlp);
         topBar = topWrap;
@@ -621,9 +683,14 @@ public class PetHud {
     }
 
     private void addIcon(LinearLayout row, String glyph, String desc, int size, int gap, View.OnClickListener click) {
+        addIconView(row, glyph, desc, size, gap, click);
+    }
+
+    private TextView addIconView(LinearLayout row, String glyph, String desc, int size, int gap, View.OnClickListener click) {
         TextView b = new TextView(ctx);
         b.setText(glyph);
-        b.setTextSize(size <= dp(30) ? 13.5f : 15f);
+        // 동그라미가 40dp 안팎으로 커진 만큼 글자도 키운다(예전 13.5/15 → 15/17.5).
+        b.setTextSize(size <= dp(34) ? 15f : 16.5f);
         b.setGravity(Gravity.CENTER);
         b.setContentDescription(desc);
         b.setBackground(pill(0xE6FFFFFF, size));
@@ -631,6 +698,47 @@ public class PetHud {
         lp.leftMargin = gap;
         row.addView(b, lp);
         b.setOnClickListener(click);
+        return b;
+    }
+
+    /**
+     * 보조 동그라미 줄에 한 알 붙인다 — 한 줄에 6개까지, 넘으면 다음 줄을 만들어 쌓는다.
+     * 줄은 오른쪽 정렬이라 첫 줄 여섯 개 바로 아래에 나란히 선다(v4.2.1).
+     */
+    private TextView addIconAuto(String glyph, String desc, int size, int gap, View.OnClickListener click) {
+        if (iconRows == null) return null;
+        if (iconRowLast == null || iconRowLast.getChildCount() >= 6) {
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.END);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (iconRowLast != null) rlp.topMargin = dp(4);
+            iconRows.addView(row, rlp);
+            iconRowLast = row;
+        }
+        return addIconView(iconRowLast, glyph, desc, size, gap, click);
+    }
+
+    /** 효과음 상태를 단추에 반영한다(🔊 켜짐 / 🔇 꺼짐). */
+    public void setSoundState(boolean on) {
+        soundOn = on;
+        if (soundBtn == null) return;
+        soundBtn.setText(on ? "🔊" : "🔇");
+        soundBtn.setContentDescription(on ? "효과음 켜짐 — 눌러서 끄기" : "효과음 꺼짐 — 눌러서 켜기");
+        soundBtn.setAlpha(on ? 1f : 0.62f);
+    }
+
+    public boolean soundOn() {
+        return soundOn;
+    }
+
+    /** 업데이트 확인 중에는 ⏳ 로 바꿔 눌린 것을 알린다. */
+    public void setUpdateBusy(boolean busy) {
+        if (updateBtn == null) return;
+        updateBtn.setText(busy ? "⏳" : "⬇");
+        updateBtn.setAlpha(busy ? 0.6f : 1f);
+        updateBtn.setEnabled(!busy);
     }
 
     private interface BodySetter {
@@ -945,7 +1053,7 @@ public class PetHud {
         refreshEyeBar();
         // 건물 실내면 단계·상태가 바뀔 수 있으니 막대도 다시 채운다.
         if (buildingBar != null && buildingBar.getVisibility() == View.VISIBLE) refreshBuilding();
-        chipText.setText("러스트 펫 · " + snapshot.pets.size() + "마리" + (serviceOn ? " · 24h" : ""));
+        chipText.setText("러스트 펫 · " + snapshot.pets.size() + (serviceOn ? " · 24h" : ""));
         if (panelAsset.getVisibility() == View.VISIBLE) refreshAsset();
         if (panelLedger.getVisibility() == View.VISIBLE) refreshLedger();
         if (panelInfo.getVisibility() == View.VISIBLE) refreshInfo();
@@ -1083,7 +1191,7 @@ public class PetHud {
                     b.setVisibility(View.VISIBLE);
                     float bx = Math.max(dp(6), Math.min(w - bw - dp(6), px - bw * 0.5f));
                     // 요약 줄이 떠 있으면 그 아래로 내린다 — 말풍선이 요약 줄을 덮지 않게.
-                    int minY = dp(46) + (chromeText != null && chromeText.getVisibility() == View.VISIBLE ? dp(20) : 0);
+                    int minY = Math.max(dp(46), bubbleMinY) + (chromeText != null && chromeText.getVisibility() == View.VISIBLE ? dp(18) : 0);
                     float by = Math.max(minY, py - dp(18) - lh - bh - dp(4));
                     place(b, bx, by);
                 }
@@ -1115,7 +1223,7 @@ public class PetHud {
     public void setServiceOn(boolean on) {
         serviceOn = on;
         if (world != null) {
-            chipText.setText("러스트 펫 · " + world.pets.size() + "마리" + (on ? " · 24h" : ""));
+            chipText.setText("러스트 펫 · " + world.pets.size() + (on ? " · 24h" : ""));
         } else {
             chipText.setText("러스트 펫 · 마을" + (on ? " · 24h" : ""));
         }

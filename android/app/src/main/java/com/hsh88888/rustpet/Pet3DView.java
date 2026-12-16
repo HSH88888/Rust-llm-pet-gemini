@@ -45,6 +45,8 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
     private volatile int eyePet = -1;
     private volatile int interior = -1;
     private volatile boolean pageReady = false;
+    /** 효과음 상태 — 페이지가 늦게 떠도 ready 에서 한 번 더 전한다(v4.2.1). */
+    private volatile boolean soundOn = true;
     /** 가슴 LED 프레임 표를 이미 보냈는가 — ready()·onPageFinished·첫 push 중 먼저 오는 한 곳에서 한 번만. */
     private volatile boolean sceneSent = false;
 
@@ -216,6 +218,12 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
         js("window.PetApp && PetApp.home()");
     }
 
+    /** 효과음 켜기/끄기 — WebAudio 쪽(PetApp.setSound)에 그대로 전한다(v4.2.1). */
+    public void setSound(boolean on) {
+        soundOn = on;
+        js("window.PetApp && PetApp.setSound(" + on + ")");
+    }
+
     public void onResume() {
         if (web != null) {
             web.onResume();
@@ -239,6 +247,8 @@ public class Pet3DView extends FrameLayout implements PetHud.Glue {
             // 가슴 LED 프레임 표(러스트 chest.rs) — 로봇 가슴 도트매트릭스가 이걸로 움직인다.
             sendScene();
             if (!lastJson.isEmpty()) push(lastJson);
+            // 효과음 상태도 함께 — 페이지가 준비되기 전에 누른 🔊/🔇 이 사라지지 않게.
+            js("window.PetApp && PetApp.setSound(" + soundOn + ")");
         }
 
         @JavascriptInterface

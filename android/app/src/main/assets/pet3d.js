@@ -197,6 +197,20 @@
   var RIDES = MV.rides || {};
   var GROUND = MV.GROUND || { X0: -118, X1: 92, Z: 128, R: 16 };
 
+  // ------------------------------------------------------------ 효과음 (v4.2.1)
+  //  외부 음원 0개 — WebAudio 오실레이터·노이즈·MIDI 음계만(audio.js).
+  //  AudioContext 는 **첫 사용자 터치**에서 만든다(모바일 WebView 자동재생 정책).
+  var AUDIO = (typeof window.PetAudio === 'function') ? new window.PetAudio() : null;
+  var audioRight = new T.Vector3();
+  (function audioUnlock() {
+    var events = ['pointerdown', 'touchstart', 'mousedown', 'keydown'];
+    function once() {
+      if (AUDIO) AUDIO.unlock();
+      events.forEach(function (ev) { window.removeEventListener(ev, once); });
+    }
+    events.forEach(function (ev) { window.addEventListener(ev, once, { passive: true }); });
+  })();
+
   // ------------------------------------------------------------ 건물 목록(27곳)
   var SHOP_NAMES = ['씽씽 장비', '뚝딱 건축', '포근 가구', '냠냠 마트', '달콤 카페', '번쩍 충전소'];
   var HOUSE_COLORS = [0xf4826a, 0x63c9a8, 0x6fa8f0, 0xb491e0, 0xf2c14e, 0xe98fb4, 0x7fd1d1, 0xf0b06a, 0x9fd16f, 0xc8a0e8];
@@ -342,7 +356,7 @@
         app.camGoal = null;
       }
     }
-    c2.dist   = clamp(c2.dist, 2.0, 420);
+    c2.dist   = clamp(c2.dist, 2.0, 620);
     c2.el = clamp(c2.el, 0.12, 1.45);
     var target = new T.Vector3(c2.tx, c2.ty === undefined ? 0.6 : c2.ty, c2.tz);
     camera.position.set(
@@ -366,8 +380,8 @@
     } else if (app.interior >= 0 && app.interiorBuilding) {
       cx = app.interiorBuilding.x; cz = app.interiorBuilding.z;
     }
-    cx = clamp(cx, -200, 190);
-    cz = clamp(cz, -170, 170);
+    cx = clamp(cx, -520, 520);
+    cz = clamp(cz, -520, 520);
     S.position.set(cx + SUN_DIR.x, SUN_DIR.y, cz + SUN_DIR.z);
     S.target.position.set(cx, 0, cz);
     S.target.updateMatrixWorld();
@@ -393,8 +407,11 @@
     }
     c.tx -= rightX * dx * k + inX * dy * kd;
     c.tz -= rightZ * dx * k + inZ * dy * kd;
-    c.tx = clamp(c.tx, -225, 210);
-    c.tz = clamp(c.tz, -180, 180);
+    // v4.2.1 — 호수 건너편까지 넓게(사용자 요청: "저쪽으로 이동 못하게 했는데 가능하게, 거기에
+    //  또 이 정도 크기의 마을을 만들려고"). 예전에는 ±210/±180 에서 막혀 호수·북쪽 들판을
+    //  볼 수 없었다. ±520 이면 호수 건너와 북서 들판 전체를 자유롭게 돌아볼 수 있다.
+    c.tx = clamp(c.tx, -520, 520);
+    c.tz = clamp(c.tz, -520, 520);
   }
 
   // ------------------------------------------------------------ 로봇
@@ -756,10 +773,10 @@
       c.z += c.vz * step;
       c.wheel += sp * step * 3.0;
       // 벽 반사
-      if (c.x > hw) { c.x = hw - (c.x - hw); c.vx = -Math.abs(c.vx) * 0.88; bumperSpark(st, B.arena.cx + hw, B.arena.cz + c.z, 0.55); }
-      if (c.x < -hw) { c.x = -hw + (-hw - c.x); c.vx = Math.abs(c.vx) * 0.88; bumperSpark(st, B.arena.cx - hw, B.arena.cz + c.z, 0.55); }
-      if (c.z > hd) { c.z = hd - (c.z - hd); c.vz = -Math.abs(c.vz) * 0.88; bumperSpark(st, B.arena.cx + c.x, B.arena.cz + hd, 0.55); }
-      if (c.z < -hd) { c.z = -hd + (-hd - c.z); c.vz = Math.abs(c.vz) * 0.88; bumperSpark(st, B.arena.cx + c.x, B.arena.cz - hd, 0.55); }
+      if (c.x > hw) { c.x = hw - (c.x - hw); c.vx = -Math.abs(c.vx) * 0.88; bumperSpark(st, B.arena.cx + hw, B.arena.cz + c.z, 0.55); if (AUDIO) AUDIO.hit(B.arena.cx + hw, 0.55, B.arena.cz + c.z, 0.45); }
+      if (c.x < -hw) { c.x = -hw + (-hw - c.x); c.vx = Math.abs(c.vx) * 0.88; bumperSpark(st, B.arena.cx - hw, B.arena.cz + c.z, 0.55); if (AUDIO) AUDIO.hit(B.arena.cx - hw, 0.55, B.arena.cz + c.z, 0.45); }
+      if (c.z > hd) { c.z = hd - (c.z - hd); c.vz = -Math.abs(c.vz) * 0.88; bumperSpark(st, B.arena.cx + c.x, B.arena.cz + hd, 0.55); if (AUDIO) AUDIO.hit(B.arena.cx + c.x, 0.55, B.arena.cz + hd, 0.45); }
+      if (c.z < -hd) { c.z = -hd + (-hd - c.z); c.vz = Math.abs(c.vz) * 0.88; bumperSpark(st, B.arena.cx + c.x, B.arena.cz - hd, 0.55); if (AUDIO) AUDIO.hit(B.arena.cx + c.x, 0.55, B.arena.cz - hd, 0.45); }
       // 최소 속도 — 서 있지 않게 (로봇이 없으면 천천히 제자리로 돌아간다)
       var v = Math.hypot(c.vx, c.vz);
       if (!ridden) {
@@ -800,6 +817,9 @@
           a.vx -= nx * imp; a.vz -= nz * imp;
           b.vx += nx * imp; b.vz += nz * imp;
           if (imp > 0.7 && st.ridden) bumperSpark(st, B.arena.cx + (a.x + b.x) / 2, B.arena.cz + (a.z + b.z) / 2, 0.6);
+          if (imp > 0.7 && AUDIO) {
+            AUDIO.hit(B.arena.cx + (a.x + b.x) / 2, 0.6, B.arena.cz + (a.z + b.z) / 2, Math.min(1, imp / 3.2));
+          }
         }
       }
     }
@@ -1119,6 +1139,7 @@
     };
     PODIUM.g.visible = true;
     PODIUM.risen = 0;
+    if (AUDIO) AUDIO.fanfare(PODIUM_X, 2.0, PODIUM_Z);
     // 꽃가루를 포디움 위에서 다시 뿌린다.
     respawnConfetti(PODIUM.rain, 9.6);
     PODIUM.burst.pts.visible = false;
@@ -1347,6 +1368,7 @@
         r.iconHolder.remove(r.icon);
         r.icon = emotionIcon(p.state.emotionKey, hexColor(p.state.color || p.color));
         r.iconHolder.add(r.icon);
+        chimeFor(r, p);
       }
       r.apply(p, true);
       // 보간용 표본 — 0.5초마다 오는 스냅샷 두 장 사이를 이어 그린다.
@@ -2014,6 +2036,84 @@
   // ------------------------------------------------------------ 루프
   var last = performance.now();
   /** 한 프레임의 계산 — 그리기는 빼 두었다(헤드리스 검사가 같은 계산만 60fps 로 돌려 본다). */
+  // ------------------------------------------------------------ 소리 갱신 (v4.2.1)
+  //  거리 감쇠 — 카메라(눈)에서 각 소리 발생원까지의 거리를 매 프레임 재어 게인·좌우를 잡는다.
+  //  가까이 확대할수록 그쪽 소리가 커지고, 멀어지면 자연스럽게 잠긴다(audio.js spatialGain).
+  var audioPrev = {};
+  function audioFrame(dt) {
+    if (!AUDIO || !AUDIO.ready) return;
+    var srcs = [];
+    var i, g, pv, v;
+    // 1) 레이싱 카트 — 대회 중 로봇이 타고 달리는 카트
+    for (i = 0; i < app.robots.length; i++) {
+      var r = app.robots[i];
+      if (!r || !r.kart || !r.kart.visible) continue;
+      g = r.group.position;
+      pv = audioPrev['k' + i] || (audioPrev['k' + i] = { x: g.x, z: g.z });
+      v = Math.hypot(g.x - pv.x, g.z - pv.z) / Math.max(dt, 0.001);
+      pv.x = g.x; pv.z = g.z;
+      srcs.push({ id: 'kart' + i, kind: 'kart', x: g.x, y: g.y + 0.4, z: g.z, speed: clamp(v / 15, 0, 1) });
+    }
+    // 2) 범퍼카 경기장 — 차 8대의 평균 자리와 속도
+    var B = RIDES.bumper;
+    if (B && B.arena && B.state && B.state.cars.length) {
+      var cars = B.state.cars, n = cars.length, sx = 0, sz = 0, sp = 0;
+      for (i = 0; i < n; i++) { sx += cars[i].x; sz += cars[i].z; sp += Math.hypot(cars[i].vx, cars[i].vz); }
+      srcs.push({
+        id: 'bumper', kind: 'bumper', x: B.arena.cx + sx / n, z: B.arena.cz + sz / n,
+        speed: clamp((sp / n) / 5.0, 0, 1)
+      });
+    }
+    // 3) 롤러코스터 — 열차가 레일 위를 얼마나 빨리 가는가
+    var RC = RIDES.coaster;
+    if (RC && RC.cars && RC.cars.length) {
+      var car = RC.cars[0];
+      var t = car.userData.t === undefined ? 0 : car.userData.t;
+      pv = audioPrev.coaster || (audioPrev.coaster = { t: t });
+      var dtt = Math.abs(t - pv.t);
+      if (dtt > 0.4) dtt = 0;                       // 순간이동·첫 프레임
+      pv.t = t;
+      srcs.push({
+        id: 'coaster', kind: 'coaster', x: car.position.x, y: car.position.y, z: car.position.z,
+        speed: clamp(dtt / Math.max(dt, 0.001) * 22, 0, 1)
+      });
+    }
+    // 4) 유람선 — 강물 위를 다니거나 정박 중
+    var CR = RIDES.cruise;
+    if (CR && CR.g) {
+      g = CR.g.position;
+      pv = audioPrev.cruise || (audioPrev.cruise = { x: g.x, z: g.z });
+      var mv = Math.hypot(g.x - pv.x, g.z - pv.z) / Math.max(dt, 0.001);
+      pv.x = g.x; pv.z = g.z;
+      srcs.push({ id: 'cruise', kind: 'cruise', x: g.x, z: g.z, moving: mv > 0.4 ? 1 : 0 });
+    }
+    // 5) 바이킹 — 진자 속도(가운데를 지날 때 가장 빠르다)
+    if (RIDES.viking && RIDES.viking.ship) {
+      RIDES.viking.ship.getWorldPosition(audioRight);
+      srcs.push({
+        id: 'viking', kind: 'viking', x: audioRight.x, z: audioRight.z,
+        swing: clamp(Math.abs(RIDES.viking.omega || 0) / 0.84, 0, 1)
+      });
+    }
+    // 카메라 오른쪽 벡터 — 좌우(팬) 계산용
+    audioRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    app.audioPlan = AUDIO.tick(dt, camera.position, srcs, { x: audioRight.x, z: audioRight.z });
+  }
+
+  /** 로봇 감정이 바뀌면 짧은 MIDI '띠링' — 가까이 있을 때만, 1.1초에 한 번. */
+  var lastChime = -9;
+  function chimeFor(r, p) {
+    if (!AUDIO || !AUDIO.ready) return;
+    if (app.clock - lastChime < 1.1) return;
+    var key = p.state && p.state.emotionKey;
+    if (!(key === 'joy' || key === 'excited' || key === 'love' || key === 'flutter'
+      || key === 'surprise' || key === 'cheer' || key === 'proud')) return;
+    var g = r.group.position;
+    if (Math.hypot(g.x - camera.position.x, g.z - camera.position.z) > 45) return;
+    lastChime = app.clock;
+    AUDIO.bell(g.x, g.y + 1.3, g.z, (key === 'surprise' || key === 'proud') ? 'low' : 'high');
+  }
+
   function stepFrame(dt, now) {
     app.vnow = now;
     app.clock += dt;
@@ -2030,6 +2130,7 @@
     }
     updateCamera(dt);
     updateSunShadow();
+    audioFrame(dt);
     if (now - app.lastOverlay > 90) { app.lastOverlay = now; postOverlay(); }
   }
   function frame(now) {
@@ -2089,8 +2190,23 @@
       else if (name === 'circuit') { app.cam.el = 0.6; app.cam.dist = 180; app.cam.tx = 0; app.cam.tz = 90; }
       else { app.cam.el = 0.60; app.cam.dist = 112; app.cam.tx = -2; app.cam.tz = 2; }
     },
-    pause: function () {},
-    resume: function () { last = performance.now(); }
+    pause: function () { app.paused = true; if (AUDIO) AUDIO.suspend(); return true; },
+    resume: function () { app.paused = false; last = performance.now(); if (AUDIO) AUDIO.wake(); return true; },
+    /** 효과음 켜기/끄기 — HUD 의 🔊 동그라미가 부른다. */
+    setSound: function (on) {
+      if (!AUDIO) return false;
+      if (on) AUDIO.unlock();
+      AUDIO.setEnabled(!!on);
+      return AUDIO.enabled;
+    },
+    /** 효과음 상태·이번 프레임의 거리 감쇠 계획(검사용). */
+    audio: function () {
+      if (!AUDIO) return null;
+      var s = AUDIO.state();
+      s.plan = app.audioPlan || [];
+      s.camera = { x: +camera.position.x.toFixed(2), y: +camera.position.y.toFixed(2), z: +camera.position.z.toFixed(2) };
+      return s;
+    }
   };
 
   // 디버그(헤드리스 검사용) — 궤도 카메라를 직접 세운다.
