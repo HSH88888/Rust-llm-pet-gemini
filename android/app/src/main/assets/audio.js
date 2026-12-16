@@ -268,7 +268,7 @@
     }
   };
 
-  /** 한 번짜리 소리 — 연결부(팬)까지 붙여 준다. */
+  /** 한 번짜리 소리 — 연결부(팬)까지 붙여 준다. 6초 뒤 연결을 끊어 노드가 쌓이지 않게. */
   PetAudio.prototype._once = function (pan, build) {
     if (!this.ready || !this.enabled) return null;
     var c = this.ctx;
@@ -278,6 +278,13 @@
     g.connect(dest);
     this.oneshots++;
     try { build(g); } catch (e) {}
+    // 24시간 켜 두는 앱이다 — 끝난 소리의 노드를 붙들고 있지 않는다.
+    var self = this;
+    setTimeout(function () {
+      try { g.disconnect(); } catch (e) {}
+      if (p) { try { p.disconnect(); } catch (e) {} }
+      if (self && self.oneshots > 0) self.oneshots--;
+    }, 6000);
     return g;
   };
 
